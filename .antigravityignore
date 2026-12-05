@@ -1,0 +1,22 @@
+# Runtime debug logs (2.6 MB of JSON; point to a specific file with @logs/<file> when debugging)
+# To keep logs/latest.json readable without attaching it manually, replace `logs/` with:
+# logs/*
+# !logs/latest.json
+logs/
+
+# Build & package artifacts
+dist/
+*.ipk
+node_modules/
+
+# Binary assets (tracked in Git, not needed for code context)
+css/fonts/
+*.ttf
+*.woff
+*.woff2
+*.png
+
+# Local/OS/secrets
+.DS_Store
+.env*
+*.local*

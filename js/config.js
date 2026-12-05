@@ -1,0 +1,322 @@
+/**
+ * @fileoverview Settings persistence and schema defaults for BluOS Now Playing.
+ *
+ * Responsibilities:
+ * - Holds DEFAULT_SETTINGS and loads/merges persisted JSON from localStorage
+ *   (`bluos_tv_settings_v1`) with an in-memory fallback for restricted contexts.
+ * - Handles one-time migrations (e.g., legacy `progressAdaptiveColor` ->
+ *   `adaptiveAccentColor`, initial `volumeControlsInitialized` flag, and pruning
+ *   retired UI keys).
+ *
+ * Dependencies: None (loaded first).
+ * Exports: `window.BluOSTV.Config` / `module.exports`
+ */
+(function (root) {
+  'use strict';
+
+  var STORAGE_KEY = 'bluos_tv_settings_v1';
+
+  /** @typedef {Object} AppSettings */
+  var DEFAULT_SETTINGS = {
+    bluos: {
+      ip: '',
+      port: 11000,
+      hostname: '',
+      mac: '',
+      playerName: '',
+      enableAutoSubnetScan: true,
+      enablePlaybackControls: true,
+      enableVolumeControls: true,
+      volumeControlsInitialized: true,
+      volumeStep: 3
+    },
+    apis: {
+      geminiApiKey: '',
+      geminiModel: 'gemini-3.5-flash-lite',
+      listenbrainzToken: '',
+      enableListenBrainzScrobble: false,
+      theAudioDbApiKey: '123',
+      enableRelatedBlurbs: true
+    },
+    ui: {
+      viewMode: 'cycling',
+      autoCycleIntervalSeconds: 20,
+      manualOverrideResumeSeconds: 60,
+      oledMirrorIntervalMinutes: 15,
+      oledLayoutMode: 'auto',
+      showcaseIdleDimSeconds: 30,
+      signalPathTimeoutSeconds: 20,
+      idleScreensaverMinutes: 5,
+      keepScreenAwake: true,
+      keepScreenAwakeMinutes: 30,
+      progressPlayheadDot: false,
+      adaptiveAccentColor: false,
+      adaptiveAccentMode: 'vibrant',
+      showcaseAlbumRotation: true,
+      showcaseAmbientWhisper: true,
+      enabledViews: {
+        lyrics: true,
+        credits: true,
+        anecdotes: true,
+        album: true,
+        tracklist: true,
+        artist: true,
+        gallery: true,
+        related: true
+      }
+    },
+    cache: {
+      standardTtlDays: 30,
+      unsyncedLyricsTtlDays: 7,
+      anecdotesTtlDays: 90
+    },
+    webos: {
+      lgDevSessionToken: ''
+    },
+    demo: {
+      enabled: false
+    }
+  };
+
+  var memoryFallbackStore = Object.create(null);
+
+  function isPlainObject(val) {
+    return val !== null && typeof val === 'object' && !Array.isArray(val);
+  }
+
+  function deepClone(val) {
+    if (Array.isArray(val)) {
+      return val.map(deepClone);
+    }
+    if (isPlainObject(val)) {
+      var copy = {};
+      var keys = Object.keys(val);
+      for (var i = 0; i < keys.length; i += 1) {
+        var k = keys[i];
+        copy[k] = deepClone(val[k]);
+      }
+      return copy;
+    }
+    return val;
+  }
+
+  function deepMerge(target, source) {
+    var result = isPlainObject(target) ? deepClone(target) : {};
+    if (!isPlainObject(source)) {
+      return result;
+    }
+    var keys = Object.keys(source);
+    for (var i = 0; i < keys.length; i += 1) {
+      var key = keys[i];
+      if (key === '__proto__' || key === 'constructor' || key === 'prototype') {
+        continue;
+      }
+      var srcVal = source[key];
+      if (srcVal === undefined) {
+        continue;
+      }
+      if (isPlainObject(srcVal) && isPlainObject(result[key])) {
+        result[key] = deepMerge(result[key], srcVal);
+      } else {
+        result[key] = deepClone(srcVal);
+      }
+    }
+    return result;
+  }
+
+  function resolveStorage(storage) {
+    if (storage && typeof storage.getItem === 'function' && typeof storage.setItem === 'function') {
+      return storage;
+    }
+    try {
+      if (root && root.localStorage && typeof root.localStorage.getItem === 'function') {
+        return root.localStorage;
+      }
+    } catch (_err) {
+      // localStorage may throw in restricted contexts or private mode
+    }
+    return null;
+  }
+
+  function readRaw(storage) {
+    var store = resolveStorage(storage);
+    if (store) {
+      try {
+        return store.getItem(STORAGE_KEY);
+      } catch (_err) {
+        // Fall through to memory fallback
+      }
+    }
+    return Object.prototype.hasOwnProperty.call(memoryFallbackStore, STORAGE_KEY)
+      ? memoryFallbackStore[STORAGE_KEY]
+      : null;
+  }
+
+  function writeRaw(serialized, storage) {
+    memoryFallbackStore[STORAGE_KEY] = serialized;
+    var store = resolveStorage(storage);
+    if (store) {
+      try {
+        store.setItem(STORAGE_KEY, serialized);
+      } catch (_err) {
+        // Ignore storage write errors; memory fallback already updated
+      }
+    }
+  }
+
+  function removeRaw(storage) {
+    delete memoryFallbackStore[STORAGE_KEY];
+    var store = resolveStorage(storage);
+    if (store) {
+      try {
+        if (typeof store.removeItem === 'function') {
+          store.removeItem(STORAGE_KEY);
+        } else {
+          store.setItem(STORAGE_KEY, JSON.stringify(DEFAULT_SETTINGS));
+        }
+      } catch (_err) {
+        // Ignore storage removal errors
+      }
+    }
+  }
+
+  /**
+   * Migrates the retired `progressAdaptiveColor` flag to `adaptiveAccentColor`.
+   * Explicit values on the new key always win over legacy persisted values.
+   */
+  function normalizeAdaptiveAccentSetting(uiObj, parsedUi, partialUi) {
+    if (!isPlainObject(uiObj)) {
+      return;
+    }
+    var hasExplicitNew = (parsedUi && typeof parsedUi.adaptiveAccentColor === 'boolean') ||
+      (partialUi && typeof partialUi.adaptiveAccentColor === 'boolean');
+    if (!hasExplicitNew) {
+      if (partialUi && typeof partialUi.progressAdaptiveColor === 'boolean') {
+        uiObj.adaptiveAccentColor = partialUi.progressAdaptiveColor;
+      } else if (parsedUi && typeof parsedUi.progressAdaptiveColor === 'boolean') {
+        uiObj.adaptiveAccentColor = parsedUi.progressAdaptiveColor;
+      }
+    }
+    uiObj.adaptiveAccentColor = Boolean(uiObj.adaptiveAccentColor);
+    uiObj.adaptiveAccentMode = uiObj.adaptiveAccentMode === 'legacy' ? 'legacy' : 'vibrant';
+    delete uiObj.progressAdaptiveColor;
+  }
+
+  /**
+   * Loads settings from storage, deep-merged over DEFAULT_SETTINGS, applying
+   * backward-compatible key migrations and pruning obsolete UI properties.
+   *
+   * @param {Storage} [storage] - Optional Storage override (used in tests).
+   * @returns {AppSettings}
+   */
+  function loadSettings(storage) {
+    var raw = readRaw(storage);
+    var parsed = null;
+    if (typeof raw === 'string' && raw.trim() !== '') {
+      try {
+        parsed = JSON.parse(raw);
+      } catch (_err) {
+        parsed = null;
+      }
+    }
+    var merged = deepMerge(DEFAULT_SETTINGS, isPlainObject(parsed) ? parsed : {});
+    // Migrate pre-existing installs that lacked the volumeControlsInitialized flag.
+    if (isPlainObject(parsed) && (!isPlainObject(parsed.bluos) || parsed.bluos.volumeControlsInitialized !== true)) {
+      merged.bluos.enableVolumeControls = true;
+      merged.bluos.volumeControlsInitialized = true;
+    }
+    normalizeAdaptiveAccentSetting(merged.ui, isPlainObject(parsed) ? parsed.ui : null, null);
+    if (isPlainObject(merged.ui)) {
+      // Remove retired settings keys so stale flags do not linger in serialized JSON.
+      delete merged.ui.showcaseVisualStyle;
+      delete merged.ui.defaultMode;
+      delete merged.ui.storiesDebug;
+      delete merged.ui.softWhiteText;
+    }
+    if (isPlainObject(merged.apis)) {
+      delete merged.apis.lastfmApiKey;
+    }
+    return merged;
+  }
+
+  /**
+   * Deep-merges a partial settings patch into persisted settings and writes it back.
+   *
+   * @param {Object} partial - Partial nested settings patch.
+   * @param {Storage} [storage] - Optional Storage override (used in tests).
+   * @returns {AppSettings}
+   */
+  function saveSettings(partial, storage) {
+    var current = loadSettings(storage);
+    var patch = isPlainObject(partial) ? partial : {};
+    var merged = deepMerge(current, patch);
+    merged.bluos = isPlainObject(merged.bluos) ? merged.bluos : {};
+    merged.bluos.volumeControlsInitialized = true;
+    normalizeAdaptiveAccentSetting(merged.ui, null, patch.ui);
+    if (isPlainObject(merged.ui)) {
+      delete merged.ui.showcaseVisualStyle;
+      delete merged.ui.defaultMode;
+      delete merged.ui.storiesDebug;
+      delete merged.ui.softWhiteText;
+    }
+    if (isPlainObject(merged.apis)) {
+      delete merged.apis.lastfmApiKey;
+    }
+    writeRaw(JSON.stringify(merged), storage);
+    return merged;
+  }
+
+  function resetSettings(storage) {
+    removeRaw(storage);
+    return deepClone(DEFAULT_SETTINGS);
+  }
+
+  var VIEW_KEYS = ['lyrics', 'credits', 'anecdotes', 'album', 'tracklist', 'artist', 'gallery', 'related'];
+
+  function normalizeEnabledViews(raw) {
+    var src = isPlainObject(raw) ? raw : {};
+    return {
+      lyrics: src.lyrics !== false,
+      credits: src.credits !== false,
+      anecdotes: src.anecdotes !== false,
+      album: src.album !== false,
+      tracklist: src.tracklist !== false,
+      artist: src.artist !== false,
+      gallery: src.gallery !== false,
+      related: src.related !== false
+    };
+  }
+
+  /**
+   * Returns true when neither Demo Mode nor a player IP/hostname is configured,
+   * prompting the UI to open the Settings modal on first launch.
+   */
+  function isInitialSetupNeeded(settings) {
+    if (!isPlainObject(settings)) {
+      return true;
+    }
+    var demoEnabled = Boolean(settings.demo && settings.demo.enabled);
+    var ip = settings.bluos && typeof settings.bluos.ip === 'string' ? settings.bluos.ip.trim() : '';
+    var hostname = settings.bluos && typeof settings.bluos.hostname === 'string'
+      ? settings.bluos.hostname.trim()
+      : '';
+    return !demoEnabled && !ip && !hostname;
+  }
+
+  var Config = {
+    STORAGE_KEY: STORAGE_KEY,
+    DEFAULT_SETTINGS: DEFAULT_SETTINGS,
+    normalizeEnabledViews: normalizeEnabledViews,
+    loadSettings: loadSettings,
+    saveSettings: saveSettings,
+    resetSettings: resetSettings,
+    isInitialSetupNeeded: isInitialSetupNeeded
+  };
+
+  root.BluOSTV = root.BluOSTV || {};
+  root.BluOSTV.Config = Config;
+
+  if (typeof module !== 'undefined' && module.exports) {
+    module.exports = Config;
+  }
+})(typeof window !== 'undefined' ? window : globalThis);

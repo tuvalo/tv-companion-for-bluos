@@ -1,0 +1,1145 @@
+/**
+ * @fileoverview BluOS HTTP player client, XML parser, LAN subnet scanner, and long-poll loop.
+ *
+ * Responsibilities:
+ * - Parses BluOS `/SyncStatus`, `/Status`, and `/Playlist` XML responses using
+ *   browser `DOMParser` with a regex/entity fallback for Node.js tests.
+ * - Maintains a resilient `100 s` ETag long-poll loop (`/Status?timeout=100&etag=...`)
+ *   paired with a local `200 ms` progress interpolation timer.
+ * - Discovers players across `/24` LAN subnets in batches of 25 when IP is unset
+ *   or after sustained connection outages (matching player MAC/name).
+ * - Dispatches playback (`/Pause`, `/Skip`, `/Back`, `/Play`) and volume commands.
+ *
+ * Dependencies: Optional `BluOSTV.Config` and `BluOSTV.MockBluOS` (for Demo Mode).
+ * Exports: `window.BluOSTV.BluOS` / `module.exports`
+ */
+(function (root) {
+  'use strict';
+
+  var DEFAULT_BACKOFF_DELAYS_MS = [3000, 5000, 15000];
+  var DEFAULT_AUTO_SCAN_THRESHOLD_MS = 3000;
+  var DEFAULT_LONG_POLL_TIMEOUT_SEC = 100;
+  var DEFAULT_PROGRESS_INTERVAL_MS = 200;
+
+  // ============================================================================
+  // 1. Dual-Environment XML Parsing (DOMParser + Regex Fallback for Node.js)
+  // ============================================================================
+
+  function decodeXmlEntities(str) {
+    if (typeof str !== 'string') {
+      return '';
+    }
+    return str
+      .replace(/&#x([0-9a-fA-F]+);/g, function (_m, hex) {
+        var cp = parseInt(hex, 16);
+        return Number.isFinite(cp) ? String.fromCodePoint(cp) : '';
+      })
+      .replace(/&#(\d+);/g, function (_m, dec) {
+        var cp = parseInt(dec, 10);
+        return Number.isFinite(cp) ? String.fromCodePoint(cp) : '';
+      })
+      .replace(/&lt;/g, '<')
+      .replace(/&gt;/g, '>')
+      .replace(/&quot;/g, '"')
+      .replace(/&apos;/g, '\'')
+      .replace(/&amp;/g, '&');
+  }
+
+  function tryDomParse(xml) {
+    if (typeof xml !== 'string' || !xml.trim()) {
+      return null;
+    }
+    if (typeof DOMParser === 'undefined') {
+      return null;
+    }
+    try {
+      var parser = new DOMParser();
+      var doc = parser.parseFromString(xml, 'application/xml');
+      if (!doc) {
+        return null;
+      }
+      var errNodes = doc.getElementsByTagName('parsererror');
+      if (errNodes && errNodes.length > 0) {
+        return null;
+      }
+      return doc;
+    } catch (_err) {
+      return null;
+    }
+  }
+
+  function findDomElement(doc, tagName) {
+    if (!doc) {
+      return null;
+    }
+    var list = doc.getElementsByTagName(tagName);
+    if (list && list.length > 0) {
+      return list[0];
+    }
+    var all = doc.getElementsByTagName('*');
+    var targetLower = String(tagName).toLowerCase();
+    for (var i = 0; i < all.length; i += 1) {
+      if (all[i].nodeName && all[i].nodeName.toLowerCase() === targetLower) {
+        return all[i];
+      }
+    }
+    return null;
+  }
+
+  function escapeRegex(str) {
+    return String(str).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  }
+
+  function parseXmlAttributes(xml, tagName) {
+    if (typeof xml !== 'string' || !tagName) {
+      return null;
+    }
+    var doc = tryDomParse(xml);
+    if (doc) {
+      var el = findDomElement(doc, tagName);
+      if (!el) {
+        return null;
+      }
+      var domAttrs = {};
+      if (el.attributes) {
+        for (var i = 0; i < el.attributes.length; i += 1) {
+          var attr = el.attributes[i];
+          domAttrs[attr.name] = attr.value;
+        }
+      }
+      return domAttrs;
+    }
+
+    var tagRe = new RegExp('<' + escapeRegex(tagName) + '(?:\\s+([^>]*?))?\\s*/?>', 'i');
+    var match = tagRe.exec(xml);
+    if (!match) {
+      return null;
+    }
+    var attrs = {};
+    var attrSource = match[1] || '';
+    var attrRe = /([a-zA-Z_:][\w:.-]*)\s*=\s*(?:"([^"]*)"|'([^']*)')/g;
+    var attrMatch;
+    while ((attrMatch = attrRe.exec(attrSource)) !== null) {
+      var rawVal = attrMatch[2] !== undefined ? attrMatch[2] : attrMatch[3];
+      attrs[attrMatch[1]] = decodeXmlEntities(rawVal);
+    }
+    return attrs;
+  }
+
+  function parseXmlTagText(xml, tagName) {
+    if (typeof xml !== 'string' || !tagName) {
+      return null;
+    }
+    var doc = tryDomParse(xml);
+    if (doc) {
+      var el = findDomElement(doc, tagName);
+      if (!el) {
+        return null;
+      }
+      return el.textContent || '';
+    }
+
+    var escaped = escapeRegex(tagName);
+    var fullRe = new RegExp(
+      '<' + escaped + '(?:\\s+[^>]*)?>([\\s\\S]*?)</' + escaped + '>',
+      'i'
+    );
+    var match = fullRe.exec(xml);
+    if (match) {
+      var inner = match[1];
+      var cdataMatch = /^<!\[CDATA\[([\s\S]*?)\]\]>$/.exec(inner.trim());
+      if (cdataMatch) {
+        return cdataMatch[1];
+      }
+      return decodeXmlEntities(inner);
+    }
+
+    var selfClosingRe = new RegExp('<' + escaped + '(?:\\s+[^>]*)?/>', 'i');
+    if (selfClosingRe.test(xml)) {
+      return '';
+    }
+    return null;
+  }
+
+  function parseSyncStatusXml(xml) {
+    var attrs = parseXmlAttributes(xml, 'SyncStatus');
+    if (!attrs) {
+      return null;
+    }
+    var vol = attrs.volume !== undefined && attrs.volume !== '' ? Number(attrs.volume) : null;
+    var db = attrs.db !== undefined && attrs.db !== '' ? Number(attrs.db) : null;
+    var schema = attrs.schemaVersion !== undefined && attrs.schemaVersion !== ''
+      ? Number(attrs.schemaVersion)
+      : null;
+
+    return {
+      etag: attrs.etag || '',
+      id: attrs.id || attrs.mac || '',
+      mac: attrs.mac || '',
+      name: attrs.name || '',
+      model: attrs.model || attrs.modelName || '',
+      modelName: attrs.modelName || attrs.model || '',
+      brand: attrs.brand || '',
+      volume: Number.isFinite(vol) ? vol : null,
+      db: Number.isFinite(db) ? db : null,
+      mute: attrs.mute === '1' || attrs.mute === 'true',
+      group: attrs.group || '',
+      master: attrs.master || '',
+      schemaVersion: Number.isFinite(schema) ? schema : null
+    };
+  }
+
+  function parseStatusXml(xml) {
+    var attrs = parseXmlAttributes(xml, 'status');
+    if (!attrs) {
+      return null;
+    }
+
+    var state = (parseXmlTagText(xml, 'state') || '').trim().toLowerCase();
+    var title1 = (parseXmlTagText(xml, 'title1') || '').trim();
+    var title2 = (parseXmlTagText(xml, 'title2') || '').trim();
+    var title3 = (parseXmlTagText(xml, 'title3') || '').trim();
+    var nameTag = (parseXmlTagText(xml, 'name') || '').trim();
+    var artistTag = (parseXmlTagText(xml, 'artist') || '').trim();
+    var albumTag = (parseXmlTagText(xml, 'album') || '').trim();
+
+    function sameMetaText(a, b) {
+      return Boolean(a && b && a.trim().toLowerCase() === b.trim().toLowerCase());
+    }
+
+    // Some BluOS services put the artist in <title1> and the track in <name> or <title2>;
+    // promote the non-artist field when <title1> duplicates <artist>.
+    var resolvedTitle = title1 || nameTag || '';
+    if (artistTag) {
+      if (nameTag && !sameMetaText(nameTag, artistTag) && (!title1 || sameMetaText(title1, artistTag))) {
+        resolvedTitle = nameTag;
+      } else if (sameMetaText(title1, artistTag) && title2 && !sameMetaText(title2, artistTag)) {
+        resolvedTitle = title2;
+      }
+    }
+
+    var secsNum = Number(parseXmlTagText(xml, 'secs'));
+    var totlenNum = Number(parseXmlTagText(xml, 'totlen'));
+    var volRaw = parseXmlTagText(xml, 'volume');
+    var volNum = volRaw !== null && volRaw !== '' ? Number(volRaw) : null;
+    var dbRaw = parseXmlTagText(xml, 'db');
+    if (dbRaw === null || dbRaw === '') {
+      var volAttrs = parseXmlAttributes(xml, 'volume');
+      dbRaw = volAttrs && volAttrs.db !== undefined ? volAttrs.db : null;
+    }
+    var dbNum = dbRaw !== null && dbRaw !== '' ? Number(dbRaw) : null;
+    var muteRaw = parseXmlTagText(xml, 'mute');
+    var canSeekRaw = parseXmlTagText(xml, 'canSeek');
+    var canMoveRaw = parseXmlTagText(xml, 'canMovePlayback');
+    var songRaw = parseXmlTagText(xml, 'song');
+    var songNum = songRaw !== null && songRaw !== '' ? Number(songRaw) : null;
+
+    var serviceName = parseXmlTagText(xml, 'serviceName') || parseXmlTagText(xml, 'service') || '';
+
+    return {
+      etag: attrs.etag || '',
+      state: state,
+      title: resolvedTitle,
+      artist: artistTag || title2 || '',
+      album: albumTag || title3 || '',
+      name: nameTag,
+      title1: title1,
+      title2: title2,
+      title3: title3,
+      secs: Number.isFinite(secsNum) ? secsNum : 0,
+      totlen: Number.isFinite(totlenNum) ? totlenNum : 0,
+      image: parseXmlTagText(xml, 'image') || '',
+      quality: parseXmlTagText(xml, 'quality') || '',
+      streamFormat: (parseXmlTagText(xml, 'streamFormat') || '').trim(),
+      service: serviceName,
+      year: parseXmlTagText(xml, 'year') || '',
+      volume: Number.isFinite(volNum) ? volNum : null,
+      db: Number.isFinite(dbNum) ? dbNum : null,
+      mute: muteRaw === '1' || muteRaw === 'true',
+      group: (parseXmlTagText(xml, 'group') || '').trim(),
+      canSeek: canSeekRaw === '1' || canSeekRaw === 'true',
+      canMovePlayback: canMoveRaw === '1' || canMoveRaw === 'true',
+      song: Number.isFinite(songNum) ? songNum : null,
+      streamUrl: parseXmlTagText(xml, 'streamUrl') || ''
+    };
+  }
+
+  function parsePlaylistXml(xml) {
+    if (typeof xml !== 'string' || !xml.trim()) {
+      return null;
+    }
+    var plAttrs = parseXmlAttributes(xml, 'playlist');
+    if (!plAttrs) {
+      return null;
+    }
+    var songs = [];
+    var doc = tryDomParse(xml);
+    if (doc) {
+      var songEls = doc.getElementsByTagName('song');
+      for (var i = 0; i < songEls.length; i += 1) {
+        var el = songEls[i];
+        var idAttr = el.getAttribute ? el.getAttribute('id') : '';
+        var idNum = idAttr !== '' && idAttr !== null ? Number(idAttr) : null;
+        var titleEl = el.getElementsByTagName('title')[0];
+        var artEl = el.getElementsByTagName('art')[0] || el.getElementsByTagName('artist')[0];
+        var albEl = el.getElementsByTagName('alb')[0] || el.getElementsByTagName('album')[0];
+        var fnEl = el.getElementsByTagName('fn')[0];
+        var totlenEl = el.getElementsByTagName('totlen')[0] || el.getElementsByTagName('time')[0] || el.getElementsByTagName('length')[0];
+        var rawDur = (totlenEl && totlenEl.textContent) || (el.getAttribute && (el.getAttribute('totlen') || el.getAttribute('time') || el.getAttribute('length'))) || '';
+        var parsedDur = rawDur !== '' ? Number(rawDur) : NaN;
+        songs.push({
+          id: Number.isFinite(idNum) ? idNum : i,
+          service: (el.getAttribute && el.getAttribute('service')) || '',
+          songid: (el.getAttribute && el.getAttribute('songid')) || '',
+          artistid: (el.getAttribute && el.getAttribute('artistid')) || '',
+          albumid: (el.getAttribute && el.getAttribute('albumid')) || '',
+          title: (titleEl && titleEl.textContent ? titleEl.textContent : '').trim(),
+          artist: (artEl && artEl.textContent ? artEl.textContent : '').trim(),
+          album: (albEl && albEl.textContent ? albEl.textContent : '').trim(),
+          fn: (fnEl && fnEl.textContent ? fnEl.textContent : '').trim(),
+          totlen: (Number.isFinite(parsedDur) && parsedDur > 0) ? Math.round(parsedDur) : null
+        });
+      }
+    } else {
+      var songBlockRe = /<song\b([^>]*)>([\s\S]*?)<\/song>/gi;
+      var m;
+      var idx = 0;
+      while ((m = songBlockRe.exec(xml)) !== null) {
+        var blockXml = '<song' + m[1] + '>' + m[2] + '</song>';
+        var attrs = parseXmlAttributes(blockXml, 'song') || {};
+        var idVal = attrs.id !== undefined && attrs.id !== '' ? Number(attrs.id) : null;
+        var rawBlockDur = parseXmlTagText(blockXml, 'totlen') || parseXmlTagText(blockXml, 'time') || parseXmlTagText(blockXml, 'length') || attrs.totlen || attrs.time || attrs.length || '';
+        var blockDur = rawBlockDur !== '' ? Number(rawBlockDur) : NaN;
+        songs.push({
+          id: Number.isFinite(idVal) ? idVal : idx,
+          service: attrs.service || '',
+          songid: attrs.songid || '',
+          artistid: attrs.artistid || '',
+          albumid: attrs.albumid || '',
+          title: (parseXmlTagText(blockXml, 'title') || '').trim(),
+          artist: (parseXmlTagText(blockXml, 'art') || parseXmlTagText(blockXml, 'artist') || '').trim(),
+          album: (parseXmlTagText(blockXml, 'alb') || parseXmlTagText(blockXml, 'album') || '').trim(),
+          fn: (parseXmlTagText(blockXml, 'fn') || '').trim(),
+          totlen: (Number.isFinite(blockDur) && blockDur > 0) ? Math.round(blockDur) : null
+        });
+        idx += 1;
+      }
+    }
+    var lenNum = plAttrs.length !== undefined && plAttrs.length !== '' ? Number(plAttrs.length) : songs.length;
+    return {
+      id: plAttrs.id || '',
+      name: plAttrs.name || '',
+      modified: plAttrs.modified || '',
+      length: Number.isFinite(lenNum) ? lenNum : songs.length,
+      songs: songs
+    };
+  }
+
+  function extractIpv4Prefix(host) {
+    if (typeof host !== 'string') {
+      return null;
+    }
+    var match = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(host.trim());
+    if (!match) {
+      return null;
+    }
+    for (var i = 1; i <= 4; i += 1) {
+      var octet = Number(match[i]);
+      if (!Number.isInteger(octet) || octet < 0 || octet > 255) {
+        return null;
+      }
+    }
+    return match[1] + '.' + match[2] + '.' + match[3] + '.';
+  }
+
+  function resolveBaseFetch(fetchFn) {
+    if (typeof fetchFn === 'function') {
+      return fetchFn;
+    }
+    if (typeof fetch === 'function') {
+      return fetch;
+    }
+    if (root && typeof root.fetch === 'function') {
+      return root.fetch.bind(root);
+    }
+    return null;
+  }
+
+  function sleepMs(ms, signal) {
+    return new Promise(function (resolve) {
+      if (signal && signal.aborted) {
+        resolve(false);
+        return;
+      }
+      var timerId = null;
+      function onAbort() {
+        if (timerId !== null) {
+          clearTimeout(timerId);
+          timerId = null;
+        }
+        resolve(false);
+      }
+      if (signal && typeof signal.addEventListener === 'function') {
+        signal.addEventListener('abort', onAbort, { once: true });
+      }
+      timerId = setTimeout(function () {
+        if (signal && typeof signal.removeEventListener === 'function') {
+          signal.removeEventListener('abort', onAbort);
+        }
+        resolve(true);
+      }, ms);
+      if (timerId && typeof timerId.unref === 'function') {
+        timerId.unref();
+      }
+    });
+  }
+
+  // ============================================================================
+  // 2. BluOSController: Discovery, Long-Polling & Playback Controls
+  // ============================================================================
+
+  /**
+   * Manages connection, LAN discovery, ETag long-polling, and playback/volume
+   * commands for a BluOS amplifier/streamer (or MockBluOSServer in Demo Mode).
+   *
+   * @constructor
+   * @param {Object} [options]
+   */
+  function BluOSController(options) {
+    var opts = options || {};
+    this._getSettings = typeof opts.getSettings === 'function'
+      ? opts.getSettings
+      : function () {
+          return root.BluOSTV && root.BluOSTV.Config
+            ? root.BluOSTV.Config.loadSettings()
+            : { bluos: { port: 11000, enableAutoSubnetScan: true, enablePlaybackControls: true, enableVolumeControls: true }, demo: { enabled: false } };
+        };
+    this._saveSettings = typeof opts.saveSettings === 'function'
+      ? opts.saveSettings
+      : function (partial) {
+          return root.BluOSTV && root.BluOSTV.Config
+            ? root.BluOSTV.Config.saveSettings(partial)
+            : partial;
+        };
+    this._customFetchFn = typeof opts.fetchFn === 'function' ? opts.fetchFn : null;
+    this._mockServer = opts.mockServer || null;
+    this._ownedMockServer = null;
+    this._onStatus = typeof opts.onStatus === 'function' ? opts.onStatus : null;
+    this._onConnectionState = typeof opts.onConnectionState === 'function' ? opts.onConnectionState : null;
+    this._onProgressTick = typeof opts.onProgressTick === 'function' ? opts.onProgressTick : null;
+    this._win = opts.win || (typeof window !== 'undefined' ? window : root);
+
+    this._backoffDelaysMs = Array.isArray(opts.backoffDelaysMs) && opts.backoffDelaysMs.length > 0
+      ? opts.backoffDelaysMs
+      : DEFAULT_BACKOFF_DELAYS_MS;
+    this._autoScanThresholdMs = typeof opts.autoScanThresholdMs === 'number'
+      ? opts.autoScanThresholdMs
+      : DEFAULT_AUTO_SCAN_THRESHOLD_MS;
+    this._longPollTimeoutSec = typeof opts.longPollTimeoutSec === 'number' && opts.longPollTimeoutSec > 0
+      ? opts.longPollTimeoutSec
+      : DEFAULT_LONG_POLL_TIMEOUT_SEC;
+    this._progressIntervalMs = typeof opts.progressIntervalMs === 'number' && opts.progressIntervalMs > 0
+      ? opts.progressIntervalMs
+      : DEFAULT_PROGRESS_INTERVAL_MS;
+
+    this._running = false;
+    this._stopped = false;
+    this._loopController = null;
+    this._progressTimer = null;
+    this._lastStatus = null;
+    this._lastSyncAt = Date.now();
+    this._currentSecs = 0;
+    this._connectionState = { state: 'idle', message: '' };
+  }
+
+  BluOSController.prototype.getMockServer = function () {
+    if (this._mockServer) {
+      return this._mockServer;
+    }
+    if (!this._ownedMockServer && root.BluOSTV && root.BluOSTV.MockBluOS) {
+      this._ownedMockServer = new root.BluOSTV.MockBluOS.MockBluOSServer();
+    }
+    return this._ownedMockServer;
+  };
+
+  BluOSController.prototype.getActiveFetch = function (settings) {
+    var baseFetch = resolveBaseFetch(this._customFetchFn);
+    var s = settings || this._safeGetSettings();
+    var demoEnabled = Boolean(s && s.demo && s.demo.enabled);
+
+    if (this._mockServer) {
+      return this._mockServer.createFetchHandler(baseFetch);
+    }
+    if (demoEnabled && !this._customFetchFn) {
+      var mock = this.getMockServer();
+      if (mock) {
+        return mock.createFetchHandler(baseFetch);
+      }
+    }
+    return baseFetch;
+  };
+
+  BluOSController.prototype._safeGetSettings = function () {
+    try {
+      return this._getSettings() || {};
+    } catch (_err) {
+      return {};
+    }
+  };
+
+  BluOSController.prototype._emitConnectionState = function (next) {
+    this._connectionState = next;
+    if (this._onConnectionState) {
+      try {
+        this._onConnectionState(next);
+      } catch (_err) {
+        // Ignore callback errors
+      }
+    }
+  };
+
+  BluOSController.prototype._emitStatus = function (status) {
+    this._lastStatus = status;
+    this._lastSyncAt = Date.now();
+    this._currentSecs = status && typeof status.secs === 'number' ? status.secs : 0;
+    if (this._onStatus) {
+      try {
+        this._onStatus(status);
+      } catch (_err) {
+        // Ignore callback errors
+      }
+    }
+  };
+
+  BluOSController.prototype._resolveEndpointTarget = function (settings) {
+    var s = settings || this._safeGetSettings();
+    var bluos = s.bluos || {};
+    var port = Number(bluos.port) || 11000;
+    var demoEnabled = Boolean(s.demo && s.demo.enabled);
+
+    if (demoEnabled) {
+      var mockHost = (root.BluOSTV && root.BluOSTV.MockBluOS && root.BluOSTV.MockBluOS.MockBluOSServer.MOCK_HOST) || 'mock-bluos';
+      return {
+        demo: true,
+        host: mockHost,
+        port: 11000
+      };
+    }
+
+    var ip = typeof bluos.ip === 'string' ? bluos.ip.trim() : '';
+    var hostname = typeof bluos.hostname === 'string' ? bluos.hostname.trim() : '';
+    return {
+      demo: false,
+      host: ip || hostname,
+      port: port
+    };
+  };
+
+  BluOSController.prototype._resolveArtworkUrl = function (rawImage, host, port) {
+    if (!rawImage) {
+      return '';
+    }
+    if (rawImage.charAt(0) === '/') {
+      return 'http://' + host + ':' + port + rawImage;
+    }
+    return rawImage;
+  };
+
+  BluOSController.prototype._fetchWithTimeout = async function (url, timeoutMs, parentSignal, settings) {
+    var fetchImpl = this.getActiveFetch(settings);
+    if (!fetchImpl) {
+      throw new Error('Fetch API unavailable');
+    }
+
+    var controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    var timedOut = false;
+    var timerId = null;
+
+    function abortFromParent() {
+      if (controller) {
+        controller.abort();
+      }
+    }
+
+    if (parentSignal) {
+      if (parentSignal.aborted) {
+        if (controller) {
+          controller.abort();
+        }
+      } else if (typeof parentSignal.addEventListener === 'function') {
+        parentSignal.addEventListener('abort', abortFromParent, { once: true });
+      }
+    }
+
+    if (controller && timeoutMs > 0) {
+      timerId = setTimeout(function () {
+        timedOut = true;
+        controller.abort();
+      }, timeoutMs);
+      if (timerId && typeof timerId.unref === 'function') {
+        timerId.unref();
+      }
+    }
+
+    try {
+      var opts = { method: 'GET' };
+      if (controller) {
+        opts.signal = controller.signal;
+      }
+      var res = await fetchImpl(url, opts);
+      return res;
+    } catch (err) {
+      if (timedOut) {
+        var tErr = new Error('BluOS request timed out after ' + timeoutMs + 'ms');
+        tErr.name = 'TimeoutError';
+        throw tErr;
+      }
+      throw err;
+    } finally {
+      if (timerId !== null) {
+        clearTimeout(timerId);
+      }
+      if (parentSignal && typeof parentSignal.removeEventListener === 'function') {
+        parentSignal.removeEventListener('abort', abortFromParent);
+      }
+    }
+  };
+
+  BluOSController.prototype.verifyPlayer = async function (ip, port, timeoutMs, parentSignal) {
+    var targetIp = typeof ip === 'string' ? ip.trim() : '';
+    var targetPort = Number(port) || 11000;
+    var limitMs = typeof timeoutMs === 'number' && timeoutMs > 0 ? timeoutMs : 1500;
+    if (!targetIp) {
+      return null;
+    }
+
+    var url = 'http://' + targetIp + ':' + targetPort + '/SyncStatus';
+    try {
+      var res = await this._fetchWithTimeout(url, limitMs, parentSignal, this._safeGetSettings());
+      if (!res || !res.ok) {
+        return null;
+      }
+      var xml = typeof res.text === 'function' ? await res.text() : '';
+      var sync = parseSyncStatusXml(xml);
+      if (!sync || !sync.mac || !sync.name) {
+        return null;
+      }
+      return {
+        ip: targetIp,
+        port: targetPort,
+        mac: sync.mac,
+        name: sync.name,
+        model: sync.model,
+        brand: sync.brand,
+        volume: sync.volume,
+        mute: sync.mute,
+        etag: sync.etag
+      };
+    } catch (_err) {
+      return null;
+    }
+  };
+
+  BluOSController.prototype.deriveCandidateSubnets = function (settings, win) {
+    var s = settings || this._safeGetSettings();
+    var targetWin = win || this._win;
+    var candidates = [];
+
+    function addPrefix(prefix) {
+      if (prefix && candidates.indexOf(prefix) === -1) {
+        candidates.push(prefix);
+      }
+    }
+
+    var savedIp = s && s.bluos && s.bluos.ip ? s.bluos.ip : '';
+    addPrefix(extractIpv4Prefix(savedIp));
+
+    var winHost = targetWin && targetWin.location && targetWin.location.hostname
+      ? targetWin.location.hostname
+      : '';
+    addPrefix(extractIpv4Prefix(winHost));
+
+    var defaults = ['192.168.1.', '192.168.0.', '192.168.50.'];
+    for (var i = 0; i < defaults.length; i += 1) {
+      addPrefix(defaults[i]);
+    }
+
+    return candidates;
+  };
+
+  BluOSController.prototype.scanSubnetForBluOS = async function (options) {
+    var opts = options || {};
+    var settings = this._safeGetSettings();
+    var port = Number(opts.port) || (settings.bluos && Number(settings.bluos.port)) || 11000;
+    var expectedMac = typeof opts.expectedMac === 'string' ? opts.expectedMac.trim().toLowerCase() : '';
+    var expectedName = typeof opts.expectedName === 'string' ? opts.expectedName.trim().toLowerCase() : '';
+    var prefixes = Array.isArray(opts.prefixes) && opts.prefixes.length > 0
+      ? opts.prefixes
+      : this.deriveCandidateSubnets(settings, this._win);
+    var batchSize = typeof opts.batchSize === 'number' && opts.batchSize > 0 ? Math.floor(opts.batchSize) : 25;
+    var timeoutMs = typeof opts.timeoutMs === 'number' && opts.timeoutMs > 0 ? opts.timeoutMs : 600;
+    var onProgress = typeof opts.onProgress === 'function' ? opts.onProgress : null;
+    var signal = opts.signal || (this._loopController ? this._loopController.signal : null);
+
+    var candidateIps = [];
+    for (var p = 0; p < prefixes.length; p += 1) {
+      var prefix = prefixes[p];
+      for (var hostOctet = 1; hostOctet <= 254; hostOctet += 1) {
+        candidateIps.push(prefix + hostOctet);
+      }
+    }
+
+    var totalHosts = candidateIps.length;
+    var scannedHosts = 0;
+    var nameFallback = null;
+    var self = this;
+
+    for (var start = 0; start < candidateIps.length; start += batchSize) {
+      if (this._stopped || (signal && signal.aborted)) {
+        return null;
+      }
+
+      var batch = candidateIps.slice(start, start + batchSize);
+      var results = await Promise.all(
+        batch.map(function (ip) {
+          return self.verifyPlayer(ip, port, timeoutMs, signal);
+        })
+      );
+      if (this._stopped || (signal && signal.aborted)) {
+        return null;
+      }
+
+      scannedHosts += batch.length;
+      var matched = null;
+
+      for (var r = 0; r < results.length; r += 1) {
+        var player = results[r];
+        if (!player) {
+          continue;
+        }
+        if (!expectedMac && !expectedName) {
+          matched = player;
+          break;
+        }
+        if (expectedMac && player.mac.trim().toLowerCase() === expectedMac) {
+          matched = player;
+          break;
+        }
+        if (expectedName && player.name.trim().toLowerCase() === expectedName) {
+          if (!expectedMac) {
+            matched = player;
+            break;
+          }
+          if (!nameFallback) {
+            nameFallback = player;
+          }
+        }
+      }
+
+      if (onProgress) {
+        try {
+          onProgress({
+            scannedHosts: scannedHosts,
+            totalHosts: totalHosts,
+            found: matched
+          });
+        } catch (_err) {
+          // Ignore progress listener error
+        }
+      }
+
+      if (matched) {
+        this._saveSettings({
+          bluos: {
+            ip: matched.ip,
+            mac: matched.mac,
+            playerName: matched.name
+          }
+        });
+        return matched;
+      }
+    }
+
+    if (nameFallback) {
+      this._saveSettings({
+        bluos: {
+          ip: nameFallback.ip,
+          mac: nameFallback.mac,
+          playerName: nameFallback.name
+        }
+      });
+      return nameFallback;
+    }
+
+    return null;
+  };
+
+  BluOSController.prototype._startProgressClock = function () {
+    this._stopProgressClock();
+    var self = this;
+    this._progressTimer = setInterval(function () {
+      if (!self._running || !self._lastStatus) {
+        return;
+      }
+      var st = self._lastStatus.state;
+      if (st !== 'play' && st !== 'stream') {
+        return;
+      }
+      var elapsed = (Date.now() - self._lastSyncAt) / 1000;
+      var nextSecs = (self._lastStatus.secs || 0) + elapsed;
+      if (self._lastStatus.totlen > 0) {
+        nextSecs = Math.min(nextSecs, self._lastStatus.totlen);
+      }
+      self._currentSecs = nextSecs;
+      if (self._onProgressTick) {
+        try {
+          self._onProgressTick(nextSecs, self._lastStatus.totlen, self._lastStatus);
+        } catch (_err) {
+          // Ignore listener error
+        }
+      }
+    }, this._progressIntervalMs);
+
+    if (this._progressTimer && typeof this._progressTimer.unref === 'function') {
+      this._progressTimer.unref();
+    }
+  };
+
+  BluOSController.prototype._stopProgressClock = function () {
+    if (this._progressTimer !== null) {
+      clearInterval(this._progressTimer);
+      this._progressTimer = null;
+    }
+  };
+
+  BluOSController.prototype._pollLoop = async function (signal) {
+    var backoffIdx = 0;
+    var failureStartedAt = null;
+    var scanAttemptedInOutage = false;
+
+    while (this._running && !signal.aborted) {
+      var settings = this._safeGetSettings();
+      var target = this._resolveEndpointTarget(settings);
+      var bluos = settings.bluos || {};
+      var autoScan = bluos.enableAutoSubnetScan !== false;
+
+      if (!target.host) {
+        if (!target.demo && autoScan) {
+          this._emitConnectionState({
+            state: 'searching',
+            message: 'Searching for BluOS Player on LAN...'
+          });
+          var discoveredInitial = await this.scanSubnetForBluOS({
+            port: target.port,
+            expectedMac: bluos.mac,
+            expectedName: bluos.playerName,
+            signal: signal
+          });
+          if (discoveredInitial) {
+            backoffIdx = 0;
+            failureStartedAt = null;
+            scanAttemptedInOutage = false;
+            continue;
+          }
+        }
+
+        this._emitConnectionState({
+          state: 'error',
+          message: 'No BluOS player configured or found on LAN.'
+        });
+        var waitNoHost = this._backoffDelaysMs[Math.min(backoffIdx, this._backoffDelaysMs.length - 1)];
+        backoffIdx += 1;
+        await sleepMs(waitNoHost, signal);
+        continue;
+      }
+
+      try {
+        this._emitConnectionState({
+          state: target.demo ? 'demo' : 'connecting',
+          host: target.host,
+          port: target.port,
+          message: target.demo ? 'Connecting to Mock BluOS Player...' : 'Connecting to ' + target.host + '...'
+        });
+
+        var syncUrl = 'http://' + target.host + ':' + target.port + '/SyncStatus';
+        var syncRes = await this._fetchWithTimeout(syncUrl, 4000, signal, settings);
+        if (!syncRes || !syncRes.ok) {
+          throw new Error('SyncStatus HTTP ' + (syncRes ? syncRes.status : 'error'));
+        }
+        var syncXml = await syncRes.text();
+        var sync = parseSyncStatusXml(syncXml);
+        if (!sync) {
+          throw new Error('Invalid SyncStatus XML');
+        }
+
+        if (!target.demo && ((sync.mac && bluos.mac !== sync.mac) || (sync.name && bluos.playerName !== sync.name))) {
+          this._saveSettings({
+            bluos: {
+              mac: sync.mac || bluos.mac || '',
+              playerName: sync.name || bluos.playerName || ''
+            }
+          });
+        }
+
+        var statusUrl = 'http://' + target.host + ':' + target.port + '/Status';
+        var statusRes = await this._fetchWithTimeout(statusUrl, 5000, signal, settings);
+        if (!statusRes || !statusRes.ok) {
+          throw new Error('Status HTTP ' + (statusRes ? statusRes.status : 'error'));
+        }
+        var statusXml = await statusRes.text();
+        var initialStatus = parseStatusXml(statusXml);
+        if (!initialStatus) {
+          throw new Error('Invalid Status XML');
+        }
+        initialStatus.image = this._resolveArtworkUrl(initialStatus.image, target.host, target.port);
+
+        backoffIdx = 0;
+        failureStartedAt = null;
+        scanAttemptedInOutage = false;
+
+        this._emitConnectionState({
+          state: target.demo ? 'demo' : 'connected',
+          host: target.host,
+          port: target.port,
+          mac: sync.mac,
+          playerName: sync.name,
+          brand: sync.brand || '',
+          modelName: sync.modelName || sync.model || '',
+          group: sync.group || '',
+          master: sync.master || '',
+          db: sync.db,
+          message: target.demo ? 'Demo Mode (' + sync.name + ')' : 'Connected to ' + sync.name
+        });
+        this._emitStatus(initialStatus);
+        this._startProgressClock();
+
+        var currentEtag = initialStatus.etag;
+        while (this._running && !signal.aborted) {
+          var pollSettings = this._safeGetSettings();
+          var currentTarget = this._resolveEndpointTarget(pollSettings);
+          if (currentTarget.host !== target.host || currentTarget.port !== target.port || currentTarget.demo !== target.demo) {
+            break;
+          }
+
+          var pollUrl = 'http://' + target.host + ':' + target.port + '/Status?timeout=' +
+            encodeURIComponent(String(this._longPollTimeoutSec)) +
+            (currentEtag ? '&etag=' + encodeURIComponent(currentEtag) : '');
+
+          var pollStartedAt = Date.now();
+          var pollRes = await this._fetchWithTimeout(
+            pollUrl,
+            (this._longPollTimeoutSec + 5) * 1000,
+            signal,
+            pollSettings
+          );
+          if (!pollRes || !pollRes.ok) {
+            throw new Error('Long-poll HTTP ' + (pollRes ? pollRes.status : 'error'));
+          }
+          var pollXml = await pollRes.text();
+          var nextStatus = parseStatusXml(pollXml);
+          if (!nextStatus) {
+            throw new Error('Invalid long-poll Status XML');
+          }
+          nextStatus.image = this._resolveArtworkUrl(nextStatus.image, target.host, target.port);
+          var pollElapsed = Date.now() - pollStartedAt;
+          // Guard against tight spin loops if a player/proxy responds immediately with the same etag.
+          var unchangedImmediate = (!nextStatus.etag || nextStatus.etag === currentEtag) && pollElapsed < 100;
+          currentEtag = nextStatus.etag;
+          this._emitStatus(nextStatus);
+          if (unchangedImmediate) {
+            await sleepMs(100, signal);
+          }
+        }
+      } catch (err) {
+        if (!this._running || signal.aborted) {
+          break;
+        }
+        this._stopProgressClock();
+
+        var now = Date.now();
+        if (failureStartedAt === null) {
+          failureStartedAt = now;
+        }
+        var outageDuration = now - failureStartedAt;
+
+        if (!target.demo && autoScan && !scanAttemptedInOutage && outageDuration >= this._autoScanThresholdMs) {
+          scanAttemptedInOutage = true;
+          this._emitConnectionState({
+            state: 'searching',
+            host: target.host,
+            port: target.port,
+            message: 'Searching for BluOS Player on LAN...'
+          });
+          var rediscovered = await this.scanSubnetForBluOS({
+            port: target.port,
+            expectedMac: bluos.mac,
+            expectedName: bluos.playerName,
+            signal: signal
+          });
+          if (rediscovered) {
+            backoffIdx = 0;
+            failureStartedAt = null;
+            scanAttemptedInOutage = false;
+            continue;
+          }
+        }
+
+        this._emitConnectionState({
+          state: 'error',
+          host: target.host,
+          port: target.port,
+          message: err && err.message ? err.message : 'Unable to reach BluOS player'
+        });
+
+        var delayMs = this._backoffDelaysMs[Math.min(backoffIdx, this._backoffDelaysMs.length - 1)];
+        backoffIdx += 1;
+        await sleepMs(delayMs, signal);
+      }
+    }
+  };
+
+  BluOSController.prototype.startPolling = function () {
+    this.stop();
+    this._running = true;
+    this._stopped = false;
+    this._loopController = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    var signal = this._loopController ? this._loopController.signal : { aborted: false };
+    this._pollLoop(signal);
+  };
+
+  BluOSController.prototype.stop = function () {
+    this._running = false;
+    this._stopped = true;
+    this._stopProgressClock();
+    if (this._loopController) {
+      try {
+        this._loopController.abort();
+      } catch (_err) {
+        // Ignore abort errors
+      }
+      this._loopController = null;
+    }
+  };
+
+  BluOSController.prototype.reconnect = function () {
+    this.startPolling();
+  };
+
+  BluOSController.prototype._sendControlCommand = async function (pathWithQuery, controlType) {
+    var settings = this._safeGetSettings();
+    var bluos = settings.bluos || {};
+
+    if (controlType === 'playback' && bluos.enablePlaybackControls === false) {
+      return { ok: false, disabled: true, message: 'Playback controls are disabled in settings' };
+    }
+    if (controlType === 'volume' && bluos.enableVolumeControls === false) {
+      return { ok: false, disabled: true, message: 'Volume controls are disabled in settings' };
+    }
+
+    var target = this._resolveEndpointTarget(settings);
+    if (!target.host) {
+      return { ok: false, message: 'No BluOS player configured' };
+    }
+
+    var url = 'http://' + target.host + ':' + target.port + pathWithQuery;
+    try {
+      var res = await this._fetchWithTimeout(url, 3000, null, settings);
+      if (!res || !res.ok) {
+        return { ok: false, status: res ? res.status : 0, message: 'BluOS control request failed' };
+      }
+      var body = typeof res.text === 'function' ? await res.text() : '';
+      return { ok: true, status: res.status, body: body };
+    } catch (err) {
+      return {
+        ok: false,
+        status: 0,
+        message: (err && err.message) ? String(err.message) : 'BluOS control request failed'
+      };
+    }
+  };
+
+  BluOSController.prototype.togglePlayPause = function () {
+    return this._sendControlCommand('/Pause?toggle=1', 'playback');
+  };
+
+  BluOSController.prototype.nextTrack = function () {
+    return this._sendControlCommand('/Skip', 'playback');
+  };
+
+  BluOSController.prototype.previousTrack = function () {
+    return this._sendControlCommand('/Back', 'playback');
+  };
+
+  BluOSController.prototype.seek = function (seconds) {
+    var secVal = Math.max(0, Math.floor(Number(seconds) || 0));
+    return this._sendControlCommand('/Play?seek=' + encodeURIComponent(String(secVal)), 'playback');
+  };
+
+  BluOSController.prototype.playQueueSong = function (songId) {
+    if (songId === null || songId === undefined || String(songId).trim() === '') {
+      return Promise.resolve({ ok: false, message: 'Invalid queue track id' });
+    }
+    return this._sendControlCommand('/Play?id=' + encodeURIComponent(String(songId)), 'playback');
+  };
+
+  BluOSController.prototype.setVolume = function (level) {
+    var num = Number(level);
+    if (!Number.isFinite(num)) {
+      return Promise.resolve({ ok: false, message: 'Invalid volume level' });
+    }
+    var clamped = Math.max(0, Math.min(100, Math.round(num)));
+    return this._sendControlCommand('/Volume?level=' + encodeURIComponent(String(clamped)), 'volume');
+  };
+
+  BluOSController.prototype.setMute = function (muted) {
+    return this._sendControlCommand('/Volume?mute=' + (muted ? '1' : '0'), 'volume');
+  };
+
+  BluOSController.prototype.getLastStatus = function () {
+    return this._lastStatus;
+  };
+
+  BluOSController.prototype.getCurrentSecs = function () {
+    return this._currentSecs;
+  };
+
+  BluOSController.prototype.getConnectionState = function () {
+    return this._connectionState;
+  };
+
+  BluOSController.prototype.fetchPlaylistQueue = async function (options) {
+    var opts = options || {};
+    var settings = this._safeGetSettings();
+    var target = this._resolveEndpointTarget(settings);
+    if (!target.host) {
+      return null;
+    }
+    var url = 'http://' + target.host + ':' + target.port + '/Playlist';
+    try {
+      var res = await this._fetchWithTimeout(url, opts.timeoutMs || 3500, opts.signal || null, settings);
+      if (!res || !res.ok) {
+        return null;
+      }
+      var xml = typeof res.text === 'function' ? await res.text() : '';
+      return parsePlaylistXml(xml);
+    } catch (_err) {
+      return null;
+    }
+  };
+
+  var BluOS = {
+    parseXmlAttributes: parseXmlAttributes,
+    parseXmlTagText: parseXmlTagText,
+    parseSyncStatusXml: parseSyncStatusXml,
+    parseStatusXml: parseStatusXml,
+    parsePlaylistXml: parsePlaylistXml,
+    BluOSController: BluOSController
+  };
+
+  root.BluOSTV = root.BluOSTV || {};
+  root.BluOSTV.BluOS = BluOS;
+
+  if (typeof module !== 'undefined' && module.exports) {
+    module.exports = BluOS;
+  }
+})(typeof window !== 'undefined' ? window : globalThis);

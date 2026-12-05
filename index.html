@@ -1,0 +1,638 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="theme-color" content="#000000">
+  <title>TV Companion for BluOS</title>
+  <link rel="stylesheet" href="./css/styles.css?v=44">
+</head>
+<body class="mode-cycling is-app-booting">
+  <!-- Ambient 12%-opacity blurred cover backdrop with OLED dark radial vignette -->
+  <div id="ambient-backdrop" aria-hidden="true">
+    <div id="ambient-backdrop-image"></div>
+    <div id="ambient-vignette"></div>
+  </div>
+
+  <!-- Main 10-foot TV UI container with OLED pixel-orbit wrapper -->
+  <div id="tv-shell">
+    <div id="pixel-orbit-layer">
+      <header id="top-bar" aria-label="Player status and display controls">
+        <div class="header-left">
+          <div id="connection-pill" class="status-pill is-searching" role="status" aria-live="polite">
+            <span class="status-dot" aria-hidden="true"></span>
+            <span id="connection-player-name">BluOS</span>
+            <span class="pill-sep" aria-hidden="true">&bull;</span>
+            <span id="connection-status-text">Searching for BluOS Player on LAN...</span>
+          </div>
+
+          <button
+            type="button"
+            id="audio-format-badge"
+            class="status-pill format-pill"
+            popovertarget="signal-path-popover"
+            aria-expanded="false"
+            aria-controls="signal-path-popover"
+            tabindex="-1"
+            hidden
+          >
+            <span id="audio-service-name"></span>
+            <span class="pill-sep" aria-hidden="true">&bull;</span>
+            <span id="audio-quality-text"></span>
+          </button>
+
+          <div id="album-mode-badge" class="status-pill album-mode-pill" hidden aria-live="polite" aria-label="Album Mode">
+            <svg class="album-mode-icon" viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" focusable="false">
+              <circle cx="12" cy="12" r="9.5" fill="none" stroke="currentColor" stroke-width="1.8"/>
+              <circle cx="12" cy="12" r="6" fill="none" stroke="currentColor" stroke-width="1" opacity="0.55"/>
+              <circle cx="12" cy="12" r="3.2" fill="none" stroke="currentColor" stroke-width="1.4"/>
+              <circle cx="12" cy="12" r="1.2" fill="currentColor"/>
+            </svg>
+            <span id="album-mode-text" hidden></span>
+          </div>
+
+          <div id="demo-badge" class="status-pill demo-pill" hidden>Demo Mode</div>
+        </div>
+
+        <div class="header-right">
+          <button
+            type="button"
+            id="btn-cycle-toggle"
+            class="header-btn"
+            aria-label="Pause auto-cycling views"
+          >
+            <span class="btn-icon" aria-hidden="true">&#9208;</span>
+            <span class="btn-label">Pause Cycle</span>
+          </button>
+
+          <button
+            type="button"
+            id="btn-showcase-toggle"
+            class="header-btn"
+            aria-label="Switch to Pure Showcase mode"
+          >
+            <span class="btn-icon" aria-hidden="true">&#10530;</span>
+            <span class="btn-label">Showcase</span>
+          </button>
+
+          <button
+            type="button"
+            id="btn-fullscreen"
+            class="header-btn icon-only-btn"
+            aria-label="Enter fullscreen"
+            title="Toggle Fullscreen"
+          >
+            <span id="fullscreen-glyph" aria-hidden="true">&#x26F6;</span>
+          </button>
+
+          <button
+            type="button"
+            id="btn-settings"
+            class="header-btn icon-only-btn"
+            aria-label="Open settings"
+            title="Settings"
+          >
+            <span id="settings-glyph" aria-hidden="true">&#9881;&#xFE0E;</span>
+          </button>
+
+          <time id="header-clock" class="header-clock" aria-label="Current time">--:--</time>
+        </div>
+      </header>
+
+      <div
+        id="signal-path-popover"
+        class="signal-path-popover"
+        popover="auto"
+        aria-label="Playback Telemetry"
+      >
+        <ol id="signal-path-chain" class="signal-path-chain"></ol>
+      </div>
+
+      <!-- Showcase Ambient Wings: dim subordinate gallery photo + editorial whisper in left/right black flanks -->
+      <div id="showcase-wings-layer" class="showcase-wings-layer" aria-hidden="true" hidden>
+        <figure id="showcase-wing-photo" class="showcase-wing-item showcase-wing-photo" hidden>
+          <img id="showcase-wing-photo-img" class="showcase-wing-photo-img" alt="" decoding="async">
+        </figure>
+        <aside id="showcase-wing-whisper" class="showcase-wing-item showcase-wing-whisper" dir="auto" aria-live="polite" hidden></aside>
+      </div>
+
+      <main id="workspace" class="workspace-grid">
+        <!-- Now Playing Panel (Left in default split mode, Right when OLED mirrored) -->
+        <section id="now-playing-panel" aria-label="Now Playing">
+          <div class="showcase-artwork-stage">
+            <div class="artwork-frame">
+              <img
+                id="track-artwork"
+                alt="Album artwork"
+                decoding="async"
+                hidden
+              >
+              <div id="track-artwork-fallback" class="artwork-fallback" aria-hidden="true">
+                <svg viewBox="0 0 120 120" width="120" height="120" aria-hidden="true">
+                  <circle cx="60" cy="60" r="52" fill="none" stroke="currentColor" stroke-width="3" opacity="0.35"/>
+                  <circle cx="60" cy="60" r="34" fill="none" stroke="currentColor" stroke-width="1.5" opacity="0.22"/>
+                  <circle cx="60" cy="60" r="14" fill="none" stroke="currentColor" stroke-width="3" opacity="0.7"/>
+                  <circle cx="60" cy="60" r="4" fill="currentColor" opacity="0.85"/>
+                </svg>
+              </div>
+            </div>
+          </div>
+
+          <div class="track-meta">
+            <h1 id="track-title" dir="auto">Waiting for Playback</h1>
+            <p id="track-artist" dir="auto">Connect a BluOS player or enable Demo Mode</p>
+            <p id="track-album" dir="auto" hidden></p>
+          </div>
+
+          <div class="progress-section">
+            <div
+              id="progress-bar"
+              class="progress-bar"
+              role="slider"
+              tabindex="0"
+              aria-label="Track playback position"
+              aria-valuemin="0"
+              aria-valuemax="100"
+              aria-valuenow="0"
+              aria-valuetext="00:00 of 00:00"
+            >
+              <div id="progress-fill" class="progress-fill"></div>
+              <div id="progress-thumb" class="progress-thumb" aria-hidden="true"></div>
+            </div>
+            <div class="time-row">
+              <span id="time-elapsed">00:00</span>
+              <span id="time-total">00:00</span>
+            </div>
+          </div>
+
+          <div class="controls-strip">
+            <div id="transport-controls" class="transport-controls" aria-label="Playback controls">
+              <button type="button" id="btn-prev" class="transport-btn" aria-label="Previous track">
+                <span aria-hidden="true">&#9198;</span>
+              </button>
+              <button type="button" id="btn-play-pause" class="transport-btn primary-transport" aria-label="Play or pause">
+                <span id="play-pause-glyph" aria-hidden="true">&#9654;</span>
+              </button>
+              <button type="button" id="btn-next" class="transport-btn" aria-label="Next track">
+                <span aria-hidden="true">&#9197;</span>
+              </button>
+            </div>
+
+            <div id="volume-controls" class="volume-controls" aria-label="Volume controls">
+              <button type="button" id="btn-vol-down" class="volume-btn" aria-label="Decrease volume">
+                <span aria-hidden="true">&#128265;</span>
+              </button>
+              <div class="volume-readout" aria-live="polite">
+                <span class="volume-label">VOL</span>
+                <span id="volume-value">--%</span>
+              </div>
+              <button type="button" id="btn-vol-up" class="volume-btn" aria-label="Increase volume">
+                <span aria-hidden="true">&#128266;</span>
+              </button>
+            </div>
+          </div>
+        </section>
+
+        <!-- Dynamic Editorial Stage Panel -->
+        <section id="stage-panel" aria-label="Song and artist editorial views">
+          <div class="stage-header">
+            <div id="stage-tabs" class="stage-tabs" role="tablist" aria-label="Editorial views"></div>
+            <div id="explore-header-bar" class="explore-header-bar" hidden>
+              <button
+                type="button"
+                id="btn-explore-exit-live"
+                class="explore-exit-btn"
+                aria-label="Return to live track views"
+              >
+                <span aria-hidden="true">&#8592;</span>
+                <span>Live</span>
+              </button>
+              <nav id="explore-breadcrumbs" class="explore-breadcrumbs" aria-label="Discovery trail"></nav>
+              <span id="explore-live-track-pill" class="explore-live-track-pill" hidden></span>
+            </div>
+          </div>
+
+          <div id="stage-views" class="stage-views">
+            <article
+              id="view-lyrics"
+              class="stage-view inactive"
+              data-view="lyrics"
+              role="tabpanel"
+              tabindex="-1"
+              aria-hidden="true"
+              inert
+            ></article>
+
+            <article
+              id="view-credits"
+              class="stage-view inactive"
+              data-view="credits"
+              role="tabpanel"
+              tabindex="-1"
+              aria-hidden="true"
+              inert
+            ></article>
+
+            <article
+              id="view-anecdotes"
+              class="stage-view inactive"
+              data-view="anecdotes"
+              role="tabpanel"
+              tabindex="-1"
+              aria-hidden="true"
+              inert
+            ></article>
+
+            <article
+              id="view-album"
+              class="stage-view inactive"
+              data-view="album"
+              role="tabpanel"
+              tabindex="-1"
+              aria-hidden="true"
+              inert
+            ></article>
+
+            <article
+              id="view-tracklist"
+              class="stage-view inactive"
+              data-view="tracklist"
+              role="tabpanel"
+              tabindex="-1"
+              aria-hidden="true"
+              inert
+            ></article>
+
+            <article
+              id="view-artist"
+              class="stage-view inactive"
+              data-view="artist"
+              role="tabpanel"
+              tabindex="-1"
+              aria-hidden="true"
+              inert
+            ></article>
+
+            <article
+              id="view-gallery"
+              class="stage-view inactive"
+              data-view="gallery"
+              role="tabpanel"
+              tabindex="-1"
+              aria-hidden="true"
+              inert
+            ></article>
+
+            <article
+              id="view-related"
+              class="stage-view inactive"
+              data-view="related"
+              role="tabpanel"
+              tabindex="-1"
+              aria-hidden="true"
+              inert
+            ></article>
+
+            <article
+              id="view-artist-album"
+              class="stage-view inactive"
+              data-view="artist-album"
+              role="tabpanel"
+              tabindex="-1"
+              aria-hidden="true"
+              inert
+            ></article>
+
+            <article
+              id="view-explore"
+              class="stage-view inactive"
+              data-view="explore"
+              role="tabpanel"
+              tabindex="-1"
+              aria-hidden="true"
+              inert
+            ></article>
+          </div>
+
+          <footer class="stage-footer">
+            <div class="stage-footer-meta">
+              <div id="cycle-dots" class="cycle-dots" aria-hidden="true"></div>
+              <div id="cycle-status-note" class="cycle-status-note" aria-live="polite" hidden>
+                <svg class="cycle-status-icon" viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" focusable="false">
+                  <path d="M6 19h4V5H6v14zm8-14v14h4V5h-4z" fill="currentColor"/>
+                </svg>
+                <span id="cycle-status-label"></span>
+              </div>
+              <div id="stage-footer-source" class="stage-footer-source" hidden></div>
+            </div>
+            <div class="remote-hints" aria-hidden="true">
+              <span>&#9664;/&#9654; Switch View</span>
+              <span>&#9650;/&#9660; Scroll</span>
+              <span>S Showcase</span>
+            </div>
+          </footer>
+        </section>
+      </main>
+    </div>
+  </div>
+
+  <!-- True Black OLED Idle Screensaver (activates after 5m paused/stopped) -->
+  <div id="idle-screensaver" class="idle-screensaver" hidden aria-live="polite">
+    <div id="screensaver-drift" class="screensaver-drift">
+      <div id="screensaver-clock" class="screensaver-clock">--:--</div>
+      <div id="screensaver-status" class="screensaver-status">Idle</div>
+      <div id="screensaver-track" class="screensaver-track"></div>
+      <p class="screensaver-hint">Press any key or start playback to wake</p>
+    </div>
+  </div>
+
+  <!-- Native Top-Layer Settings Modal (NO role="dialog", NO aria-modal, NO custom focus trap) -->
+  <dialog id="settings-dialog" closedby="any" aria-labelledby="settings-title">
+    <div class="dialog-shell">
+      <header class="dialog-header">
+        <div>
+          <h2 id="settings-title">TV Companion for BluOS — Settings</h2>
+          <p class="dialog-subtitle">Saved locally on this TV in browser storage</p>
+        </div>
+        <button type="button" id="btn-close-settings" class="dialog-close-btn" aria-label="Close settings">
+          <span aria-hidden="true">&times;</span>
+        </button>
+      </header>
+
+      <div class="dialog-body">
+        <section id="settings-panel-general" class="dialog-panel">
+          <form id="settings-form" class="settings-form">
+            <fieldset class="settings-section">
+              <legend>1. Player &amp; Controls</legend>
+
+              <div class="settings-connection-grid">
+                <div class="form-group">
+                  <label for="set-bluos-ip">BluOS IP</label>
+                  <input id="set-bluos-ip" type="text" inputmode="decimal" placeholder="e.g. 192.168.1.50" autocomplete="off">
+                </div>
+                <div class="form-group">
+                  <label for="set-bluos-port">Port</label>
+                  <div class="num-unit-box is-port">
+                    <input id="set-bluos-port" type="number" min="1" max="65535" value="11000">
+                  </div>
+                </div>
+                <div class="form-group">
+                  <label for="set-bluos-hostname">Hostname Fallback</label>
+                  <input id="set-bluos-hostname" type="text" placeholder="e.g. nad-amp.local" autocomplete="off">
+                </div>
+              </div>
+
+              <div class="scan-row">
+                <button type="button" id="btn-scan-lan" class="btn-secondary">Scan LAN (/24)</button>
+                <span id="scan-status-text" class="scan-status-text" role="status" aria-live="polite">
+                  Enter your BluOS player IP or scan your subnet.
+                </span>
+              </div>
+
+              <div class="settings-row-grid">
+                <label class="setting-row" for="set-auto-scan">
+                  <span class="setting-row-label">Auto-subnet scan on startup</span>
+                  <input id="set-auto-scan" type="checkbox" class="tv-switch-input">
+                </label>
+                <label class="setting-row" for="set-demo-mode">
+                  <span class="setting-row-label">Demo mode (Mock BluOS)</span>
+                  <input id="set-demo-mode" type="checkbox" class="tv-switch-input">
+                </label>
+                <label class="setting-row" for="set-playback-controls">
+                  <span class="setting-row-label">Show playback controls</span>
+                  <input id="set-playback-controls" type="checkbox" class="tv-switch-input">
+                </label>
+                <div class="setting-row setting-row-compound">
+                  <label class="setting-row-check" for="set-volume-controls">
+                    <input id="set-volume-controls" type="checkbox" checked class="tv-switch-input">
+                    <span class="setting-row-label">Volume controls</span>
+                  </label>
+                  <div id="volume-step-wrap" class="setting-inline-metric">
+                    <label for="set-volume-step" class="inline-metric-label">Step</label>
+                    <div class="num-unit-box">
+                      <input id="set-volume-step" type="number" min="1" max="25" value="3">
+                      <span class="num-unit-tag" aria-hidden="true">%</span>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </fieldset>
+
+            <fieldset class="settings-section">
+              <legend>2. OLED Protection &amp; Showcase</legend>
+
+              <div class="settings-inline-metrics">
+                <div class="inline-metric-card">
+                  <label for="set-oled-layout" class="inline-metric-label">OLED Side Flip</label>
+                  <select id="set-oled-layout">
+                    <option value="auto">Auto-Flip Sides</option>
+                    <option value="left">Lock Normal (Art Left)</option>
+                    <option value="right">Lock Flipped (Art Right)</option>
+                  </select>
+                </div>
+                <div id="oled-mirror-metric" class="inline-metric-card">
+                  <label for="set-oled-mirror-interval" class="inline-metric-label">Flip Interval</label>
+                  <div class="num-unit-box">
+                    <input id="set-oled-mirror-interval" type="number" min="1" max="240" value="15">
+                    <span class="num-unit-tag" aria-hidden="true">min</span>
+                  </div>
+                </div>
+                <div class="inline-metric-card">
+                  <label for="set-showcase-idle-dim" class="inline-metric-label">Idle Dim (0=off)</label>
+                  <div class="num-unit-box">
+                    <input id="set-showcase-idle-dim" type="number" min="0" max="300" value="30">
+                    <span class="num-unit-tag" aria-hidden="true">sec</span>
+                  </div>
+                </div>
+                <div class="inline-metric-card">
+                  <label for="set-signal-path-timeout" class="inline-metric-label">Signal Path Timeout (0=off)</label>
+                  <div class="num-unit-box">
+                    <input id="set-signal-path-timeout" type="number" min="0" max="300" value="20">
+                    <span class="num-unit-tag" aria-hidden="true">sec</span>
+                  </div>
+                </div>
+              </div>
+
+              <div class="settings-row-grid">
+                <div class="setting-row setting-row-compound setting-row-span-2">
+                  <label class="setting-row-check" for="set-keep-screen-awake">
+                    <input id="set-keep-screen-awake" type="checkbox" checked class="tv-switch-input">
+                    <span class="setting-row-label">Keep TV screen awake while playing</span>
+                  </label>
+                  <div id="keep-awake-minutes-wrap" class="setting-inline-metric">
+                    <label for="set-keep-screen-awake-minutes" class="inline-metric-label">Idle stop (0=always)</label>
+                    <div class="num-unit-box">
+                      <input id="set-keep-screen-awake-minutes" type="number" min="0" max="1440" value="30">
+                      <span class="num-unit-tag" aria-hidden="true">min</span>
+                    </div>
+                  </div>
+                </div>
+                <label class="setting-row" for="set-progress-playhead-dot">
+                  <span class="setting-row-label">Playhead dot at rest (OLED)</span>
+                  <input id="set-progress-playhead-dot" type="checkbox" class="tv-switch-input">
+                </label>
+                <div class="setting-row setting-row-compound setting-row-span-2">
+                  <label class="setting-row-check" for="set-adaptive-accent-color">
+                    <input id="set-adaptive-accent-color" type="checkbox" class="tv-switch-input">
+                    <span class="setting-row-label">Album-Art Adaptive Accent Color</span>
+                  </label>
+                  <div id="adaptive-accent-mode-wrap" class="setting-inline-metric">
+                    <label for="set-adaptive-accent-mode" class="inline-metric-label">Color Style</label>
+                    <select id="set-adaptive-accent-mode">
+                      <option value="vibrant">Vibrant (Distinct)</option>
+                      <option value="legacy">Legacy (Muted)</option>
+                    </select>
+                  </div>
+                </div>
+                <label class="setting-row" for="set-showcase-album-rotation">
+                  <span class="setting-row-label">Showcase visual rotation (Album)</span>
+                  <input id="set-showcase-album-rotation" type="checkbox" checked class="tv-switch-input">
+                </label>
+                <label class="setting-row" for="set-showcase-ambient-whisper">
+                  <span class="setting-row-label">Showcase ambient whisper (Album Mode)</span>
+                  <input id="set-showcase-ambient-whisper" type="checkbox" checked class="tv-switch-input">
+                </label>
+              </div>
+            </fieldset>
+
+            <fieldset class="settings-section">
+              <legend>3. Editorial Views &amp; Cycling</legend>
+
+              <div class="views-header-bar">
+                <span class="meta-label">Enabled Information Views</span>
+                <div class="setting-inline-metric">
+                  <label for="set-cycle-interval" class="inline-metric-label">Auto-Cycle Interval</label>
+                  <div class="num-unit-box">
+                    <input id="set-cycle-interval" type="number" min="3" max="120" value="20">
+                    <span class="num-unit-tag" aria-hidden="true">sec</span>
+                  </div>
+                </div>
+              </div>
+
+              <div class="view-chip-grid">
+                <label class="view-chip" for="set-enable-lyrics">
+                  <input id="set-enable-lyrics" type="checkbox" checked class="view-chip-input">
+                  <span class="view-chip-label">Lyrics</span>
+                </label>
+                <label class="view-chip" for="set-enable-credits">
+                  <input id="set-enable-credits" type="checkbox" checked class="view-chip-input">
+                  <span class="view-chip-label">Credits &amp; Personnel</span>
+                </label>
+                <label class="view-chip" for="set-enable-anecdotes">
+                  <input id="set-enable-anecdotes" type="checkbox" checked class="view-chip-input">
+                  <span class="view-chip-label">Anecdotes &amp; Stories</span>
+                </label>
+                <label class="view-chip" for="set-enable-album">
+                  <input id="set-enable-album" type="checkbox" checked class="view-chip-input">
+                  <span class="view-chip-label">Album Deep-Dive</span>
+                </label>
+                <label class="view-chip" for="set-enable-tracklist">
+                  <input id="set-enable-tracklist" type="checkbox" checked class="view-chip-input">
+                  <span class="view-chip-label">Album Tracklist</span>
+                </label>
+                <label class="view-chip" for="set-enable-artist">
+                  <input id="set-enable-artist" type="checkbox" checked class="view-chip-input">
+                  <span class="view-chip-label">Artist Profile &amp; Fanart</span>
+                </label>
+                <label class="view-chip" for="set-enable-gallery">
+                  <input id="set-enable-gallery" type="checkbox" checked class="view-chip-input">
+                  <span class="view-chip-label">Liner Gallery</span>
+                </label>
+                <label class="view-chip" for="set-enable-related">
+                  <input id="set-enable-related" type="checkbox" checked class="view-chip-input">
+                  <span class="view-chip-label">Related Music</span>
+                </label>
+              </div>
+            </fieldset>
+
+            <fieldset class="settings-section">
+              <legend>4. Metadata &amp; AI Keys (Optional)</legend>
+              <div class="settings-grid-2">
+                <div class="form-group">
+                  <label for="set-gemini-key">Google Gemini API Key</label>
+                  <input id="set-gemini-key" type="text" placeholder="AIza..." autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false">
+                  <span id="status-gemini-key" class="api-key-status" role="status" aria-live="polite"></span>
+                </div>
+                <div class="form-group">
+                  <label for="set-gemini-model">Gemini Model</label>
+                  <select id="set-gemini-model">
+                    <option value="gemini-3.5-flash-lite">gemini-3.5-flash-lite (Fast)</option>
+                    <option value="gemini-3.8-flash">gemini-3.8-flash (Rich)</option>
+                  </select>
+                </div>
+                <div class="form-group">
+                  <label for="set-listenbrainz-token">ListenBrainz User Token</label>
+                  <input id="set-listenbrainz-token" type="text" placeholder="Optional free token (listenbrainz.org/settings)" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false">
+                  <span id="status-listenbrainz-token" class="api-key-status" role="status" aria-live="polite"></span>
+                </div>
+                <div class="form-group">
+                  <label for="set-audiodb-key">TheAudioDB Key</label>
+                  <input id="set-audiodb-key" type="text" placeholder="Leave blank to skip (123 = public)" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false">
+                  <span id="status-audiodb-key" class="api-key-status" role="status" aria-live="polite"></span>
+                </div>
+              </div>
+              <label class="setting-row" id="listenbrainz-scrobble-row" for="set-listenbrainz-scrobble">
+                <span class="setting-row-label">Scrobble listens to ListenBrainz (skips radio streams)</span>
+                <input id="set-listenbrainz-scrobble" type="checkbox" class="tv-switch-input">
+              </label>
+              <label class="setting-row" for="set-related-blurbs">
+                <span class="setting-row-label">Show AI similarity blurbs in Related Music</span>
+                <input id="set-related-blurbs" type="checkbox" checked class="tv-switch-input">
+              </label>
+              <div id="api-key-debug-wrap" class="api-key-debug-wrap" hidden>
+                <span class="meta-label">API Key Verification Diagnostics</span>
+                <pre id="api-key-debug-log" class="api-key-debug-log" tabindex="0"></pre>
+              </div>
+            </fieldset>
+
+            <fieldset class="settings-section">
+              <legend>5. System &amp; LG webOS Renewal</legend>
+              <div class="settings-renewal-row">
+                <div class="form-group">
+                  <label for="set-lg-token">LG Dev Mode 64-char Session Token</label>
+                  <input id="set-lg-token" type="password" placeholder="Optional 64-char sessionToken" autocomplete="off">
+                </div>
+                <button type="button" id="btn-renew-webos" class="btn-secondary">Renew Session Now</button>
+              </div>
+              <div id="webos-renewal-status" class="renewal-status-line" aria-live="polite"></div>
+
+              <div class="dialog-actions">
+                <button type="button" id="btn-send-debug-log" class="btn-secondary">Send Debug Log</button>
+                <button type="button" id="btn-clear-cache" class="btn-secondary">Clear Metadata Cache</button>
+                <button type="button" id="btn-reset-settings" class="btn-danger-ghost">Reset to Defaults</button>
+                <span id="settings-feedback" class="form-feedback" role="status" aria-live="polite">
+                  Changes auto-save automatically.
+                </span>
+              </div>
+            </fieldset>
+          </form>
+        </section>
+      </div>
+    </div>
+  </dialog>
+
+  <!-- Strict dependency-ordered classic deferred scripts (works on both http:// and file:// .ipk) -->
+  <script defer src="./js/config.js?v=28"></script>
+  <script defer src="./js/logger.js?v=18"></script>
+  <script defer src="./js/cache.js?v=18"></script>
+  <script defer src="./js/lrc-parser.js?v=18"></script>
+  <script defer src="./js/mock-bluos.js?v=19"></script>
+  <script defer src="./js/bluos.js?v=20"></script>
+  <script defer src="./js/metadata-utils.js?v=1"></script>
+  <script defer src="./js/metadata-clients.js?v=1"></script>
+  <script defer src="./js/metadata-catalog.js?v=1"></script>
+  <script defer src="./js/metadata-credits.js?v=1"></script>
+  <script defer src="./js/metadata-stories.js?v=1"></script>
+  <script defer src="./js/metadata-explore.js?v=1"></script>
+  <script defer src="./js/metadata.js?v=41"></script>
+  <script defer src="./js/webos-renewal.js?v=18"></script>
+  <script defer src="./js/ui-color.js?v=2"></script>
+  <script defer src="./js/ui-wings.js?v=1"></script>
+  <script defer src="./js/ui-settings.js?v=3"></script>
+  <script defer src="./js/ui-explore.js?v=1"></script>
+  <script defer src="./js/ui.js?v=39"></script>
+  <script defer src="./js/album-session.js?v=3"></script>
+  <script defer src="./js/scrobbler.js?v=1"></script>
+  <script defer src="./js/app.js?v=39"></script>
+</body>
+</html>

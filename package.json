@@ -1,0 +1,35 @@
+{
+  "name": "tv-companion-for-bluos",
+  "version": "1.0.0",
+  "description": "Zero-dependency 4K OLED TV companion web app for BluOS & LG webOS (LAN HTTP & standalone .ipk)",
+  "license": "MIT",
+  "author": "tuvalo",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/tuvalo/tv-companion-for-bluos.git"
+  },
+  "homepage": "https://tuvalo.github.io/tv-companion-for-bluos/",
+  "bugs": {
+    "url": "https://github.com/tuvalo/tv-companion-for-bluos/issues"
+  },
+  "keywords": [
+    "bluos",
+    "bluesound",
+    "nad",
+    "webos",
+    "lg-tv",
+    "oled",
+    "now-playing",
+    "gemini",
+    "listenbrainz",
+    "musicbrainz"
+  ],
+  "scripts": {
+    "start": "node scripts/serve.js",
+    "build:ipk": "node scripts/build-ipk.js",
+    "test": "node --test tests/*.test.js"
+  },
+  "engines": {
+    "node": ">=18.0.0"
+  }
+}

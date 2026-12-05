@@ -1,0 +1,274 @@
+#!/usr/bin/env node
+/**
+ * Zero-dependency plain-HTTP LAN server for BluOS Now Playing TV App.
+ * Serves static files over HTTP (required by LG webOS to avoid Mixed Content / PNA blocks).
+ */
+'use strict';
+
+const http = require('http');
+const fs = require('fs');
+const path = require('path');
+const os = require('os');
+
+const ROOT_DIR = path.resolve(__dirname, '..');
+const PORT = Number(process.env.PORT || 8080);
+const HOST = process.env.HOST || '0.0.0.0';
+
+const MIME_TYPES = {
+  '.html': 'text/html; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.js': 'application/javascript; charset=utf-8',
+  '.json': 'application/json; charset=utf-8',
+  '.png': 'image/png',
+  '.svg': 'image/svg+xml; charset=utf-8',
+  '.ico': 'image/x-icon',
+  '.txt': 'text/plain; charset=utf-8',
+  '.woff2': 'font/woff2',
+  '.woff': 'font/woff',
+  '.ttf': 'font/ttf'
+};
+
+function getLanAddresses() {
+  const interfaces = os.networkInterfaces();
+  const addresses = [];
+  for (const ifaceList of Object.values(interfaces)) {
+    if (!Array.isArray(ifaceList)) continue;
+    for (const iface of ifaceList) {
+      if (iface && iface.family === 'IPv4' && !iface.internal) {
+        addresses.push(iface.address);
+      }
+    }
+  }
+  return addresses;
+}
+
+function resolveStaticPath(pathname) {
+  const decoded = decodeURIComponent(pathname === '/' ? '/index.html' : pathname);
+  const normalized = path.posix.normalize(decoded).replace(/^(\.\.(\/|\\|$))+/, '');
+  const fullPath = path.resolve(ROOT_DIR, '.' + normalized);
+  if (!fullPath.startsWith(ROOT_DIR + path.sep) && fullPath !== path.join(ROOT_DIR, 'index.html')) {
+    return null;
+  }
+  const rel = path.relative(ROOT_DIR, fullPath);
+  // Prevent serving hidden files, tests, scripts, or dist artifacts over HTTP
+  const allowedTopLevel = new Set(['index.html', 'appinfo.json', 'icon.png', 'largeIcon.png']);
+  const firstSegment = rel.split(path.sep)[0];
+  if (!allowedTopLevel.has(rel) && firstSegment !== 'css' && firstSegment !== 'js') {
+    return null;
+  }
+  return fullPath;
+}
+
+const MAX_DEBUG_LOG_BYTES = 5 * 1024 * 1024;
+
+function sanitizeSlug(str) {
+  const cleaned = String(str || '')
+    .normalize('NFKD')
+    .replace(/[^\w\s-]/g, '')
+    .trim()
+    .replace(/[\s_-]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .toLowerCase();
+  return cleaned.slice(0, 48);
+}
+
+function formatLogTimestamp(date) {
+  return date.toISOString().replace(/[:.]/g, '-').slice(0, 19);
+}
+
+function sendJson(res, statusCode, obj, extraHeaders) {
+  const headers = Object.assign(
+    {
+      'Content-Type': 'application/json; charset=utf-8',
+      'Cache-Control': 'no-store'
+    },
+    extraHeaders || {}
+  );
+  res.writeHead(statusCode, headers);
+  res.end(JSON.stringify(obj));
+}
+
+function handleDebugLogPost(req, res, logDir, quiet) {
+  const corsHeaders = {
+    'Access-Control-Allow-Origin': '*',
+    'Access-Control-Allow-Methods': 'POST, OPTIONS',
+    'Access-Control-Allow-Headers': 'Content-Type, Accept'
+  };
+
+  let totalBytes = 0;
+  let tooLarge = false;
+  const chunks = [];
+
+  req.on('data', (chunk) => {
+    if (tooLarge) return;
+    totalBytes += chunk.length;
+    if (totalBytes > MAX_DEBUG_LOG_BYTES) {
+      tooLarge = true;
+      sendJson(res, 413, { ok: false, error: 'Debug log payload too large' }, corsHeaders);
+      req.destroy();
+      return;
+    }
+    chunks.push(chunk);
+  });
+
+  req.on('error', () => {
+    if (!res.headersSent) {
+      sendJson(res, 400, { ok: false, error: 'Request stream error' }, corsHeaders);
+    }
+  });
+
+  req.on('end', () => {
+    if (tooLarge || res.headersSent) return;
+    let payload;
+    try {
+      const raw = Buffer.concat(chunks).toString('utf8');
+      payload = JSON.parse(raw);
+    } catch (_err) {
+      sendJson(res, 400, { ok: false, error: 'Invalid JSON body' }, corsHeaders);
+      return;
+    }
+
+    if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
+      sendJson(res, 400, { ok: false, error: 'Expected JSON object payload' }, corsHeaders);
+      return;
+    }
+
+    try {
+      fs.mkdirSync(logDir, { recursive: true });
+      const track = payload.trackSession && payload.trackSession.track ? payload.trackSession.track : null;
+      const artistSlug = sanitizeSlug(track && track.artist);
+      const titleSlug = sanitizeSlug(track && track.title);
+      const trackSlug = [artistSlug, titleSlug].filter(Boolean).join('_') || 'idle';
+      const fileName = `${formatLogTimestamp(new Date())}_${trackSlug}.json`;
+      const filePath = path.join(logDir, fileName);
+      const latestPath = path.join(logDir, 'latest.json');
+      const serialized = JSON.stringify(payload, null, 2) + '\n';
+
+      fs.writeFileSync(filePath, serialized, 'utf8');
+      fs.writeFileSync(latestPath, serialized, 'utf8');
+
+      const relFile = path.relative(ROOT_DIR, filePath);
+      const relLatest = path.relative(ROOT_DIR, latestPath);
+      const displayFile = relFile.startsWith('..') ? filePath : relFile;
+      const displayLatest = relLatest.startsWith('..') ? latestPath : relLatest;
+
+      if (!quiet) {
+        const trackLabel = track && (track.artist || track.title)
+          ? `${track.artist || 'Unknown'} - ${track.title || 'Unknown'}`
+          : 'Idle / No Track';
+        console.log(`[debug-log] Saved ${displayFile} (and ${displayLatest}) [${trackLabel}]`);
+      }
+
+      sendJson(res, 200, { ok: true, file: displayFile, latestFile: displayLatest }, corsHeaders);
+    } catch (writeErr) {
+      sendJson(res, 500, { ok: false, error: writeErr.message || 'Failed to save debug log' }, corsHeaders);
+    }
+  });
+}
+
+function createServer(options) {
+  const opts = options || {};
+  const logDir = opts.logDir || path.join(ROOT_DIR, 'logs');
+  const quiet = Boolean(opts.quiet);
+
+  return http.createServer((req, res) => {
+    let reqUrl;
+    try {
+      const hostHeader = typeof req.headers.host === 'string' && req.headers.host.trim()
+        ? req.headers.host.trim()
+        : 'localhost';
+      reqUrl = new URL(req.url || '/', `http://${hostHeader}`);
+    } catch (_err) {
+      res.writeHead(400, { 'Content-Type': 'text/plain; charset=utf-8' });
+      res.end('Bad Request');
+      return;
+    }
+
+    if (reqUrl.pathname === '/api/debug-log') {
+      if (req.method === 'OPTIONS') {
+        res.writeHead(204, {
+          'Access-Control-Allow-Origin': '*',
+          'Access-Control-Allow-Methods': 'POST, OPTIONS',
+          'Access-Control-Allow-Headers': 'Content-Type, Accept'
+        });
+        res.end();
+        return;
+      }
+      if (req.method === 'POST') {
+        handleDebugLogPost(req, res, logDir, quiet);
+        return;
+      }
+      res.writeHead(405, { 'Content-Type': 'text/plain; charset=utf-8' });
+      res.end('Method Not Allowed');
+      return;
+    }
+
+    if (req.method !== 'GET' && req.method !== 'HEAD') {
+      res.writeHead(405, { 'Content-Type': 'text/plain; charset=utf-8' });
+      res.end('Method Not Allowed');
+      return;
+    }
+
+    let filePath;
+    try {
+      filePath = resolveStaticPath(reqUrl.pathname);
+    } catch (_err) {
+      res.writeHead(400, { 'Content-Type': 'text/plain; charset=utf-8' });
+      res.end('Bad Request');
+      return;
+    }
+
+    if (!filePath) {
+      res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
+      res.end('Not Found');
+      return;
+    }
+
+    fs.readFile(filePath, (err, content) => {
+      if (err) {
+        res.writeHead(err.code === 'ENOENT' ? 404 : 500, { 'Content-Type': 'text/plain; charset=utf-8' });
+        res.end(err.code === 'ENOENT' ? 'Not Found' : 'Server Error');
+        return;
+      }
+      const ext = path.extname(filePath).toLowerCase();
+      res.writeHead(200, {
+        'Content-Type': MIME_TYPES[ext] || 'application/octet-stream',
+        'Cache-Control': 'no-store, no-cache, must-revalidate'
+      });
+      if (req.method === 'HEAD') {
+        res.end();
+      } else {
+        res.end(content);
+      }
+    });
+  });
+}
+
+function printStartupBanner(port) {
+  const lanIps = getLanAddresses();
+  const primaryIp = lanIps[0] || 'localhost';
+  const baseUrl = `http://${primaryIp}:${port}/`;
+
+  console.log('');
+  console.log('========================================================================');
+  console.log('  TV Companion for BluOS — Local HTTP Server');
+  console.log('========================================================================');
+  console.log(`  TV Browser URL : ${baseUrl}`);
+  if (lanIps.length > 1) {
+    lanIps.slice(1).forEach((ip) => console.log(`  Alternate LAN  : http://${ip}:${port}/`));
+  }
+  console.log('');
+  console.log('  Configure player IP & optional API keys directly in TV Settings (Gear icon)');
+  console.log('  using the TV remote or the LG ThinQ mobile app keyboard.');
+  console.log('========================================================================');
+  console.log('');
+}
+
+if (require.main === module) {
+  const server = createServer();
+  server.listen(PORT, HOST, () => {
+    printStartupBanner(PORT);
+  });
+}
+
+module.exports = { createServer, getLanAddresses, resolveStaticPath };
