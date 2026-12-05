@@ -1115,8 +1115,12 @@
     var albumEl = byId('track-album');
 
     var title = s.title || (meta.track && meta.track.title) || 'Waiting for Playback';
+    var hasDemoMode = Boolean(root.BluOSTV && root.BluOSTV.MockBluOS);
+    var idleSubtitle = hasDemoMode
+      ? 'Connect a BluOS player or enable Demo Mode'
+      : 'Connect a BluOS player in Settings';
     var artist = s.artist || (meta.track && meta.track.artist) ||
-      (nonTrackInput ? getNonTrackInputSubtitle(s) : 'Connect a BluOS player or enable Demo Mode');
+      (nonTrackInput ? getNonTrackInputSubtitle(s) : idleSubtitle);
     var album = s.album || (meta.track && meta.track.album) || '';
     var year = s.year || (meta.album && meta.album.year) || '';
 

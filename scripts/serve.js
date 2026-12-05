@@ -9,6 +9,7 @@ const http = require('http');
 const fs = require('fs');
 const path = require('path');
 const os = require('os');
+const { buildDemoHtml } = require('./build-demo');
 
 const ROOT_DIR = path.resolve(__dirname, '..');
 const PORT = Number(process.env.PORT || 8080);
@@ -170,6 +171,7 @@ function createServer(options) {
   const opts = options || {};
   const logDir = opts.logDir || path.join(ROOT_DIR, 'logs');
   const quiet = Boolean(opts.quiet);
+  const enableDebugLog = Boolean(opts.enableDebugLog);
 
   return http.createServer((req, res) => {
     let reqUrl;
@@ -185,6 +187,11 @@ function createServer(options) {
     }
 
     if (reqUrl.pathname === '/api/debug-log') {
+      if (!enableDebugLog) {
+        res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
+        res.end('Not Found');
+        return;
+      }
       if (req.method === 'OPTIONS') {
         res.writeHead(204, {
           'Access-Control-Allow-Origin': '*',
@@ -206,6 +213,32 @@ function createServer(options) {
     if (req.method !== 'GET' && req.method !== 'HEAD') {
       res.writeHead(405, { 'Content-Type': 'text/plain; charset=utf-8' });
       res.end('Method Not Allowed');
+      return;
+    }
+
+    if (reqUrl.pathname === '/demo' || reqUrl.pathname === '/demo.html') {
+      fs.readFile(path.join(ROOT_DIR, 'index.html'), 'utf8', (err, rawHtml) => {
+        if (err) {
+          res.writeHead(500, { 'Content-Type': 'text/plain; charset=utf-8' });
+          res.end('Server Error');
+          return;
+        }
+        try {
+          const demoHtml = buildDemoHtml(rawHtml);
+          res.writeHead(200, {
+            'Content-Type': 'text/html; charset=utf-8',
+            'Cache-Control': 'no-store, no-cache, must-revalidate'
+          });
+          if (req.method === 'HEAD') {
+            res.end();
+          } else {
+            res.end(demoHtml);
+          }
+        } catch (_transformErr) {
+          res.writeHead(500, { 'Content-Type': 'text/plain; charset=utf-8' });
+          res.end('Demo Build Error');
+        }
+      });
       return;
     }
 
@@ -244,7 +277,8 @@ function createServer(options) {
   });
 }
 
-function printStartupBanner(port) {
+function printStartupBanner(port, options) {
+  const opts = options || {};
   const lanIps = getLanAddresses();
   const primaryIp = lanIps[0] || 'localhost';
   const baseUrl = `http://${primaryIp}:${port}/`;
@@ -254,9 +288,11 @@ function printStartupBanner(port) {
   console.log('  TV Companion for BluOS — Local HTTP Server');
   console.log('========================================================================');
   console.log(`  TV Browser URL : ${baseUrl}`);
+  console.log(`  Demo Preview   : http://${primaryIp}:${port}/demo.html`);
   if (lanIps.length > 1) {
     lanIps.slice(1).forEach((ip) => console.log(`  Alternate LAN  : http://${ip}:${port}/`));
   }
+  console.log(`  Debug Log API  : ${opts.enableDebugLog ? 'enabled (logs/)' : 'disabled (pass --debug-log or ENABLE_DEBUG_LOG=1 to enable)'}`);
   console.log('');
   console.log('  Configure player IP & optional API keys directly in TV Settings (Gear icon)');
   console.log('  using the TV remote or the LG ThinQ mobile app keyboard.');
@@ -265,9 +301,10 @@ function printStartupBanner(port) {
 }
 
 if (require.main === module) {
-  const server = createServer();
+  const enableDebugLog = process.env.ENABLE_DEBUG_LOG === '1' || process.argv.includes('--debug-log');
+  const server = createServer({ enableDebugLog });
   server.listen(PORT, HOST, () => {
-    printStartupBanner(PORT);
+    printStartupBanner(PORT, { enableDebugLog });
   });
 }
 

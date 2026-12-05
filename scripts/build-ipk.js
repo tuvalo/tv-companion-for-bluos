@@ -24,6 +24,11 @@ const APP_ITEMS = [
   'js'
 ];
 
+const EXCLUDED_IPK_REL_PATHS = new Set([
+  'js/mock-bluos.js',
+  'js/demo-bootstrap.js'
+]);
+
 function collectFiles(dirPath, prefix) {
   const results = [];
   const entries = fs.readdirSync(dirPath, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name));
@@ -31,6 +36,7 @@ function collectFiles(dirPath, prefix) {
     if (entry.name.startsWith('.')) continue;
     const abs = path.join(dirPath, entry.name);
     const rel = prefix ? `${prefix}/${entry.name}` : entry.name;
+    if (EXCLUDED_IPK_REL_PATHS.has(rel)) continue;
     if (entry.isDirectory()) {
       results.push({ type: 'dir', rel, abs });
       results.push(...collectFiles(abs, rel));
@@ -203,6 +209,9 @@ function tryAresPackage() {
   fs.mkdirSync(stagingDir, { recursive: true });
   for (const item of APP_ITEMS) {
     fs.cpSync(path.join(ROOT_DIR, item), path.join(stagingDir, item), { recursive: true });
+  }
+  for (const relPath of EXCLUDED_IPK_REL_PATHS) {
+    fs.rmSync(path.join(stagingDir, relPath), { force: true });
   }
   try {
     execFileSync('ares-package', [stagingDir, '-o', DIST_DIR], { stdio: 'inherit' });

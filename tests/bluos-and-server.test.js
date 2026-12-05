@@ -262,7 +262,7 @@ test('Serve LAN HTTP: blocks path traversal & internal dirs, handles OPTIONS/HEA
   assert.ok(resolveStaticPath('/js/app.js') && resolveStaticPath('/js/app.js').endsWith(path.join('js', 'app.js')));
 
   const tempLogDir = fs.mkdtempSync(path.join(os.tmpdir(), 'bluos-serve-test-'));
-  const server = createServer({ logDir: tempLogDir, quiet: true });
+  const server = createServer({ logDir: tempLogDir, quiet: true, enableDebugLog: true });
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
 
   try {

@@ -240,6 +240,11 @@
 
     // 1. Load settings from TV localStorage; always boot in Split-Screen Editorial mode
     this.state.settings = Config ? Config.loadSettings() : null;
+    if (this.state.settings && this.state.settings.demo && this.state.settings.demo.enabled && !MockBluOS) {
+      this.state.settings = Config
+        ? Config.saveSettings({ demo: { enabled: false } })
+        : Object.assign({}, this.state.settings, { demo: { enabled: false } });
+    }
     this.state.userLockedShowcase = false;
 
     // 2. Initialize TTL IndexedDB Cache and defer expired + obsolete-version pruning

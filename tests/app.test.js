@@ -1520,7 +1520,7 @@ test('DebugLogger + Serve POST /api/debug-log: tracks current track decisions/AP
   const gitignore = fs.readFileSync(path.join(rootDir, '.gitignore'), 'utf8');
 
   assert.match(html, /id="btn-send-debug-log"/);
-  assert.match(html, /src="\.\/js\/logger\.js\?v=\d+"[\s\S]*?src="\.\/js\/metadata\.js\?v=\d+"[\s\S]*?src="\.\/js\/app\.js\?v=\d+"/);
+  assert.match(html, /src="\.\/js\/logger\.js\?v=[\d.]+"[\s\S]*?src="\.\/js\/metadata\.js\?v=[\d.]+"[\s\S]*?src="\.\/js\/app\.js\?v=[\d.]+"/);
   assert.match(uiJs, /btn-send-debug-log[\s\S]*?onSendDebugLog/);
   assert.match(appJs, /AppController\.prototype\.sendDebugLog/);
   assert.match(gitignore, /^logs\/$/m);
@@ -1641,7 +1641,7 @@ test('DebugLogger + Serve POST /api/debug-log: tracks current track decisions/AP
 
   // Verify secrets are redacted in both API call URLs and settings snapshot
   const tempLogDir = fs.mkdtempSync(path.join(os.tmpdir(), 'bluos-debug-logs-'));
-  const server = createServer({ logDir: tempLogDir, quiet: true });
+  const server = createServer({ logDir: tempLogDir, quiet: true, enableDebugLog: true });
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
 
   try {
@@ -3855,7 +3855,7 @@ test('Fixed OLED Soft White (#e8eef5), Simplified Settings Categorization, Split
   assert.equal('softWhiteText' in cleaned.ui, false);
 
   // Option B categorized layout, narrow numeric unit boxes, pill switches, and view chips
-  assert.ok(html.includes('class="settings-connection-grid"'));
+  assert.ok(html.includes('class="settings-connection-grid'));
   assert.ok(html.includes('class="num-unit-box'));
   assert.ok(html.includes('class="settings-row-grid"'));
   assert.ok(html.includes('class="view-chip-grid"'));

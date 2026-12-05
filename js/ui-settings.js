@@ -17,6 +17,17 @@
 
   root.BluOSTV = root.BluOSTV || {};
 
+  function isDemoModeAvailable() {
+    return Boolean(root.BluOSTV && root.BluOSTV.MockBluOS);
+  }
+
+  function isWebDemoRuntime() {
+    return typeof document !== 'undefined' &&
+      document.body &&
+      document.body.classList &&
+      document.body.classList.contains('is-web-demo');
+  }
+
   function bindSettingsDialogBackdropAndClose(self, dialog, byId) {
     // Mandatory fallback for browsers without native <dialog closedby="any">
     if (typeof HTMLDialogElement !== 'undefined' && !('closedBy' in HTMLDialogElement.prototype)) {
@@ -471,7 +482,12 @@
       setChecked('set-volume-controls', volControlsEnabled);
       setVal('set-volume-step', bluos.volumeStep || 3);
       this._syncDependentSettingsState();
-      setChecked('set-demo-mode', Boolean(demo.enabled));
+      var demoRow = byId('setting-row-demo-mode');
+      var demoAvailable = isDemoModeAvailable();
+      if (demoRow) {
+        demoRow.hidden = !demoAvailable || isWebDemoRuntime();
+      }
+      setChecked('set-demo-mode', demoAvailable ? Boolean(demo.enabled) : false);
 
       setVal('set-cycle-interval', ui.autoCycleIntervalSeconds || 20);
       var oledLayout = (ui.oledLayoutMode === 'left' || ui.oledLayoutMode === 'right') ? ui.oledLayoutMode : 'auto';
@@ -686,7 +702,9 @@
           lgDevSessionToken: getVal('set-lg-token')
         },
         demo: {
-          enabled: getChecked('set-demo-mode')
+          enabled: isWebDemoRuntime()
+            ? true
+            : (isDemoModeAvailable() ? getChecked('set-demo-mode') : false)
         }
       };
 

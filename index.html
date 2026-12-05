@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <meta name="theme-color" content="#000000">
   <title>TV Companion for BluOS</title>
-  <link rel="stylesheet" href="./css/styles.css?v=44">
+  <link rel="stylesheet" href="./css/styles.css?v=1.0.0">
 </head>
 <body class="mode-cycling is-app-booting">
   <!-- Ambient 12%-opacity blurred cover backdrop with OLED dark radial vignette -->
@@ -140,7 +140,7 @@
 
           <div class="track-meta">
             <h1 id="track-title" dir="auto">Waiting for Playback</h1>
-            <p id="track-artist" dir="auto">Connect a BluOS player or enable Demo Mode</p>
+            <p id="track-artist" dir="auto">Connect a BluOS player in Settings</p>
             <p id="track-album" dir="auto" hidden></p>
           </div>
 
@@ -362,10 +362,10 @@
       <div class="dialog-body">
         <section id="settings-panel-general" class="dialog-panel">
           <form id="settings-form" class="settings-form">
-            <fieldset class="settings-section">
+            <fieldset id="settings-section-player" class="settings-section">
               <legend>1. Player &amp; Controls</legend>
 
-              <div class="settings-connection-grid">
+              <div class="settings-connection-grid demo-hide-field">
                 <div class="form-group">
                   <label for="set-bluos-ip">BluOS IP</label>
                   <input id="set-bluos-ip" type="text" inputmode="decimal" placeholder="e.g. 192.168.1.50" autocomplete="off">
@@ -382,7 +382,7 @@
                 </div>
               </div>
 
-              <div class="scan-row">
+              <div class="scan-row demo-hide-field">
                 <button type="button" id="btn-scan-lan" class="btn-secondary">Scan LAN (/24)</button>
                 <span id="scan-status-text" class="scan-status-text" role="status" aria-live="polite">
                   Enter your BluOS player IP or scan your subnet.
@@ -390,11 +390,11 @@
               </div>
 
               <div class="settings-row-grid">
-                <label class="setting-row" for="set-auto-scan">
+                <label class="setting-row demo-hide-field" for="set-auto-scan">
                   <span class="setting-row-label">Auto-subnet scan on startup</span>
                   <input id="set-auto-scan" type="checkbox" class="tv-switch-input">
                 </label>
-                <label class="setting-row" for="set-demo-mode">
+                <label id="setting-row-demo-mode" class="setting-row" for="set-demo-mode">
                   <span class="setting-row-label">Demo mode (Mock BluOS)</span>
                   <input id="set-demo-mode" type="checkbox" class="tv-switch-input">
                 </label>
@@ -545,7 +545,7 @@
               </div>
             </fieldset>
 
-            <fieldset class="settings-section">
+            <fieldset id="settings-section-apis" class="settings-section">
               <legend>4. Metadata &amp; AI Keys (Optional)</legend>
               <div class="settings-grid-2">
                 <div class="form-group">
@@ -585,19 +585,19 @@
               </div>
             </fieldset>
 
-            <fieldset class="settings-section">
+            <fieldset id="settings-section-webos" class="settings-section">
               <legend>5. System &amp; LG webOS Renewal</legend>
-              <div class="settings-renewal-row">
+              <div class="settings-renewal-row demo-hide-field">
                 <div class="form-group">
                   <label for="set-lg-token">LG Dev Mode 64-char Session Token</label>
                   <input id="set-lg-token" type="password" placeholder="Optional 64-char sessionToken" autocomplete="off">
                 </div>
                 <button type="button" id="btn-renew-webos" class="btn-secondary">Renew Session Now</button>
               </div>
-              <div id="webos-renewal-status" class="renewal-status-line" aria-live="polite"></div>
+              <div id="webos-renewal-status" class="renewal-status-line demo-hide-field" aria-live="polite"></div>
 
               <div class="dialog-actions">
-                <button type="button" id="btn-send-debug-log" class="btn-secondary">Send Debug Log</button>
+                <button type="button" id="btn-send-debug-log" class="btn-secondary demo-hide-field">Send Debug Log</button>
                 <button type="button" id="btn-clear-cache" class="btn-secondary">Clear Metadata Cache</button>
                 <button type="button" id="btn-reset-settings" class="btn-danger-ghost">Reset to Defaults</button>
                 <span id="settings-feedback" class="form-feedback" role="status" aria-live="polite">
@@ -612,27 +612,26 @@
   </dialog>
 
   <!-- Strict dependency-ordered classic deferred scripts (works on both http:// and file:// .ipk) -->
-  <script defer src="./js/config.js?v=28"></script>
-  <script defer src="./js/logger.js?v=18"></script>
-  <script defer src="./js/cache.js?v=18"></script>
-  <script defer src="./js/lrc-parser.js?v=18"></script>
-  <script defer src="./js/mock-bluos.js?v=19"></script>
-  <script defer src="./js/bluos.js?v=20"></script>
-  <script defer src="./js/metadata-utils.js?v=1"></script>
-  <script defer src="./js/metadata-clients.js?v=1"></script>
-  <script defer src="./js/metadata-catalog.js?v=1"></script>
-  <script defer src="./js/metadata-credits.js?v=1"></script>
-  <script defer src="./js/metadata-stories.js?v=1"></script>
-  <script defer src="./js/metadata-explore.js?v=1"></script>
-  <script defer src="./js/metadata.js?v=41"></script>
-  <script defer src="./js/webos-renewal.js?v=18"></script>
-  <script defer src="./js/ui-color.js?v=2"></script>
-  <script defer src="./js/ui-wings.js?v=1"></script>
-  <script defer src="./js/ui-settings.js?v=3"></script>
-  <script defer src="./js/ui-explore.js?v=1"></script>
-  <script defer src="./js/ui.js?v=39"></script>
-  <script defer src="./js/album-session.js?v=3"></script>
-  <script defer src="./js/scrobbler.js?v=1"></script>
-  <script defer src="./js/app.js?v=39"></script>
+  <script defer src="./js/config.js?v=1.0.0"></script>
+  <script defer src="./js/logger.js?v=1.0.0"></script>
+  <script defer src="./js/cache.js?v=1.0.0"></script>
+  <script defer src="./js/lrc-parser.js?v=1.0.0"></script>
+  <script defer src="./js/bluos.js?v=1.0.0"></script>
+  <script defer src="./js/metadata-utils.js?v=1.0.0"></script>
+  <script defer src="./js/metadata-clients.js?v=1.0.0"></script>
+  <script defer src="./js/metadata-catalog.js?v=1.0.0"></script>
+  <script defer src="./js/metadata-credits.js?v=1.0.0"></script>
+  <script defer src="./js/metadata-stories.js?v=1.0.0"></script>
+  <script defer src="./js/metadata-explore.js?v=1.0.0"></script>
+  <script defer src="./js/metadata.js?v=1.0.0"></script>
+  <script defer src="./js/webos-renewal.js?v=1.0.0"></script>
+  <script defer src="./js/ui-color.js?v=1.0.0"></script>
+  <script defer src="./js/ui-wings.js?v=1.0.0"></script>
+  <script defer src="./js/ui-settings.js?v=1.0.0"></script>
+  <script defer src="./js/ui-explore.js?v=1.0.0"></script>
+  <script defer src="./js/ui.js?v=1.0.0"></script>
+  <script defer src="./js/album-session.js?v=1.0.0"></script>
+  <script defer src="./js/scrobbler.js?v=1.0.0"></script>
+  <script defer src="./js/app.js?v=1.0.0"></script>
 </body>
 </html>
