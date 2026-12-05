@@ -11,8 +11,7 @@
 > **[Try the Interactive Web Demo &rarr;](https://tuvalo.github.io/tv-companion-for-bluos/)**
 > Runs 100% in your browser with simulated BluOS playback and fictional demo tracks—no amplifier, TV, or API keys required.
 
-<!-- TODO: Replace with real living-room LG OLED TV photo once provided -->
-![TV Companion for BluOS — Split Editorial View](./docs/media/screenshot-editorial.png)
+![TV Companion for BluOS running on a 65-inch LG OLED TV](./docs/media/hero-living-room.jpg)
 
 ---
 
