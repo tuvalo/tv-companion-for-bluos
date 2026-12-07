@@ -1976,18 +1976,35 @@
     if (trackKey !== this.state.currentTrackKey) {
       this._onTrackChanged(trackKey, status);
     } else {
+      var effectiveSecs = this._resolveEffectiveSecs(status);
       if (this.albumSessionTracker && status && typeof status.secs === 'number') {
-        this.albumSessionTracker.updatePlaybackProgress(status.secs);
+        this.albumSessionTracker.updatePlaybackProgress(effectiveSecs);
       }
       if (UI) {
         UI.renderNowPlaying(status, this.state.currentMetadata, this.state.settings);
-        this._syncLyricHighlight(status ? status.secs : 0);
+        if (status && typeof UI.updateProgress === 'function') {
+          UI.updateProgress(effectiveSecs, status.totlen || 0, status.canSeek);
+        }
+        this._syncLyricHighlight(effectiveSecs);
       }
     }
     if (this.scrobbler) {
       this.scrobbler.onStatus(status);
     }
     this._finishAppBootReveal();
+  };
+
+  /** Returns live sub-second playback position when status matches the active BluOSController snapshot. */
+  AppController.prototype._resolveEffectiveSecs = function (status) {
+    if (
+      this.bluosController &&
+      typeof this.bluosController.getCurrentSecs === 'function' &&
+      typeof this.bluosController.getLastStatus === 'function' &&
+      this.bluosController.getLastStatus() === status
+    ) {
+      return this.bluosController.getCurrentSecs();
+    }
+    return (status && typeof status.secs === 'number') ? status.secs : 0;
   };
 
   // =========================================================================
@@ -2253,6 +2270,15 @@
         UI.hideShowcaseWingWhisper();
       }
       UI.renderNowPlaying(status, this.state.currentMetadata, this.state.settings);
+      if (
+        status &&
+        typeof UI.updateProgress === 'function' &&
+        this.bluosController &&
+        typeof this.bluosController.getLastStatus === 'function' &&
+        this.bluosController.getLastStatus() === status
+      ) {
+        UI.updateProgress(this._resolveEffectiveSecs(status), status.totlen || 0, status.canSeek);
+      }
       if (initialBuilt.views.length > 0) {
         if (hasPreservedGalleryView && DebugLogger && typeof DebugLogger.logDecision === 'function') {
           DebugLogger.logDecision('views.gallery', 'preserved_album_gallery', {

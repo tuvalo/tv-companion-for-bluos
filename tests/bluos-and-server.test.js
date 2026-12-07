@@ -343,3 +343,213 @@ test('Serve LAN HTTP: blocks path traversal & internal dirs, handles OPTIONS/HEA
     fs.rmSync(tempLogDir, { recursive: true, force: true });
   }
 });
+
+// ============================================================================
+// 4. Single XML Parse & Sub-Second Clock Anchoring (js/bluos.js)
+// ============================================================================
+
+test('parseStatusXml: parses DOM once per XML payload when DOMParser is available', () => {
+  const prevDomParser = globalThis.DOMParser;
+  let parseCount = 0;
+
+  function makeFakeDoc(tagMap, attrMap) {
+    return {
+      getElementsByTagName(name) {
+        if (name === '*') {
+          return [];
+        }
+        if (Object.prototype.hasOwnProperty.call(tagMap, name)) {
+          return [{
+            nodeName: name,
+            textContent: tagMap[name],
+            attributes: attrMap[name] || []
+          }];
+        }
+        if (Object.prototype.hasOwnProperty.call(attrMap, name)) {
+          return [{
+            nodeName: name,
+            textContent: '',
+            attributes: attrMap[name]
+          }];
+        }
+        return [];
+      }
+    };
+  }
+
+  globalThis.DOMParser = class MockDOMParser {
+    parseFromString(_xml, _mime) {
+      parseCount += 1;
+      return makeFakeDoc(
+        {
+          state: 'play',
+          title1: 'Daydreaming',
+          artist: 'Radiohead',
+          album: 'A Moon Shaped Pool',
+          secs: '42',
+          totlen: '384',
+          volume: '55',
+          serviceName: 'TIDAL',
+          streamFormat: 'FLAC 48000/24/2',
+          canSeek: '1'
+        },
+        {
+          status: [{ name: 'etag', value: 'e-single-parse' }],
+          volume: [{ name: 'db', value: '-21.0' }]
+        }
+      );
+    }
+  };
+
+  try {
+    const parsed = parseStatusXml('<status etag="e-single-parse"><state>play</state></status>');
+    assert.equal(parseCount, 1);
+    assert.equal(parsed.etag, 'e-single-parse');
+    assert.equal(parsed.title, 'Daydreaming');
+    assert.equal(parsed.artist, 'Radiohead');
+    assert.equal(parsed.album, 'A Moon Shaped Pool');
+    assert.equal(parsed.secs, 42);
+    assert.equal(parsed.totlen, 384);
+    assert.equal(parsed.volume, 55);
+    assert.equal(parsed.db, -21.0);
+    assert.equal(parsed.service, 'TIDAL');
+    assert.equal(parsed.canSeek, true);
+  } finally {
+    if (prevDomParser === undefined) {
+      delete globalThis.DOMParser;
+    } else {
+      globalThis.DOMParser = prevDomParser;
+    }
+  }
+});
+
+test('BluOSController: preserves sub-second phase across status updates, clamps drift, handles seeks, and anchors mid-track joins', () => {
+  let fakeNowMs = 10000;
+  const ctrl = new BluOSController({
+    nowFn: () => fakeNowMs,
+    getSettings: () => ({ bluos: { ip: '192.168.1.50', port: 11000 }, demo: { enabled: false } })
+  });
+  ctrl._running = true;
+
+  const trackA = (overrides) => Object.assign({
+    etag: 'e1',
+    state: 'play',
+    title: 'Track A',
+    artist: 'Artist A',
+    album: 'Album A',
+    secs: 25,
+    totlen: 200
+  }, overrides || {});
+
+  // 1. Mid-track join anchors at secs + 0.5 and advances continuously
+  ctrl._emitStatus(trackA({ secs: 25 }));
+  assert.equal(ctrl.getCurrentSecs(), 25.5);
+  fakeNowMs += 300; // 25.8
+  assert.equal(Math.round(ctrl.getCurrentSecs() * 100) / 100, 25.8);
+
+  // 2. Volume change within same integer second preserves 25.8 (no snap back to 25.0)
+  ctrl._emitStatus(trackA({ etag: 'e2', secs: 25, volume: 42 }));
+  assert.equal(Math.round(ctrl.getCurrentSecs() * 100) / 100, 25.8);
+
+  // 3. Steady-state small lag (est = 29.85, BluOS = 30) snaps up to 30.0
+  fakeNowMs += 4050; // est = 25.8 + 4.05 = 29.85
+  ctrl._emitStatus(trackA({ etag: 'e3', secs: 30 }));
+  assert.equal(ctrl.getCurrentSecs(), 30);
+
+  // 4. Tiny overshoot (est = 30.10, BluOS = 29 -> overshoot 0.10 < 0.25) clamps to 29.9
+  fakeNowMs += 100; // est = 30.10
+  ctrl._emitStatus(trackA({ etag: 'e4', secs: 29 }));
+  assert.equal(ctrl.getCurrentSecs(), 29.9);
+
+  // 5. Moderate overshoot (est = 30.60, BluOS = 29 -> overshoot 0.60 <= 1.5) anchors to 29.5
+  fakeNowMs += 700; // est = 29.9 + 0.7 = 30.6
+  ctrl._emitStatus(trackA({ etag: 'e5', secs: 29 }));
+  assert.equal(ctrl.getCurrentSecs(), 29.5);
+
+  // 6. Pause & resume within the same integer second preserves sub-second phase
+  fakeNowMs += 300; // est = 29.8
+  ctrl._emitStatus(trackA({ etag: 'e6', state: 'pause', secs: 29 }));
+  assert.equal(Math.round(ctrl.getCurrentSecs() * 100) / 100, 29.8);
+  fakeNowMs += 5000; // paused for 5s -> est stays 29.8
+  assert.equal(Math.round(ctrl.getCurrentSecs() * 100) / 100, 29.8);
+  ctrl._emitStatus(trackA({ etag: 'e7', state: 'play', secs: 29 }));
+  assert.equal(Math.round(ctrl.getCurrentSecs() * 100) / 100, 29.8);
+
+  // 7. True forward seek (> 1.5s) resets to secs + 0.5
+  ctrl._emitStatus(trackA({ etag: 'e8', secs: 120 }));
+  assert.equal(ctrl.getCurrentSecs(), 120.5);
+
+  // 8. True backward seek to secs=0 arms early sync and resets to 0
+  ctrl._emitStatus(trackA({ etag: 'e9', secs: 0 }));
+  assert.equal(ctrl.getCurrentSecs(), 0);
+  assert.equal(ctrl._needsEarlyTrackSync, true);
+
+  // 9. Early post-start sync reconciliation (est = 3.0, BluOS = 2 under _inEarlyTrackSync) anchors to 2.5
+  fakeNowMs += 3000;
+  ctrl._inEarlyTrackSync = true;
+  ctrl._emitStatus(trackA({ etag: 'e10', secs: 2 }));
+  ctrl._inEarlyTrackSync = false;
+  assert.equal(ctrl.getCurrentSecs(), 2.5);
+});
+
+test('BluOSController: defaults to 30s long-poll and performs a 3s early post-start sync on secs=0 tracks', async () => {
+  const defaultCtrl = new BluOSController();
+  assert.equal(defaultCtrl._longPollTimeoutSec, 30);
+
+  const requestedUrls = [];
+  let pollCount = 0;
+  let ctrl = null;
+
+  const fetchFn = async (url) => {
+    requestedUrls.push(url);
+    if (url.endsWith('/SyncStatus')) {
+      return {
+        ok: true,
+        status: 200,
+        text: async () => '<SyncStatus etag="s1" mac="00:11:22:33:44:55" name="Test Node"/>'
+      };
+    }
+    if (url.includes('/Status')) {
+      pollCount += 1;
+      if (pollCount === 1) {
+        return {
+          ok: true,
+          status: 200,
+          text: async () => '<status etag="e1"><state>play</state><title1>Song</title1><artist>Band</artist><album>LP</album><secs>0</secs><totlen>200</totlen></status>'
+        };
+      }
+      if (pollCount === 2) {
+        return {
+          ok: true,
+          status: 200,
+          text: async () => '<status etag="e2"><state>play</state><title1>Song</title1><artist>Band</artist><album>LP</album><secs>2</secs><totlen>200</totlen></status>'
+        };
+      }
+      ctrl.stop();
+      return {
+        ok: true,
+        status: 200,
+        text: async () => '<status etag="e3"><state>play</state><title1>Song</title1><artist>Band</artist><album>LP</album><secs>32</secs><totlen>200</totlen></status>'
+      };
+    }
+    throw new Error('Unexpected URL: ' + url);
+  };
+
+  ctrl = new BluOSController({
+    getSettings: () => ({ bluos: { ip: '192.168.1.50', port: 11000, enableAutoSubnetScan: false }, demo: { enabled: false } }),
+    fetchFn,
+    earlySyncDelayMs: 3000
+  });
+
+  ctrl.startPolling();
+  for (let i = 0; i < 40 && pollCount < 3; i += 1) {
+    await new Promise((r) => setTimeout(r, 10));
+  }
+  ctrl.stop();
+
+  const statusUrls = requestedUrls.filter((u) => u.includes('/Status'));
+  assert.ok(statusUrls.length >= 3);
+  assert.equal(statusUrls[0].includes('timeout='), false);
+  assert.ok(statusUrls[1].includes('timeout=3&etag=e1'));
+  assert.ok(statusUrls[2].includes('timeout=30&etag=e2'));
+});

@@ -4,7 +4,7 @@
  * Responsibilities:
  * - Parses BluOS `/SyncStatus`, `/Status`, and `/Playlist` XML responses using
  *   browser `DOMParser` with a regex/entity fallback for Node.js tests.
- * - Maintains a resilient `100 s` ETag long-poll loop (`/Status?timeout=100&etag=...`)
+ * - Maintains a resilient `30 s` ETag long-poll loop (`/Status?timeout=30&etag=...`)
  *   paired with a local `200 ms` progress interpolation timer.
  * - Discovers players across `/24` LAN subnets in batches of 25 when IP is unset
  *   or after sustained connection outages (matching player MAC/name).
@@ -18,8 +18,45 @@
 
   var DEFAULT_BACKOFF_DELAYS_MS = [3000, 5000, 15000];
   var DEFAULT_AUTO_SCAN_THRESHOLD_MS = 3000;
-  var DEFAULT_LONG_POLL_TIMEOUT_SEC = 100;
+  var DEFAULT_LONG_POLL_TIMEOUT_SEC = 30;
   var DEFAULT_PROGRESS_INTERVAL_MS = 200;
+  var DEFAULT_EARLY_SYNC_DELAY_MS = 3000;
+  var CLOCK_DRIFT_CLAMP_MAX_SEC = 1.5;
+  var CLOCK_SOFT_OVERSHOOT_MAX_SEC = 0.25;
+  var CLOCK_UPPER_EDGE_SEC = 0.9;
+  var CLOCK_MIDPOINT_SEC = 0.5;
+
+  function defaultNowMs() {
+    if (typeof performance !== 'undefined' && performance && typeof performance.now === 'function') {
+      return performance.now();
+    }
+    return Date.now();
+  }
+
+  function isPlayingState(state) {
+    return state === 'play' || state === 'stream';
+  }
+
+  function clampSecs(val, totlen) {
+    var num = typeof val === 'number' && Number.isFinite(val) && val >= 0 ? val : 0;
+    if (typeof totlen === 'number' && Number.isFinite(totlen) && totlen > 0) {
+      return Math.min(num, totlen);
+    }
+    return num;
+  }
+
+  function buildStatusTrackIdentity(status) {
+    if (!status) {
+      return '';
+    }
+    var title = typeof status.title === 'string' ? status.title.trim() : '';
+    var artist = typeof status.artist === 'string' ? status.artist.trim() : '';
+    var album = typeof status.album === 'string' ? status.album.trim() : '';
+    if (!title && !artist && !album) {
+      return '';
+    }
+    return [title, artist, album].join('::').toLowerCase();
+  }
 
   // ============================================================================
   // 1. Dual-Environment XML Parsing (DOMParser + Regex Fallback for Node.js)
@@ -90,11 +127,11 @@
     return String(str).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   }
 
-  function parseXmlAttributes(xml, tagName) {
+  function parseXmlAttributes(xml, tagName, preParsedDoc) {
     if (typeof xml !== 'string' || !tagName) {
       return null;
     }
-    var doc = tryDomParse(xml);
+    var doc = preParsedDoc !== undefined ? preParsedDoc : tryDomParse(xml);
     if (doc) {
       var el = findDomElement(doc, tagName);
       if (!el) {
@@ -126,11 +163,11 @@
     return attrs;
   }
 
-  function parseXmlTagText(xml, tagName) {
+  function parseXmlTagText(xml, tagName, preParsedDoc) {
     if (typeof xml !== 'string' || !tagName) {
       return null;
     }
-    var doc = tryDomParse(xml);
+    var doc = preParsedDoc !== undefined ? preParsedDoc : tryDomParse(xml);
     if (doc) {
       var el = findDomElement(doc, tagName);
       if (!el) {
@@ -190,18 +227,19 @@
   }
 
   function parseStatusXml(xml) {
-    var attrs = parseXmlAttributes(xml, 'status');
+    var doc = tryDomParse(xml);
+    var attrs = parseXmlAttributes(xml, 'status', doc);
     if (!attrs) {
       return null;
     }
 
-    var state = (parseXmlTagText(xml, 'state') || '').trim().toLowerCase();
-    var title1 = (parseXmlTagText(xml, 'title1') || '').trim();
-    var title2 = (parseXmlTagText(xml, 'title2') || '').trim();
-    var title3 = (parseXmlTagText(xml, 'title3') || '').trim();
-    var nameTag = (parseXmlTagText(xml, 'name') || '').trim();
-    var artistTag = (parseXmlTagText(xml, 'artist') || '').trim();
-    var albumTag = (parseXmlTagText(xml, 'album') || '').trim();
+    var state = (parseXmlTagText(xml, 'state', doc) || '').trim().toLowerCase();
+    var title1 = (parseXmlTagText(xml, 'title1', doc) || '').trim();
+    var title2 = (parseXmlTagText(xml, 'title2', doc) || '').trim();
+    var title3 = (parseXmlTagText(xml, 'title3', doc) || '').trim();
+    var nameTag = (parseXmlTagText(xml, 'name', doc) || '').trim();
+    var artistTag = (parseXmlTagText(xml, 'artist', doc) || '').trim();
+    var albumTag = (parseXmlTagText(xml, 'album', doc) || '').trim();
 
     function sameMetaText(a, b) {
       return Boolean(a && b && a.trim().toLowerCase() === b.trim().toLowerCase());
@@ -218,23 +256,23 @@
       }
     }
 
-    var secsNum = Number(parseXmlTagText(xml, 'secs'));
-    var totlenNum = Number(parseXmlTagText(xml, 'totlen'));
-    var volRaw = parseXmlTagText(xml, 'volume');
+    var secsNum = Number(parseXmlTagText(xml, 'secs', doc));
+    var totlenNum = Number(parseXmlTagText(xml, 'totlen', doc));
+    var volRaw = parseXmlTagText(xml, 'volume', doc);
     var volNum = volRaw !== null && volRaw !== '' ? Number(volRaw) : null;
-    var dbRaw = parseXmlTagText(xml, 'db');
+    var dbRaw = parseXmlTagText(xml, 'db', doc);
     if (dbRaw === null || dbRaw === '') {
-      var volAttrs = parseXmlAttributes(xml, 'volume');
+      var volAttrs = parseXmlAttributes(xml, 'volume', doc);
       dbRaw = volAttrs && volAttrs.db !== undefined ? volAttrs.db : null;
     }
     var dbNum = dbRaw !== null && dbRaw !== '' ? Number(dbRaw) : null;
-    var muteRaw = parseXmlTagText(xml, 'mute');
-    var canSeekRaw = parseXmlTagText(xml, 'canSeek');
-    var canMoveRaw = parseXmlTagText(xml, 'canMovePlayback');
-    var songRaw = parseXmlTagText(xml, 'song');
+    var muteRaw = parseXmlTagText(xml, 'mute', doc);
+    var canSeekRaw = parseXmlTagText(xml, 'canSeek', doc);
+    var canMoveRaw = parseXmlTagText(xml, 'canMovePlayback', doc);
+    var songRaw = parseXmlTagText(xml, 'song', doc);
     var songNum = songRaw !== null && songRaw !== '' ? Number(songRaw) : null;
 
-    var serviceName = parseXmlTagText(xml, 'serviceName') || parseXmlTagText(xml, 'service') || '';
+    var serviceName = parseXmlTagText(xml, 'serviceName', doc) || parseXmlTagText(xml, 'service', doc) || '';
 
     return {
       etag: attrs.etag || '',
@@ -248,19 +286,19 @@
       title3: title3,
       secs: Number.isFinite(secsNum) ? secsNum : 0,
       totlen: Number.isFinite(totlenNum) ? totlenNum : 0,
-      image: parseXmlTagText(xml, 'image') || '',
-      quality: parseXmlTagText(xml, 'quality') || '',
-      streamFormat: (parseXmlTagText(xml, 'streamFormat') || '').trim(),
+      image: parseXmlTagText(xml, 'image', doc) || '',
+      quality: parseXmlTagText(xml, 'quality', doc) || '',
+      streamFormat: (parseXmlTagText(xml, 'streamFormat', doc) || '').trim(),
       service: serviceName,
-      year: parseXmlTagText(xml, 'year') || '',
+      year: parseXmlTagText(xml, 'year', doc) || '',
       volume: Number.isFinite(volNum) ? volNum : null,
       db: Number.isFinite(dbNum) ? dbNum : null,
       mute: muteRaw === '1' || muteRaw === 'true',
-      group: (parseXmlTagText(xml, 'group') || '').trim(),
+      group: (parseXmlTagText(xml, 'group', doc) || '').trim(),
       canSeek: canSeekRaw === '1' || canSeekRaw === 'true',
       canMovePlayback: canMoveRaw === '1' || canMoveRaw === 'true',
       song: Number.isFinite(songNum) ? songNum : null,
-      streamUrl: parseXmlTagText(xml, 'streamUrl') || ''
+      streamUrl: parseXmlTagText(xml, 'streamUrl', doc) || ''
     };
   }
 
@@ -442,14 +480,22 @@
     this._progressIntervalMs = typeof opts.progressIntervalMs === 'number' && opts.progressIntervalMs > 0
       ? opts.progressIntervalMs
       : DEFAULT_PROGRESS_INTERVAL_MS;
+    this._nowMs = typeof opts.nowFn === 'function' ? opts.nowFn : defaultNowMs;
+    this._earlySyncDelayMs = typeof opts.earlySyncDelayMs === 'number' && opts.earlySyncDelayMs >= 0
+      ? opts.earlySyncDelayMs
+      : DEFAULT_EARLY_SYNC_DELAY_MS;
 
     this._running = false;
     this._stopped = false;
     this._loopController = null;
     this._progressTimer = null;
     this._lastStatus = null;
-    this._lastSyncAt = Date.now();
+    this._lastTrackIdentity = '';
+    this._anchorSecs = 0;
+    this._lastSyncAt = this._nowMs();
     this._currentSecs = 0;
+    this._needsEarlyTrackSync = false;
+    this._inEarlyTrackSync = false;
     this._connectionState = { state: 'idle', message: '' };
   }
 
@@ -499,10 +545,86 @@
     }
   };
 
-  BluOSController.prototype._emitStatus = function (status) {
+  BluOSController.prototype._reconcilePlaybackClock = function (status, nowMs) {
+    var prevStatus = this._lastStatus;
+    var prevTrackId = this._lastTrackIdentity;
+    var nextTrackId = buildStatusTrackIdentity(status);
+    var reportedSecs = (status && typeof status.secs === 'number' && Number.isFinite(status.secs) && status.secs >= 0)
+      ? status.secs
+      : 0;
+    var totlen = (status && typeof status.totlen === 'number' && Number.isFinite(status.totlen) && status.totlen > 0)
+      ? status.totlen
+      : 0;
+    var wasPlaying = Boolean(prevStatus && isPlayingState(prevStatus.state));
+    var nowPlaying = Boolean(status && isPlayingState(status.state));
+    var sameTrack = Boolean(prevStatus && nextTrackId && nextTrackId === prevTrackId);
+    var anchorSecs;
+
+    if (!sameTrack) {
+      if (nowPlaying && reportedSecs === 0) {
+        anchorSecs = 0;
+        this._needsEarlyTrackSync = true;
+      } else if (nowPlaying && reportedSecs > 0) {
+        anchorSecs = clampSecs(reportedSecs + CLOCK_MIDPOINT_SEC, totlen);
+        this._needsEarlyTrackSync = false;
+      } else {
+        anchorSecs = clampSecs(reportedSecs, totlen);
+        this._needsEarlyTrackSync = false;
+      }
+    } else {
+      var est = wasPlaying
+        ? clampSecs(this._anchorSecs + Math.max(0, (nowMs - this._lastSyncAt) / 1000), totlen)
+        : clampSecs(this._anchorSecs, totlen);
+
+      if (!wasPlaying && nowPlaying && reportedSecs === 0) {
+        anchorSecs = 0;
+        this._needsEarlyTrackSync = true;
+      } else if (est >= reportedSecs && est < reportedSecs + 1) {
+        anchorSecs = clampSecs(est, totlen);
+      } else if (est < reportedSecs) {
+        if ((reportedSecs - est) <= CLOCK_DRIFT_CLAMP_MAX_SEC) {
+          anchorSecs = clampSecs(reportedSecs, totlen);
+        } else {
+          anchorSecs = clampSecs(
+            nowPlaying && reportedSecs > 0 ? (reportedSecs + CLOCK_MIDPOINT_SEC) : reportedSecs,
+            totlen
+          );
+        }
+      } else {
+        var overshoot = est - (reportedSecs + 1);
+        if (this._inEarlyTrackSync && overshoot <= CLOCK_DRIFT_CLAMP_MAX_SEC) {
+          anchorSecs = clampSecs(
+            nowPlaying ? (reportedSecs + CLOCK_MIDPOINT_SEC) : reportedSecs,
+            totlen
+          );
+        } else if (overshoot < CLOCK_SOFT_OVERSHOOT_MAX_SEC) {
+          anchorSecs = clampSecs(reportedSecs + CLOCK_UPPER_EDGE_SEC, totlen);
+        } else if (overshoot <= CLOCK_DRIFT_CLAMP_MAX_SEC) {
+          anchorSecs = clampSecs(
+            nowPlaying ? (reportedSecs + CLOCK_MIDPOINT_SEC) : reportedSecs,
+            totlen
+          );
+        } else if (nowPlaying && reportedSecs === 0) {
+          anchorSecs = 0;
+          this._needsEarlyTrackSync = true;
+        } else {
+          anchorSecs = clampSecs(
+            nowPlaying ? (reportedSecs + CLOCK_MIDPOINT_SEC) : reportedSecs,
+            totlen
+          );
+        }
+      }
+    }
+
     this._lastStatus = status;
-    this._lastSyncAt = Date.now();
-    this._currentSecs = status && typeof status.secs === 'number' ? status.secs : 0;
+    this._lastTrackIdentity = nextTrackId;
+    this._anchorSecs = anchorSecs;
+    this._lastSyncAt = nowMs;
+    this._currentSecs = anchorSecs;
+  };
+
+  BluOSController.prototype._emitStatus = function (status) {
+    this._reconcilePlaybackClock(status, this._nowMs());
     if (this._onStatus) {
       try {
         this._onStatus(status);
@@ -784,14 +906,11 @@
         return;
       }
       var st = self._lastStatus.state;
-      if (st !== 'play' && st !== 'stream') {
+      if (!isPlayingState(st)) {
         return;
       }
-      var elapsed = (Date.now() - self._lastSyncAt) / 1000;
-      var nextSecs = (self._lastStatus.secs || 0) + elapsed;
-      if (self._lastStatus.totlen > 0) {
-        nextSecs = Math.min(nextSecs, self._lastStatus.totlen);
-      }
+      var elapsed = Math.max(0, (self._nowMs() - self._lastSyncAt) / 1000);
+      var nextSecs = clampSecs(self._anchorSecs + elapsed, self._lastStatus.totlen);
       self._currentSecs = nextSecs;
       if (self._onProgressTick) {
         try {
@@ -940,6 +1059,10 @@
           db: sync.db,
           message: target.demo ? 'Demo Mode (' + sync.name + ')' : 'Connected to ' + sync.name
         });
+        this._lastStatus = null;
+        this._lastTrackIdentity = '';
+        this._needsEarlyTrackSync = false;
+        this._inEarlyTrackSync = false;
         this._emitStatus(initialStatus);
         this._startProgressClock();
 
@@ -951,14 +1074,22 @@
             break;
           }
 
+          var pollTimeoutSec = this._longPollTimeoutSec;
+          var usingEarlySync = false;
+          if (this._needsEarlyTrackSync && this._earlySyncDelayMs > 0) {
+            pollTimeoutSec = Math.min(pollTimeoutSec, Math.max(1, Math.round(this._earlySyncDelayMs / 1000)));
+            this._needsEarlyTrackSync = false;
+            usingEarlySync = true;
+          }
+
           var pollUrl = 'http://' + target.host + ':' + target.port + '/Status?timeout=' +
-            encodeURIComponent(String(this._longPollTimeoutSec)) +
+            encodeURIComponent(String(pollTimeoutSec)) +
             (currentEtag ? '&etag=' + encodeURIComponent(currentEtag) : '');
 
-          var pollStartedAt = Date.now();
+          var pollStartedAt = this._nowMs();
           var pollRes = await this._fetchWithTimeout(
             pollUrl,
-            (this._longPollTimeoutSec + 5) * 1000,
+            (pollTimeoutSec + 5) * 1000,
             signal,
             pollSettings
           );
@@ -971,11 +1102,16 @@
             throw new Error('Invalid long-poll Status XML');
           }
           nextStatus.image = this._resolveArtworkUrl(nextStatus.image, target.host, target.port);
-          var pollElapsed = Date.now() - pollStartedAt;
+          var pollElapsed = this._nowMs() - pollStartedAt;
           // Guard against tight spin loops if a player/proxy responds immediately with the same etag.
           var unchangedImmediate = (!nextStatus.etag || nextStatus.etag === currentEtag) && pollElapsed < 100;
           currentEtag = nextStatus.etag;
-          this._emitStatus(nextStatus);
+          this._inEarlyTrackSync = usingEarlySync;
+          try {
+            this._emitStatus(nextStatus);
+          } finally {
+            this._inEarlyTrackSync = false;
+          }
           if (unchangedImmediate) {
             await sleepMs(100, signal);
           }
@@ -1053,6 +1189,8 @@
   BluOSController.prototype.stop = function () {
     this._running = false;
     this._stopped = true;
+    this._needsEarlyTrackSync = false;
+    this._inEarlyTrackSync = false;
     this._stopProgressClock();
     if (this._loopController) {
       try {
@@ -1143,6 +1281,10 @@
   };
 
   BluOSController.prototype.getCurrentSecs = function () {
+    if (this._running && this._lastStatus && isPlayingState(this._lastStatus.state)) {
+      var elapsed = Math.max(0, (this._nowMs() - this._lastSyncAt) / 1000);
+      return clampSecs(this._anchorSecs + elapsed, this._lastStatus.totlen);
+    }
     return this._currentSecs;
   };
 

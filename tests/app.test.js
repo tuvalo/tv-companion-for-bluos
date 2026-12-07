@@ -122,17 +122,18 @@ test('LrcParser: parses timestamps, multi-timestamps, offset, and binary-searche
   assert.equal(parsed.offsetMs, 500);
   assert.equal(parsed.hasTimestamps, true);
   assert.equal(parsed.lines.length, 4);
-  assert.equal(parsed.lines[0].timeSeconds, 5.5);
+  // Positive [offset:500] shifts lines 500ms earlier
+  assert.equal(parsed.lines[0].timeSeconds, 4.5);
   assert.equal(parsed.lines[0].text, 'First line');
-  assert.equal(parsed.lines[1].timeSeconds, 11.0);
-  assert.equal(parsed.lines[2].timeSeconds, 15.75);
-  assert.equal(parsed.lines[3].timeSeconds, 25.5);
+  assert.equal(parsed.lines[1].timeSeconds, 10.0);
+  assert.equal(parsed.lines[2].timeSeconds, 14.75);
+  assert.equal(parsed.lines[3].timeSeconds, 24.5);
   assert.equal(parsed.lines[3].text, 'Repeated chorus');
 
   assert.equal(LrcParser.getActiveLyricIndex(parsed.lines, 2.0), -1);
-  assert.equal(LrcParser.getActiveLyricIndex(parsed.lines, 5.5), 0);
-  assert.equal(LrcParser.getActiveLyricIndex(parsed.lines, 12.0), 1);
-  assert.equal(LrcParser.getActiveLyricIndex(parsed.lines, 18.0), 2);
+  assert.equal(LrcParser.getActiveLyricIndex(parsed.lines, 4.5), 0);
+  assert.equal(LrcParser.getActiveLyricIndex(parsed.lines, 10.0), 1);
+  assert.equal(LrcParser.getActiveLyricIndex(parsed.lines, 15.0), 2);
   assert.equal(LrcParser.getActiveLyricIndex(parsed.lines, 40.0), 3);
 });
 
@@ -3066,6 +3067,7 @@ test('Versioned metadata caches & startup obsolete-key pruning: all sections ver
   }
 
   // Bumped versions reflect recent logic updates cleanly
+  assert.ok(CACHE_VERSIONS.lyrics >= 2);
   assert.ok(CACHE_VERSIONS.artist >= 2);
   assert.ok(CACHE_VERSIONS.album >= 2);
   assert.ok(CACHE_VERSIONS.anecdotesAi >= 7);
@@ -3076,6 +3078,7 @@ test('Versioned metadata caches & startup obsolete-key pruning: all sections ver
   const staleKeys = [
     buildTrackCacheKey('cover', 'Artist', 'Album', ''),
     buildTrackCacheKey('lyrics', 'Artist', 'Album', 'Title'),
+    buildTrackCacheKey('lyrics:v1', 'Artist', 'Album', 'Title'),
     buildTrackCacheKey('artist', 'Artist', '', ''),
     buildTrackCacheKey('album', 'Artist', 'Album', 'ai:gemini-3.5-flash-lite'),
     buildTrackCacheKey('anecdotes', 'Artist', 'Album', 'Title'),

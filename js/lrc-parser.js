@@ -85,7 +85,8 @@
     }
 
     var lines = rawEntries.map(function (entry) {
-      var adjustedMs = Math.max(0, entry.rawMs + offsetMs);
+      // Per standard LRC convention, positive [offset:+ms] shifts lyrics earlier; negative shifts later.
+      var adjustedMs = Math.max(0, entry.rawMs - offsetMs);
       return {
         timeSeconds: adjustedMs / 1000,
         text: entry.text

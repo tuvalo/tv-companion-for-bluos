@@ -172,7 +172,7 @@
   // its fetch/parse logic changes so stale cached entries are bypassed and pruned on startup.
   var CACHE_VERSIONS = {
     cover: 1,
-    lyrics: 1,
+    lyrics: 2,
     artist: 4,
     album: 4,
     anecdotesAi: 8,

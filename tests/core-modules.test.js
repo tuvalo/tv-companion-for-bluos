@@ -275,20 +275,21 @@ test('TTLIndexedDBCache: falls back to memory on IDB error/blocked, deletes expi
 // 4. LrcParser Edge Cases
 // ============================================================================
 
-test('LrcParser: handles eLRC inline tags, negative offset clamping, unsorted timestamps, colon ms, and non-LRC input', () => {
+test('LrcParser: handles eLRC inline tags, positive/negative offset clamping, unsorted timestamps, colon ms, and non-LRC input', () => {
   assert.deepEqual(LrcParser.parseLrc(''), { offsetMs: 0, hasTimestamps: false, lines: [] });
   assert.deepEqual(LrcParser.parseLrc(null), { offsetMs: 0, hasTimestamps: false, lines: [] });
   assert.deepEqual(LrcParser.parseLrc('Plain lyrics without timestamps'), { offsetMs: 0, hasTimestamps: false, lines: [] });
 
+  // Positive [offset:+2000] shifts timestamps 2s earlier (clamping lines before 2s to 0)
   const lrc = [
-    '[offset:-2000]',
+    '[offset:+2000]',
     '[00:10:500]<00:10.50>Second <00:11.10>line',
     '[00:01.00]Clamped to zero',
     '[00:05.00]First real line'
   ].join('\n');
 
   const parsed = LrcParser.parseLrc(lrc);
-  assert.equal(parsed.offsetMs, -2000);
+  assert.equal(parsed.offsetMs, 2000);
   assert.equal(parsed.hasTimestamps, true);
   assert.equal(parsed.lines.length, 3);
   assert.equal(parsed.lines[0].timeSeconds, 0);
@@ -303,6 +304,17 @@ test('LrcParser: handles eLRC inline tags, negative offset clamping, unsorted ti
   assert.equal(LrcParser.getActiveLyricIndex(parsed.lines, 0), 0);
   assert.equal(LrcParser.getActiveLyricIndex(parsed.lines, 3), 1);
   assert.equal(LrcParser.getActiveLyricIndex(parsed.lines, 8.5), 2);
+
+  // Negative [offset:-2000] shifts timestamps 2s later
+  const delayedLrc = [
+    '[offset:-2000]',
+    '[00:05.00]Delayed first',
+    '[00:10.50]Delayed second'
+  ].join('\n');
+  const delayedParsed = LrcParser.parseLrc(delayedLrc);
+  assert.equal(delayedParsed.offsetMs, -2000);
+  assert.equal(delayedParsed.lines[0].timeSeconds, 7);
+  assert.equal(delayedParsed.lines[1].timeSeconds, 12.5);
 });
 
 // ============================================================================
