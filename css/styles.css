@@ -663,6 +663,10 @@ body.is-showcase-dimmed #ambient-backdrop-image.is-visible {
   opacity: 0.09;
 }
 
+:root.is-showcase-dimmed::view-transition-group(stage-content) {
+  opacity: 0.72;
+}
+
 /* ==========================================================================
    Now Playing Panel
    ========================================================================== */

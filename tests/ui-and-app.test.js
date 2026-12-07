@@ -471,6 +471,49 @@ test('UIManager: updates active/near lyric classes, clamps progress & ARIA, rend
     assert.equal(viewLyrics.classList.contains('inactive'), true);
     assert.equal(stageTabs.children[1].getAttribute('aria-selected'), 'true');
     assert.equal(cycleDots.children[1].classList.contains('is-active'), true);
+
+    // 5. OLED idle dimming avoids document.startViewTransition (prevents top-layer brightness flash)
+    let viewTransitionCalls = 0;
+    document.startViewTransition = (cb) => {
+      viewTransitionCalls += 1;
+      cb();
+      return {
+        updateCallbackDone: Promise.resolve(),
+        finished: Promise.resolve()
+      };
+    };
+
+    // Undimmed non-immediate switch uses View Transitions
+    uiMgr.setShowcaseDimmed(false);
+    assert.equal(document.body.classList.contains('is-showcase-dimmed'), false);
+    assert.equal(document.documentElement.classList.contains('is-showcase-dimmed'), false);
+    uiMgr.switchStageView('lyrics', { immediate: false });
+    assert.equal(viewTransitionCalls, 1);
+    assert.equal(viewLyrics.classList.contains('inactive'), false);
+
+    // Dimmed non-immediate switch skips View Transitions and uses in-DOM is-entering fade
+    uiMgr.setShowcaseDimmed(true);
+    assert.equal(document.body.classList.contains('is-showcase-dimmed'), true);
+    assert.equal(document.documentElement.classList.contains('is-showcase-dimmed'), true);
+    uiMgr.switchStageView('credits', { immediate: false });
+    assert.equal(viewTransitionCalls, 1);
+    assert.equal(viewCredits.classList.contains('inactive'), false);
+    assert.equal(viewCredits.classList.contains('is-entering'), true);
+    assert.equal(viewLyrics.classList.contains('inactive'), true);
+    assert.equal(viewLyrics.classList.contains('is-entering'), false);
+
+    // Switching back clears is-entering from the previous panel
+    uiMgr.switchStageView('lyrics', { immediate: false });
+    assert.equal(viewTransitionCalls, 1);
+    assert.equal(viewLyrics.classList.contains('is-entering'), true);
+    assert.equal(viewCredits.classList.contains('is-entering'), false);
+
+    // Restoring undimmed re-enables View Transitions
+    uiMgr.setShowcaseDimmed(false);
+    assert.equal(document.body.classList.contains('is-showcase-dimmed'), false);
+    assert.equal(document.documentElement.classList.contains('is-showcase-dimmed'), false);
+    uiMgr.switchStageView('credits', { immediate: false });
+    assert.equal(viewTransitionCalls, 2);
   });
 });
 

@@ -1766,8 +1766,14 @@
   };
 
   UIManager.prototype.setShowcaseDimmed = function (dimmed) {
-    if (typeof document !== 'undefined' && document.body && document.body.classList) {
-      document.body.classList.toggle('is-showcase-dimmed', Boolean(dimmed));
+    var flag = Boolean(dimmed);
+    if (typeof document !== 'undefined') {
+      if (document.body && document.body.classList) {
+        document.body.classList.toggle('is-showcase-dimmed', flag);
+      }
+      if (document.documentElement && document.documentElement.classList) {
+        document.documentElement.classList.toggle('is-showcase-dimmed', flag);
+      }
     }
   };
 
@@ -3415,6 +3421,7 @@
           panel.removeAttribute('aria-hidden');
           panel.removeAttribute('inert');
         } else {
+          panel.classList.remove('is-entering');
           panel.classList.add('inactive');
           panel.setAttribute('aria-hidden', 'true');
           panel.setAttribute('inert', '');
@@ -3463,10 +3470,19 @@
       }
     };
 
+    var isDimmed = Boolean(
+      typeof document !== 'undefined' &&
+      (
+        (document.body && document.body.classList && document.body.classList.contains('is-showcase-dimmed')) ||
+        (document.documentElement && document.documentElement.classList && document.documentElement.classList.contains('is-showcase-dimmed'))
+      )
+    );
+
     var canTransition =
       typeof document !== 'undefined' &&
       typeof document.startViewTransition === 'function' &&
       !opts.immediate &&
+      !isDimmed &&
       prevId !== viewId &&
       !prefersReducedMotion();
 

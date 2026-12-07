@@ -4060,6 +4060,23 @@ test('Showcase OLED Protection: unified showcase dim (30s default / configurable
     UI.setShowcaseDimmed(false);
     assert.equal(bodyClasses.has('is-showcase-dimmed'), false);
 
+    // Also verifies documentElement toggling when present alongside document.body
+    const rootClasses = new Set();
+    global.document.documentElement = {
+      classList: {
+        toggle(cls, force) {
+          if (force) rootClasses.add(cls);
+          else rootClasses.delete(cls);
+        }
+      }
+    };
+    UI.setShowcaseDimmed(true);
+    assert.equal(bodyClasses.has('is-showcase-dimmed'), true);
+    assert.equal(rootClasses.has('is-showcase-dimmed'), true);
+    UI.setShowcaseDimmed(false);
+    assert.equal(bodyClasses.has('is-showcase-dimmed'), false);
+    assert.equal(rootClasses.has('is-showcase-dimmed'), false);
+
     assert.equal(UI.setShowcaseHorizontalPan(1), 48);
     assert.equal(panelStyles.get('--showcase-pan-x'), '48px');
     assert.equal(UI.setShowcaseHorizontalPan(-1), -48);
@@ -4201,6 +4218,7 @@ test('Showcase OLED Protection: unified showcase dim (30s default / configurable
   assert.match(css, /--showcase-pan-x:\s*0px/);
   assert.match(css, /body\.is-showcase-dimmed\s+#pixel-orbit-layer\s*\{[\s\S]*?opacity:\s*0\.72;/);
   assert.match(css, /body\.is-showcase-dimmed\s+#ambient-backdrop-image\.is-visible\s*\{[\s\S]*?opacity:\s*0\.09;/);
+  assert.match(css, /:root\.is-showcase-dimmed::view-transition-group\(stage-content\)\s*\{[\s\S]*?opacity:\s*0\.72;/);
   assert.doesNotMatch(css, /is-showcase-dimmed\s+#pixel-orbit-layer:focus-within/);
   assert.match(css, /body\.mode-showcase\s+#now-playing-panel\s*\{[\s\S]*?justify-content:\s*center;/);
   assert.match(css, /body\.mode-showcase\s+#workspace\s*\{[\s\S]*?padding-top:/);
