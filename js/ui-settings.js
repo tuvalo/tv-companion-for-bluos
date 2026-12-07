@@ -172,6 +172,7 @@
         if (typeof self._handlers.onResetSettings === 'function') {
           var defaults = self._handlers.onResetSettings();
           self.populateSettingsForm(defaults);
+          self.refreshSettingsOnboardingBanner(defaults);
           self.verifyAllApiKeys();
           self.setSettingsFeedback('Settings reset to defaults.', false);
         }
@@ -194,7 +195,41 @@
           self.setRenewalStatus({ ok: false, message: 'Sending renewal request...' });
           Promise.resolve(self._handlers.onRenewWebOS(tokenVal)).then(function (status) {
             self.setRenewalStatus(status);
+            self.refreshSettingsOnboardingBanner();
           });
+        }
+      });
+    }
+
+    var launchBannerBtn = byId('btn-launch-onboarding-banner');
+    if (launchBannerBtn) {
+      launchBannerBtn.addEventListener('click', function () {
+        self.closeSettingsModal();
+        if (typeof self.openOnboardingWizard === 'function') {
+          self.openOnboardingWizard({ startAtFirstMissing: true });
+        }
+      });
+    }
+
+    var dismissBannerBtn = byId('btn-dismiss-onboarding-banner');
+    if (dismissBannerBtn) {
+      dismissBannerBtn.addEventListener('click', function () {
+        if (typeof self._handlers.onSaveSettings === 'function') {
+          self._handlers.onSaveSettings({ onboarding: { bannerDismissed: true } });
+        }
+        var bannerEl = byId('settings-onboarding-banner');
+        if (bannerEl) {
+          bannerEl.hidden = true;
+        }
+      });
+    }
+
+    var runWizardBtn = byId('btn-run-onboarding-wizard');
+    if (runWizardBtn) {
+      runWizardBtn.addEventListener('click', function () {
+        self.closeSettingsModal();
+        if (typeof self.openOnboardingWizard === 'function') {
+          self.openOnboardingWizard({ stepIndex: 0 });
         }
       });
     }
@@ -249,6 +284,7 @@
         : (root.BluOSTV.Config ? root.BluOSTV.Config.loadSettings() : {});
 
       this.populateSettingsForm(currentSettings);
+      this.refreshSettingsOnboardingBanner(currentSettings);
       this.verifyAllApiKeys();
       this.setSettingsFeedback('', false);
 
@@ -526,7 +562,7 @@
       setChecked('set-enable-related', enabledViews.related !== false);
 
       setVal('set-gemini-key', apis.geminiApiKey || '');
-      setVal('set-gemini-model', apis.geminiModel || 'gemini-3.5-flash-lite');
+      setVal('set-gemini-model', apis.geminiModel || 'gemini-3.8-flash');
       setVal('set-listenbrainz-token', apis.listenbrainzToken || '');
       setChecked('set-listenbrainz-scrobble', Boolean(apis.enableListenBrainzScrobble));
       setVal('set-audiodb-key', typeof apis.theAudioDbApiKey === 'string' ? apis.theAudioDbApiKey : '123');
@@ -668,7 +704,7 @@
         },
         apis: {
           geminiApiKey: getVal('set-gemini-key'),
-          geminiModel: getVal('set-gemini-model') || 'gemini-3.5-flash-lite',
+          geminiModel: getVal('set-gemini-model') || 'gemini-3.8-flash',
           listenbrainzToken: getVal('set-listenbrainz-token'),
           enableListenBrainzScrobble: getChecked('set-listenbrainz-scrobble'),
           theAudioDbApiKey: getVal('set-audiodb-key'),
@@ -709,13 +745,69 @@
       };
 
       if (typeof this._handlers.onSaveSettings === 'function') {
-        this._handlers.onSaveSettings(patch);
+        var savedNext = this._handlers.onSaveSettings(patch);
         this._settingsDirty = false;
+        this.refreshSettingsOnboardingBanner(savedNext);
         this.setSettingsFeedback(
           opts.isAutoSave ? 'Auto-saved to TV storage \u2713' : 'Settings saved to TV storage.',
           false
         );
       }
+    };
+
+    UIManager.prototype.refreshSettingsOnboardingBanner = function (settingsOverride) {
+      var Config = root.BluOSTV && root.BluOSTV.Config;
+      var currentSettings = settingsOverride ||
+        (typeof this._handlers.getSettings === 'function'
+          ? this._handlers.getSettings()
+          : (Config && typeof Config.loadSettings === 'function' ? Config.loadSettings() : {}));
+      var apis = (currentSettings && currentSettings.apis) || {};
+      var configuredCount = (apis.geminiApiKey && String(apis.geminiApiKey).trim() ? 1 : 0) +
+        (apis.listenbrainzToken && String(apis.listenbrainzToken).trim() ? 1 : 0);
+
+      var summaryEl = byId('settings-byok-summary');
+      if (summaryEl) {
+        summaryEl.textContent = configuredCount + '/2 BYOK keys configured';
+      }
+
+      var bannerEl = byId('settings-onboarding-banner');
+      if (!bannerEl) {
+        return;
+      }
+      var onboardingMod = root.BluOSTV && root.BluOSTV.UIOnboarding;
+      var isWebOS = Boolean(onboardingMod && typeof onboardingMod.isWebOSAppRuntime === 'function' && onboardingMod.isWebOSAppRuntime());
+      var ctxOpts = {
+        isWebDemo: isWebDemoRuntime(),
+        isWebOSApp: isWebOS
+      };
+
+      var showBanner = Boolean(
+        Config &&
+        typeof Config.shouldShowSettingsOnboardingBanner === 'function' &&
+        Config.shouldShowSettingsOnboardingBanner(currentSettings, ctxOpts)
+      );
+
+      if (!showBanner) {
+        bannerEl.hidden = true;
+        return;
+      }
+
+      var missing = (Config && typeof Config.getMissingOnboardingEnhancements === 'function')
+        ? Config.getMissingOnboardingEnhancements(currentSettings, ctxOpts)
+        : [];
+      var pillEl = byId('settings-onboarding-pill');
+      var descEl = byId('settings-onboarding-desc');
+      if (pillEl) {
+        pillEl.textContent = missing.length + ' optional enhancement' + (missing.length === 1 ? '' : 's') + ' available';
+      }
+      if (descEl && missing.length > 0) {
+        var labels = [];
+        for (var i = 0; i < missing.length; i += 1) {
+          labels.push(missing[i].label);
+        }
+        descEl.textContent = 'Add ' + labels.join(' & ') + ' via the guided setup wizard anytime.';
+      }
+      bannerEl.hidden = false;
     };
 
     UIManager.prototype.setSettingsFeedback = function (message, isError) {

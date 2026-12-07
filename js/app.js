@@ -104,6 +104,19 @@
     return SHOWCASE_PAN_STEPS[stepIndex];
   }
 
+  function isAnyModalOpen(UI) {
+    if (!UI) {
+      return false;
+    }
+    if (typeof UI.isAnyModalOpen === 'function') {
+      return Boolean(UI.isAnyModalOpen());
+    }
+    return Boolean(
+      (typeof UI.isSettingsOpen === 'function' && UI.isSettingsOpen()) ||
+      (typeof UI.isOnboardingOpen === 'function' && UI.isOnboardingOpen())
+    );
+  }
+
   function prefersReducedMotion() {
     try {
       return Boolean(
@@ -301,6 +314,22 @@
     } else {
       this._finishAppBootReveal();
     }
+
+    var isWebDemo = Boolean(
+      typeof document !== 'undefined' &&
+      document.body &&
+      document.body.classList &&
+      document.body.classList.contains('is-web-demo')
+    );
+    if (
+      Config &&
+      typeof Config.shouldShowFirstRunOnboarding === 'function' &&
+      Config.shouldShowFirstRunOnboarding(this.state.settings, { isWebDemo: isWebDemo }) &&
+      UI &&
+      typeof UI.openOnboardingWizard === 'function'
+    ) {
+      UI.openOnboardingWizard({ autoScan: true });
+    }
   };
 
   /** Creates BluOSController wired to track status, connection indicators, and 1s progress ticks. */
@@ -328,6 +357,12 @@
         }
         if (UI) {
           UI.renderConnectionState(connState);
+          if (connState && connState.state === 'connected' && typeof UI.notifyOnboardingPlayerFound === 'function') {
+            UI.notifyOnboardingPlayerFound({
+              ip: connState.host || '',
+              name: connState.playerName || ''
+            });
+          }
         }
       },
       onProgressTick: function (secs, totlen, status) {
@@ -482,6 +517,12 @@
       },
       onSettingsClosed: function () {
         self._markActivity();
+      },
+      onOnboardingClosed: function () {
+        self._markActivity();
+        if (self.state.currentTrackKey && self.state.lastStatus) {
+          self._onTrackChanged(self.state.currentTrackKey, self.state.lastStatus);
+        }
       },
       onValidateApiKey: function (provider, key, opts) {
         if (!self.metadataEngine || typeof self.metadataEngine.validateApiKey !== 'function') {
@@ -1423,7 +1464,7 @@
 
   AppController.prototype._isShowcaseAlbumVisualsEligible = function () {
     var UI = root.BluOSTV.UI;
-    var modalOpen = Boolean(UI && typeof UI.isSettingsOpen === 'function' && UI.isSettingsOpen());
+    var modalOpen = isAnyModalOpen(UI);
     return Boolean(
       this._isShowcaseAlbumContextEnabled() &&
       !this.state.isScreensaverActive &&
@@ -3041,7 +3082,7 @@
   AppController.prototype._syncShowcaseOledDimming = function (nowMs) {
     var UI = root.BluOSTV.UI;
     var now = typeof nowMs === 'number' ? nowMs : Date.now();
-    var modalOpen = Boolean(UI && typeof UI.isSettingsOpen === 'function' && UI.isSettingsOpen());
+    var modalOpen = isAnyModalOpen(UI);
 
     var uiCfg = (this.state.settings && this.state.settings.ui) || {};
     var rawIdleSec = uiCfg.showcaseIdleDimSeconds;
@@ -3072,7 +3113,9 @@
 
   AppController.prototype._syncSettingsIdleAutoClose = function (nowMs) {
     var UI = root.BluOSTV.UI;
-    if (!UI || typeof UI.isSettingsOpen !== 'function' || !UI.isSettingsOpen()) {
+    var settingsOpen = Boolean(UI && typeof UI.isSettingsOpen === 'function' && UI.isSettingsOpen());
+    var onboardingOpen = Boolean(UI && typeof UI.isOnboardingOpen === 'function' && UI.isOnboardingOpen());
+    if (!settingsOpen && !onboardingOpen) {
       this.state.settingsOpenSinceAt = 0;
       return false;
     }
@@ -3080,16 +3123,21 @@
     if (!this.state.settingsOpenSinceAt) {
       this.state.settingsOpenSinceAt = now;
     }
-    if (typeof UI.isSettingsDirty === 'function' && UI.isSettingsDirty()) {
+    var settingsDirty = Boolean(settingsOpen && typeof UI.isSettingsDirty === 'function' && UI.isSettingsDirty());
+    var onboardingDirty = Boolean(onboardingOpen && typeof UI.isOnboardingDirty === 'function' && UI.isOnboardingDirty());
+    if (settingsDirty || onboardingDirty) {
       return false;
     }
     var idleBase = Math.max(this.state.settingsOpenSinceAt, this.state.lastActivityAt || 0);
     if (now - idleBase >= SETTINGS_IDLE_CLOSE_MS) {
-      if (typeof UI.closeSettingsModal === 'function') {
+      if (settingsOpen && typeof UI.closeSettingsModal === 'function') {
         UI.closeSettingsModal();
-        this.state.settingsOpenSinceAt = 0;
-        return true;
       }
+      if (onboardingOpen && typeof UI.closeOnboardingWizard === 'function') {
+        UI.closeOnboardingWizard({ skipMarkComplete: true });
+      }
+      this.state.settingsOpenSinceAt = 0;
+      return true;
     }
     return false;
   };
@@ -3102,7 +3150,7 @@
     var now = typeof nowMs === 'number' ? nowMs : Date.now();
     var curStatus = this.state.lastStatus;
     var isPlaying = Boolean(curStatus && (curStatus.state === 'play' || curStatus.state === 'stream'));
-    var modalOpen = Boolean(typeof UI.isSettingsOpen === 'function' && UI.isSettingsOpen());
+    var modalOpen = isAnyModalOpen(UI);
     var idleBase = Math.max(this.state.pausedSinceAt || now, this.state.lastActivityAt || now);
     var shouldDim = Boolean(
       !this._isEffectiveShowcase() &&
@@ -3178,8 +3226,15 @@
     var key = event.key || '';
     var code = event.keyCode || 0;
 
-    // LG webOS Back key (461) / Escape closes Settings Modal, Signal Path popover, pops Explore depth, or exits Showcase
+    // LG webOS Back key (461) / Escape closes Onboarding / Settings Modal, Signal Path popover, pops Explore depth, or exits Showcase
     if (code === 461 || key === 'BrowserBack' || key === 'Escape') {
+      if (UI && typeof UI.isOnboardingOpen === 'function' && UI.isOnboardingOpen()) {
+        if (typeof UI.handleOnboardingBackKey === 'function') {
+          event.preventDefault();
+          UI.handleOnboardingBackKey();
+        }
+        return;
+      }
       if (UI && UI.isSettingsOpen()) {
         if (code === 461 || key === 'BrowserBack') {
           event.preventDefault();
@@ -3205,7 +3260,7 @@
       }
     }
 
-    if (UI && UI.isSettingsOpen()) {
+    if (isAnyModalOpen(UI)) {
       return;
     }
 
@@ -3367,7 +3422,7 @@
 
     var isInsideSettingsDialog = function (node) {
       return Boolean(findAncestorOrSelf(node, function (el) {
-        return el.id === 'settings-dialog';
+        return el.id === 'settings-dialog' || el.id === 'onboarding-dialog';
       }));
     };
 
@@ -3709,7 +3764,7 @@
     // 4c. Auto-return from Rabbit Hole Explore drawer after 3 minutes of inactivity
     if (this.state.exploreTrail &&
         this.state.exploreTrail.length > 0 &&
-        !Boolean(UI && UI.isSettingsOpen()) &&
+        !isAnyModalOpen(UI) &&
         (now - (this.state.exploreLastActivityAt || now) >= EXPLORE_IDLE_TIMEOUT_MS)) {
       this.exitExploreToLive();
     }
@@ -3721,7 +3776,7 @@
     }
     var curStatus = this.state.lastStatus;
     var isPlaying = Boolean(curStatus && (curStatus.state === 'play' || curStatus.state === 'stream'));
-    var modalOpen = Boolean(UI && UI.isSettingsOpen());
+    var modalOpen = isAnyModalOpen(UI);
 
     if (!isPlaying && !modalOpen) {
       var idleBase = Math.max(this.state.pausedSinceAt || now, this.state.lastActivityAt || now);

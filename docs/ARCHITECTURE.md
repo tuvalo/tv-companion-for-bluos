@@ -41,7 +41,8 @@ Files are loaded in [index.html](../index.html) in this dependency order:
 | **Platform** | `js/webos-renewal.js` | `WebOSRenewal` | Periodic (`24 h`) call to LG's `ResetDevModeSession.dev` to keep sideloaded TV apps alive. |
 | **UI Layer** | `js/ui-color.js` | *(palette helper)* | Canvas album-art sampling and OLED-safe adaptive accent palette calculation. |
 | | `js/ui-wings.js` | *(showcase wings)* | Pure Showcase ambient flank placement geometry, collision eviction, and discrete fade transitions. |
-| | `js/ui-settings.js` | *(settings modal)* | Settings `<dialog>` form binding, auto-save debouncing, LAN scan UI, and live API-key verification status. |
+| | `js/ui-settings.js` | *(settings modal)* | Settings `<dialog>` form binding, auto-save debouncing, LAN scan UI, existing-user onboarding banner, and live API-key verification status. |
+| | `js/ui-onboarding.js` | `UIOnboarding` | First-run onboarding `<dialog>` wizard (Option C Hybrid), pure-ES5 offline ISO/IEC 18004 SVG QR encoder, and LG ThinQ paste drawer. |
 | | `js/ui-explore.js` | *(explore drawer)* | Interactive Liner Notes Rabbit Hole drawer (`#view-explore`, breadcrumbs, Person & Album views). |
 | | `js/ui.js` | `UI` | `UIManager` core DOM rendering, LG TV keep-awake silent video, Signal Path popover, and view renderers. |
 | **Session & App** | `js/album-session.js` | `AlbumSession` | `AlbumSessionTracker` heuristics for contiguous album sessions, seen-story/whisper deduplication, and album-wide vs. per-track credits delta grouping. |

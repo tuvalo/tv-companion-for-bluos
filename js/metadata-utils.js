@@ -24,7 +24,7 @@
 
   var DEFAULT_TIMEOUT_MS = 8000;
   var DEFAULT_GEMINI_TIMEOUT_MS = 20000;
-  var DEFAULT_GEMINI_MODEL = 'gemini-3.5-flash-lite';
+  var DEFAULT_GEMINI_MODEL = 'gemini-3.8-flash';
   var GEMINI_503_FALLBACK_MODEL = 'gemini-3.1-flash-lite';
   var GEMINI_503_FALLBACK_CHAIN = ['gemini-3.8-flash', 'gemini-3.5-flash-lite', 'gemini-3.1-flash-lite'];
   var DEFAULT_AUDIODB_KEY = '123';

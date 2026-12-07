@@ -92,7 +92,7 @@ All settings and optional keys live exclusively in your TV browser's `localStora
 | Time-synced `.lrc` & plain lyrics (LRCLIB) | Yes | — |
 | Artist/Album bios, Tracklists, Credits & Explore graph (Wikipedia, MusicBrainz, CAA, ListenBrainz, iTunes) | Yes | — |
 | OLED protection suite, Adaptive Colors, Pure Showcase & Screensaver | Yes | — |
-| Grounded Music Stories, Showcase Whispers & Related similarity blurbs | Wikipedia fallback | **Google Gemini API Key** (`gemini-3.5-flash-lite` / `gemini-3.8-flash`) |
+| Grounded Music Stories, Showcase Whispers & Related similarity blurbs | Wikipedia fallback | **Google Gemini API Key** (free tier supported; defaults to `gemini-3.8-flash`) |
 | ListenBrainz scrobbling (`playing_now` + listens) | — | **ListenBrainz User Token** (free) |
 | Extended Artist/Album fanart | Public tier (`123`, non-commercial) | **TheAudioDB Key** (optional, leave blank to skip) |
 | Automatic 1,000-hour LG Developer Mode renewal | — | **LG 64-char `sessionToken`** |

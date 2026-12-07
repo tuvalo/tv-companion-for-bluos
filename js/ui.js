@@ -544,6 +544,9 @@
     this._initDeviceVisuals();
     this._bindCoreControls();
     this._bindSettingsDialog();
+    if (typeof this._bindOnboardingDialog === 'function') {
+      this._bindOnboardingDialog();
+    }
     this.applyTvSafeArea(
       typeof this._handlers.getSettings === 'function' ? this._handlers.getSettings() : null
     );
@@ -845,7 +848,14 @@
     this._bindSignalPathPopover();
   };
 
-  // Settings modal methods are attached from js/ui-settings.js.
+  // Settings and Onboarding modal methods are attached from js/ui-settings.js and js/ui-onboarding.js.
+
+  UIManager.prototype.isAnyModalOpen = function () {
+    return Boolean(
+      (typeof this.isSettingsOpen === 'function' && this.isSettingsOpen()) ||
+      (typeof this.isOnboardingOpen === 'function' && this.isOnboardingOpen())
+    );
+  };
 
   UIManager.prototype.updateClock = function () {
     var now = new Date();
@@ -3535,7 +3545,8 @@
     formatTime: formatTime,
     applyTextDirectionAndFont: applyTextDirectionAndFont,
     preloadImageCandidate: preloadImageCandidate,
-    getProgressSection: getProgressSection
+    getProgressSection: getProgressSection,
+    isLgTvDevice: isLgTvDevice
   };
 
   var uiColorMod = resolveUISubmodule('UIColor', './ui-color.js');
@@ -3549,6 +3560,10 @@
   var uiSettingsMod = resolveUISubmodule('UISettings', './ui-settings.js');
   if (uiSettingsMod && typeof uiSettingsMod.attach === 'function') {
     uiSettingsMod.attach(UIManager, uiHelpers);
+  }
+  var uiOnboardingMod = resolveUISubmodule('UIOnboarding', './ui-onboarding.js');
+  if (uiOnboardingMod && typeof uiOnboardingMod.attach === 'function') {
+    uiOnboardingMod.attach(UIManager, uiHelpers);
   }
   var uiExploreMod = resolveUISubmodule('UIExplore', './ui-explore.js');
   if (uiExploreMod && typeof uiExploreMod.attach === 'function') {

@@ -159,6 +159,7 @@ test('TV .ipk excludes demo-only scripts and demo-assets, and index.html uses un
   assert.equal(tarPaths.some((p) => p.includes('mock-bluos.js')), false);
   assert.equal(tarPaths.some((p) => p.includes('demo-bootstrap.js')), false);
   assert.equal(tarPaths.some((p) => p.includes('demo-assets')), false);
+  assert.ok(tarPaths.includes('./usr/palm/applications/io.github.tuvalo.bluoscompanion/js/ui-onboarding.js'));
   assert.ok(tarPaths.includes('./usr/palm/applications/io.github.tuvalo.bluoscompanion/js/app.js'));
 
   const html = fs.readFileSync(path.join(ROOT_DIR, 'index.html'), 'utf8');
@@ -180,6 +181,7 @@ test('Interactive Demo build: transforms index.html and emits complete static si
     assert.ok(fs.existsSync(path.join(outDir, '.nojekyll')));
     assert.ok(fs.existsSync(path.join(outDir, 'js', 'mock-bluos.js')));
     assert.ok(fs.existsSync(path.join(outDir, 'js', 'demo-bootstrap.js')));
+    assert.equal(fs.existsSync(path.join(outDir, 'js', 'ui-onboarding.js')), false);
     assert.ok(fs.existsSync(path.join(outDir, 'css', 'styles.css')));
     assert.ok(fs.existsSync(path.join(outDir, 'demo-assets', 'cover-northern-telemetry.jpg')));
     assert.ok(fs.existsSync(path.join(outDir, 'icon.png')));
@@ -189,6 +191,10 @@ test('Interactive Demo build: transforms index.html and emits complete static si
     assert.match(demoHtml, /<body[^>]*\bis-web-demo\b/);
     assert.equal(demoHtml.includes('demo-tour-banner'), false);
     assert.equal(demoHtml.includes('btn-dismiss-demo-tour'), false);
+    assert.equal(demoHtml.includes('onboarding-dialog'), false);
+    assert.equal(demoHtml.includes('ui-onboarding.js'), false);
+    assert.equal(demoHtml.includes('settings-onboarding-banner'), false);
+    assert.equal(demoHtml.includes('btn-run-onboarding-wizard'), false);
 
     const mockIdx = demoHtml.indexOf('./js/mock-bluos.js?v=1.0.0');
     const bluosIdx = demoHtml.indexOf('./js/bluos.js?v=1.0.0');

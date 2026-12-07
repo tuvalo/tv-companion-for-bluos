@@ -32,7 +32,7 @@
     },
     apis: {
       geminiApiKey: '',
-      geminiModel: 'gemini-3.5-flash-lite',
+      geminiModel: 'gemini-3.8-flash',
       listenbrainzToken: '',
       enableListenBrainzScrobble: false,
       theAudioDbApiKey: '123',
@@ -72,6 +72,10 @@
     },
     webos: {
       lgDevSessionToken: ''
+    },
+    onboarding: {
+      completed: false,
+      bannerDismissed: false
     },
     demo: {
       enabled: false
@@ -303,6 +307,83 @@
     return !demoEnabled && !ip && !hostname;
   }
 
+  function trimConfigString(val) {
+    return typeof val === 'string' ? val.trim() : '';
+  }
+
+  /**
+   * Returns true only for genuine fresh installs (no demo mode, not previously completed,
+   * and no existing player or BYOK keys configured), so upgrading users are never interrupted.
+   */
+  function shouldShowFirstRunOnboarding(settings, options) {
+    var opts = isPlainObject(options) ? options : {};
+    if (opts.isWebDemo) {
+      return false;
+    }
+    if (!isPlainObject(settings)) {
+      return true;
+    }
+    if (settings.demo && settings.demo.enabled) {
+      return false;
+    }
+    if (settings.onboarding && settings.onboarding.completed === true) {
+      return false;
+    }
+    var bluos = isPlainObject(settings.bluos) ? settings.bluos : {};
+    var apis = isPlainObject(settings.apis) ? settings.apis : {};
+    var webos = isPlainObject(settings.webos) ? settings.webos : {};
+    if (
+      trimConfigString(bluos.ip) ||
+      trimConfigString(bluos.hostname) ||
+      trimConfigString(apis.geminiApiKey) ||
+      trimConfigString(apis.listenbrainzToken) ||
+      trimConfigString(webos.lgDevSessionToken)
+    ) {
+      return false;
+    }
+    return true;
+  }
+
+  /**
+   * Returns an ordered list of missing optional BYOK enhancements for Settings banner & wizard deep-links.
+   */
+  function getMissingOnboardingEnhancements(settings, options) {
+    var opts = isPlainObject(options) ? options : {};
+    var s = isPlainObject(settings) ? settings : {};
+    var apis = isPlainObject(s.apis) ? s.apis : {};
+    var webos = isPlainObject(s.webos) ? s.webos : {};
+    var missing = [];
+
+    if (!trimConfigString(apis.geminiApiKey)) {
+      missing.push({ id: 'gemini', label: 'free-tier Gemini AI Stories' });
+    }
+    if (!trimConfigString(apis.listenbrainzToken)) {
+      missing.push({ id: 'listenbrainz', label: 'ListenBrainz Related Music & Scrobbling' });
+    }
+    if (opts.isWebOSApp && !trimConfigString(webos.lgDevSessionToken)) {
+      missing.push({ id: 'lg-tv', label: 'LG Dev Mode Renewal' });
+    }
+    return missing;
+  }
+
+  /**
+   * Returns true when the gentle Settings page onboarding banner should be shown for existing users.
+   */
+  function shouldShowSettingsOnboardingBanner(settings, options) {
+    var opts = isPlainObject(options) ? options : {};
+    if (opts.isWebDemo) {
+      return false;
+    }
+    var s = isPlainObject(settings) ? settings : {};
+    if (s.demo && s.demo.enabled) {
+      return false;
+    }
+    if (s.onboarding && s.onboarding.bannerDismissed === true) {
+      return false;
+    }
+    return getMissingOnboardingEnhancements(s, opts).length > 0;
+  }
+
   var Config = {
     STORAGE_KEY: STORAGE_KEY,
     DEFAULT_SETTINGS: DEFAULT_SETTINGS,
@@ -310,7 +391,10 @@
     loadSettings: loadSettings,
     saveSettings: saveSettings,
     resetSettings: resetSettings,
-    isInitialSetupNeeded: isInitialSetupNeeded
+    isInitialSetupNeeded: isInitialSetupNeeded,
+    shouldShowFirstRunOnboarding: shouldShowFirstRunOnboarding,
+    getMissingOnboardingEnhancements: getMissingOnboardingEnhancements,
+    shouldShowSettingsOnboardingBanner: shouldShowSettingsOnboardingBanner
   };
 
   root.BluOSTV = root.BluOSTV || {};

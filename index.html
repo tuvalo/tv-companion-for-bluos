@@ -361,6 +361,26 @@
 
       <div class="dialog-body">
         <section id="settings-panel-general" class="dialog-panel">
+          <!-- SETTINGS_ONBOARDING_BANNER_START -->
+          <div id="settings-onboarding-banner" class="settings-onboarding-banner" hidden>
+            <div class="settings-onboarding-banner-main">
+              <div class="settings-onboarding-icon" aria-hidden="true">&#10024;</div>
+              <div class="settings-onboarding-copy">
+                <div class="settings-onboarding-title-row">
+                  <h3 class="settings-onboarding-title">Unlock the full liner-notes experience</h3>
+                  <span id="settings-onboarding-pill" class="settings-onboarding-pill">2 optional enhancements available</span>
+                </div>
+                <p id="settings-onboarding-desc" class="settings-onboarding-desc">
+                  Add free-tier Gemini AI Stories &amp; ListenBrainz Related Music &amp; Scrobbling via the guided setup wizard anytime.
+                </p>
+              </div>
+            </div>
+            <div class="settings-onboarding-actions">
+              <button type="button" id="btn-launch-onboarding-banner" class="btn-primary">Launch Setup Wizard</button>
+              <button type="button" id="btn-dismiss-onboarding-banner" class="btn-onboarding-ghost">Dismiss</button>
+            </div>
+          </div>
+          <!-- SETTINGS_ONBOARDING_BANNER_END -->
           <form id="settings-form" class="settings-form">
             <fieldset id="settings-section-player" class="settings-section">
               <legend>1. Player &amp; Controls</legend>
@@ -556,8 +576,8 @@
                 <div class="form-group">
                   <label for="set-gemini-model">Gemini Model</label>
                   <select id="set-gemini-model">
+                    <option value="gemini-3.8-flash" selected>gemini-3.8-flash (Rich &mdash; Default)</option>
                     <option value="gemini-3.5-flash-lite">gemini-3.5-flash-lite (Fast)</option>
-                    <option value="gemini-3.8-flash">gemini-3.8-flash (Rich)</option>
                   </select>
                 </div>
                 <div class="form-group">
@@ -587,6 +607,9 @@
 
             <fieldset id="settings-section-webos" class="settings-section">
               <legend>5. System &amp; LG webOS Renewal</legend>
+              <div class="settings-section-meta-row">
+                <span id="settings-byok-summary" class="settings-byok-summary"></span>
+              </div>
               <div class="settings-renewal-row demo-hide-field">
                 <div class="form-group">
                   <label for="set-lg-token">LG Dev Mode 64-char Session Token</label>
@@ -597,6 +620,9 @@
               <div id="webos-renewal-status" class="renewal-status-line demo-hide-field" aria-live="polite"></div>
 
               <div class="dialog-actions">
+                <!-- RUN_ONBOARDING_BTN_START -->
+                <button type="button" id="btn-run-onboarding-wizard" class="btn-secondary">Run Setup Wizard</button>
+                <!-- RUN_ONBOARDING_BTN_END -->
                 <button type="button" id="btn-send-debug-log" class="btn-secondary demo-hide-field">Send Debug Log</button>
                 <button type="button" id="btn-clear-cache" class="btn-secondary">Clear Metadata Cache</button>
                 <button type="button" id="btn-reset-settings" class="btn-danger-ghost">Reset to Defaults</button>
@@ -610,6 +636,38 @@
       </div>
     </div>
   </dialog>
+
+  <!-- ONBOARDING_DIALOG_START -->
+  <dialog id="onboarding-dialog" closedby="any" aria-labelledby="onboarding-title">
+    <div class="onboarding-shell">
+      <header class="onboarding-header">
+        <div class="onboarding-header-top">
+          <div>
+            <div class="onboarding-eyebrow">
+              <span class="onboarding-eyebrow-tag">First-Time Setup</span>
+              <span aria-hidden="true">&bull;</span>
+              <span>Stored locally on this TV &mdash; no cloud account</span>
+            </div>
+            <h2 id="onboarding-title">TV Companion for BluOS</h2>
+          </div>
+          <button type="button" id="btn-onboarding-skip-all" class="btn-onboarding-ghost">Skip Setup &times;</button>
+        </div>
+        <nav id="onboarding-step-pills" class="onboarding-step-pills" aria-label="Setup steps"></nav>
+      </header>
+      <div id="onboarding-body" class="onboarding-body"></div>
+      <footer class="onboarding-footer">
+        <div class="onboarding-footer-left">
+          <button type="button" id="btn-onboarding-prev" class="btn-secondary">&larr; Back</button>
+          <span id="onboarding-save-status" class="onboarding-save-status" role="status" aria-live="polite"></span>
+        </div>
+        <div class="onboarding-footer-right">
+          <button type="button" id="btn-onboarding-skip-step" class="btn-onboarding-ghost">Skip for now</button>
+          <button type="button" id="btn-onboarding-next" class="btn-primary">Next &rarr;</button>
+        </div>
+      </footer>
+    </div>
+  </dialog>
+  <!-- ONBOARDING_DIALOG_END -->
 
   <!-- Strict dependency-ordered classic deferred scripts (works on both http:// and file:// .ipk) -->
   <script defer src="./js/config.js?v=1.0.0"></script>
@@ -628,6 +686,7 @@
   <script defer src="./js/ui-color.js?v=1.0.0"></script>
   <script defer src="./js/ui-wings.js?v=1.0.0"></script>
   <script defer src="./js/ui-settings.js?v=1.0.0"></script>
+  <script defer src="./js/ui-onboarding.js?v=1.0.0"></script>
   <script defer src="./js/ui-explore.js?v=1.0.0"></script>
   <script defer src="./js/ui.js?v=1.0.0"></script>
   <script defer src="./js/album-session.js?v=1.0.0"></script>

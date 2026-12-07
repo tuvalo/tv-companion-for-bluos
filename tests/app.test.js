@@ -57,7 +57,7 @@ test('Config: loadSettings, saveSettings, volume migration, and localStorage per
   const initial = Config.loadSettings(storage);
   assert.equal(initial.bluos.port, 11000);
   assert.equal(initial.bluos.enableVolumeControls, true);
-  assert.equal(initial.apis.geminiModel, 'gemini-3.5-flash-lite');
+  assert.equal(initial.apis.geminiModel, 'gemini-3.8-flash');
   assert.equal(initial.apis.theAudioDbApiKey, '123');
   assert.equal(Config.isInitialSetupNeeded(initial), true);
 
