@@ -4,7 +4,6 @@
  * Responsibilities:
  * - Marks `document.body` with `is-web-demo` so LAN/webOS-only settings stay hidden.
  * - Ensures Demo Mode (`MockBluOS`) starts active immediately without a setup modal.
- * - Wires the dismissible `#demo-tour-banner` with `sessionStorage` persistence.
  *
  * Dependencies: `BluOSTV.Config` (`js/config.js`), loaded before `js/app.js`.
  * Exports: `window.BluOSTV.DemoBootstrap` / `module.exports`
@@ -15,7 +14,6 @@
   root.BluOSTV = root.BluOSTV || {};
 
   var INIT_FLAG_KEY = 'bluos_web_demo_initialized_v1';
-  var TOUR_DISMISSED_KEY = 'bluos_demo_tour_dismissed_v1';
 
   function getSessionStorage(override) {
     if (override && typeof override.getItem === 'function' && typeof override.setItem === 'function') {
@@ -34,43 +32,6 @@
   function applyBodyClass(doc) {
     if (doc && doc.body && doc.body.classList) {
       doc.body.classList.add('is-web-demo');
-    }
-  }
-
-  function bindTourBanner(doc, sessionStore) {
-    if (!doc || typeof doc.getElementById !== 'function') {
-      return;
-    }
-    var banner = doc.getElementById('demo-tour-banner');
-    var dismissBtn = doc.getElementById('btn-dismiss-demo-tour');
-    if (!banner) {
-      return;
-    }
-    var dismissed = false;
-    if (sessionStore) {
-      try {
-        dismissed = sessionStore.getItem(TOUR_DISMISSED_KEY) === '1';
-      } catch (_err) {
-        dismissed = false;
-      }
-    }
-    if (dismissed) {
-      banner.hidden = true;
-      return;
-    }
-    banner.hidden = false;
-    if (dismissBtn && typeof dismissBtn.addEventListener === 'function' && !dismissBtn._demoBound) {
-      dismissBtn._demoBound = true;
-      dismissBtn.addEventListener('click', function () {
-        banner.hidden = true;
-        if (sessionStore) {
-          try {
-            sessionStore.setItem(TOUR_DISMISSED_KEY, '1');
-          } catch (_err) {
-            // Ignore storage write errors
-          }
-        }
-      });
     }
   }
 
@@ -108,8 +69,6 @@
         }
       }
     }
-
-    bindTourBanner(doc, sessionStore);
   }
 
   if (typeof document !== 'undefined') {
@@ -124,7 +83,6 @@
 
   var DemoBootstrap = {
     INIT_FLAG_KEY: INIT_FLAG_KEY,
-    TOUR_DISMISSED_KEY: TOUR_DISMISSED_KEY,
     initWebDemo: initWebDemo
   };
 

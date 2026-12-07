@@ -26,6 +26,7 @@
   ],
   "scripts": {
     "start": "node scripts/serve.js",
+    "start:debug": "node scripts/serve.js --debug-log",
     "build:ipk": "node scripts/build-ipk.js",
     "build:demo": "node scripts/build-demo.js",
     "test": "node --test tests/*.test.js"

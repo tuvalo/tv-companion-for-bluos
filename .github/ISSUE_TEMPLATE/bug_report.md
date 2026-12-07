@@ -23,5 +23,5 @@ A clear and concise description of what went wrong.
 What you expected to happen.
 
 ## Diagnostics / Screenshots (Optional)
-- If reproducing via `npm start -- --debug-log`, attach sanitized output from `logs/latest.json` (**double-check no personal IPs or tokens appear**).
+- If reproducing via `npm run start:debug`, attach sanitized output from `logs/latest.json` (**double-check no personal IPs or tokens appear**).
 - Screenshots or console output if available.

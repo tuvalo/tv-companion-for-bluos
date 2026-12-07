@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 /**
  * Builds the static Interactive Demo site into dist/demo/ for GitHub Pages
- * by combining the shared core (css/, js/, icons) with mock-bluos.js and
- * demo-bootstrap.js.
+ * by combining the shared core (css/, js/, demo-assets/, icons) with
+ * mock-bluos.js and demo-bootstrap.js.
  */
 'use strict';
 
@@ -11,15 +11,6 @@ const path = require('path');
 
 const ROOT_DIR = path.resolve(__dirname, '..');
 const DEFAULT_OUT_DIR = path.join(ROOT_DIR, 'dist', 'demo');
-
-const DEMO_TOUR_BANNER_HTML = [
-  '    <aside id="demo-tour-banner" class="demo-tour-banner" aria-label="Interactive demo hints" hidden>',
-  '      <span class="demo-tour-text">',
-  '        <strong>Interactive Demo</strong> &bull; Use &#9664;/&#9654; to switch views, click any Credit or Related Artist to Explore, click the audio badge for Signal Path, or press <kbd>S</kbd> for Showcase.',
-  '      </span>',
-  '      <button type="button" id="btn-dismiss-demo-tour" class="demo-tour-close" aria-label="Dismiss demo hints">&times;</button>',
-  '    </aside>'
-].join('\n');
 
 function buildDemoHtml(rawIndexHtml) {
   let html = String(rawIndexHtml || '');
@@ -55,15 +46,6 @@ function buildDemoHtml(rawIndexHtml) {
     '  <script defer src="./js/demo-bootstrap.js?v=1.0.0"></script>\n' + appTag
   );
 
-  const screensaverAnchor = '  </div>\n\n  <!-- True Black OLED Idle Screensaver';
-  if (!html.includes(screensaverAnchor)) {
-    throw new Error('Expected #tv-shell closing anchor in index.html');
-  }
-  html = html.replace(
-    screensaverAnchor,
-    DEMO_TOUR_BANNER_HTML + '\n' + screensaverAnchor
-  );
-
   return html;
 }
 
@@ -96,6 +78,11 @@ function buildDemoSite(outDir) {
 
   copyFilteredDir(path.join(ROOT_DIR, 'css'), path.join(targetDir, 'css'));
   copyFilteredDir(path.join(ROOT_DIR, 'js'), path.join(targetDir, 'js'));
+
+  const demoAssetsDir = path.join(ROOT_DIR, 'demo-assets');
+  if (fs.existsSync(demoAssetsDir)) {
+    copyFilteredDir(demoAssetsDir, path.join(targetDir, 'demo-assets'));
+  }
 
   for (const asset of ['icon.png', 'largeIcon.png']) {
     const src = path.join(ROOT_DIR, asset);

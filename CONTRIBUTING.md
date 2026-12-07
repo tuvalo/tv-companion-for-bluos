@@ -12,7 +12,7 @@ npm test
 npm start
 
 # Optional: enable POST /api/debug-log writing sanitized snapshots to logs/
-npm start -- --debug-log
+npm run start:debug
 
 # Build the standalone LG webOS .ipk package
 npm run build:ipk

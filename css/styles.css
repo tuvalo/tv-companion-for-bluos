@@ -3543,74 +3543,10 @@ body.is-exploring #now-playing-panel .track-meta {
 }
 
 /* ==========================================================================
-   Interactive Web Demo Overrides & Dismissible Tour Banner
+   Interactive Web Demo Overrides
    ========================================================================== */
 
 body.is-web-demo .demo-hide-field,
 body.is-web-demo #setting-row-demo-mode {
   display: none !important;
-}
-
-.demo-tour-banner {
-  position: fixed;
-  left: 50%;
-  bottom: 0.7rem;
-  transform: translateX(-50%);
-  z-index: 40;
-  display: flex;
-  align-items: center;
-  gap: 0.85rem;
-  max-width: min(92vw, 68rem);
-  padding: 0.45rem 0.75rem 0.45rem 1rem;
-  border-radius: 999px;
-  background: rgba(12, 16, 24, 0.88);
-  border: 1px solid rgba(var(--accent-rgb), 0.35);
-  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.75);
-  backdrop-filter: blur(12px);
-  color: var(--text-secondary);
-  font-size: 0.86rem;
-  line-height: 1.35;
-}
-
-.demo-tour-banner[hidden] {
-  display: none;
-}
-
-.demo-tour-text strong {
-  color: var(--text-pure);
-  font-weight: 600;
-}
-
-.demo-tour-text kbd {
-  display: inline-block;
-  padding: 0.05rem 0.38rem;
-  border-radius: 4px;
-  border: 1px solid rgba(255, 255, 255, 0.24);
-  background: rgba(255, 255, 255, 0.08);
-  color: var(--text-pure);
-  font-family: inherit;
-  font-size: 0.82em;
-}
-
-.demo-tour-close {
-  flex-shrink: 0;
-  width: 1.75rem;
-  height: 1.75rem;
-  border-radius: 999px;
-  border: 1px solid rgba(255, 255, 255, 0.16);
-  background: rgba(255, 255, 255, 0.06);
-  color: var(--text-secondary);
-  font-size: 1.15rem;
-  line-height: 1;
-  display: grid;
-  place-items: center;
-  cursor: pointer;
-}
-
-.demo-tour-close:hover,
-.demo-tour-close:focus-visible {
-  background: rgba(255, 255, 255, 0.16);
-  color: var(--text-pure);
-  outline: 2px solid var(--accent-cyan);
-  outline-offset: 2px;
 }

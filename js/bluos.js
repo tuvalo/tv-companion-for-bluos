@@ -429,7 +429,8 @@
     this._onProgressTick = typeof opts.onProgressTick === 'function' ? opts.onProgressTick : null;
     this._win = opts.win || (typeof window !== 'undefined' ? window : root);
 
-    this._backoffDelaysMs = Array.isArray(opts.backoffDelaysMs) && opts.backoffDelaysMs.length > 0
+    this._hasCustomBackoff = Array.isArray(opts.backoffDelaysMs) && opts.backoffDelaysMs.length > 0;
+    this._backoffDelaysMs = this._hasCustomBackoff
       ? opts.backoffDelaysMs
       : DEFAULT_BACKOFF_DELAYS_MS;
     this._autoScanThresholdMs = typeof opts.autoScanThresholdMs === 'number'
@@ -676,8 +677,8 @@
     var prefixes = Array.isArray(opts.prefixes) && opts.prefixes.length > 0
       ? opts.prefixes
       : this.deriveCandidateSubnets(settings, this._win);
-    var batchSize = typeof opts.batchSize === 'number' && opts.batchSize > 0 ? Math.floor(opts.batchSize) : 25;
-    var timeoutMs = typeof opts.timeoutMs === 'number' && opts.timeoutMs > 0 ? opts.timeoutMs : 600;
+    var batchSize = typeof opts.batchSize === 'number' && opts.batchSize > 0 ? Math.floor(opts.batchSize) : 32;
+    var timeoutMs = typeof opts.timeoutMs === 'number' && opts.timeoutMs > 0 ? opts.timeoutMs : 1000;
     var onProgress = typeof opts.onProgress === 'function' ? opts.onProgress : null;
     var signal = opts.signal || (this._loopController ? this._loopController.signal : null);
 
@@ -741,6 +742,7 @@
           onProgress({
             scannedHosts: scannedHosts,
             totalHosts: totalHosts,
+            currentSubnet: batch.length > 0 ? (extractIpv4Prefix(batch[0]) || '') : '',
             found: matched
           });
         } catch (_err) {
@@ -827,15 +829,37 @@
         if (!target.demo && autoScan) {
           this._emitConnectionState({
             state: 'searching',
-            message: 'Searching for BluOS Player on LAN...'
+            message: 'Scanning LAN for BluOS Player...'
           });
+          var selfPoll = this;
           var discoveredInitial = await this.scanSubnetForBluOS({
             port: target.port,
             expectedMac: bluos.mac,
             expectedName: bluos.playerName,
-            signal: signal
+            signal: signal,
+            onProgress: function (prog) {
+              if (!prog || prog.found) {
+                return;
+              }
+              var pct = prog.totalHosts > 0 ? Math.min(99, Math.round((prog.scannedHosts / prog.totalHosts) * 100)) : 0;
+              var subnetLabel = prog.currentSubnet ? (prog.currentSubnet + 'x') : '';
+              var scanMsg = subnetLabel
+                ? ('Scanning LAN (' + subnetLabel + ' \u2022 ' + pct + '%)...')
+                : ('Scanning LAN (' + pct + '%)...');
+              selfPoll._emitConnectionState({
+                state: 'searching',
+                message: scanMsg
+              });
+            }
           });
           if (discoveredInitial) {
+            this._emitConnectionState({
+              state: 'connecting',
+              host: discoveredInitial.ip,
+              port: target.port,
+              playerName: discoveredInitial.name,
+              message: 'Found ' + discoveredInitial.name + ' (' + discoveredInitial.ip + ')...'
+            });
             backoffIdx = 0;
             failureStartedAt = null;
             scanAttemptedInOutage = false;
@@ -845,9 +869,15 @@
 
         this._emitConnectionState({
           state: 'error',
-          message: 'No BluOS player configured or found on LAN.'
+          reason: autoScan ? 'not_found' : 'unconfigured',
+          message: autoScan
+            ? 'No BluOS player found \u2014 set IP in Settings (\u2699)'
+            : 'No BluOS player configured \u2014 open Settings (\u2699) to set IP'
         });
         var waitNoHost = this._backoffDelaysMs[Math.min(backoffIdx, this._backoffDelaysMs.length - 1)];
+        if (!this._hasCustomBackoff && waitNoHost < 15000) {
+          waitNoHost = 15000;
+        }
         backoffIdx += 1;
         await sleepMs(waitNoHost, signal);
         continue;
@@ -968,13 +998,26 @@
             state: 'searching',
             host: target.host,
             port: target.port,
-            message: 'Searching for BluOS Player on LAN...'
+            message: 'Re-scanning LAN for BluOS Player...'
           });
+          var selfOutage = this;
           var rediscovered = await this.scanSubnetForBluOS({
             port: target.port,
             expectedMac: bluos.mac,
             expectedName: bluos.playerName,
-            signal: signal
+            signal: signal,
+            onProgress: function (prog) {
+              if (!prog || prog.found) {
+                return;
+              }
+              var pct = prog.totalHosts > 0 ? Math.min(99, Math.round((prog.scannedHosts / prog.totalHosts) * 100)) : 0;
+              selfOutage._emitConnectionState({
+                state: 'searching',
+                host: target.host,
+                port: target.port,
+                message: 'Re-scanning LAN (' + pct + '%)...'
+              });
+            }
           });
           if (rediscovered) {
             backoffIdx = 0;

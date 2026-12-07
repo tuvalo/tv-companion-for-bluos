@@ -95,6 +95,9 @@
     if (!trimmed) {
       return false;
     }
+    if (/^\.\/demo-assets\/[a-z0-9._-]+\.(?:jpg|jpeg|png|webp)$/i.test(trimmed)) {
+      return true;
+    }
     return /^(?:https?:\/\/|data:image\/)/i.test(trimmed);
   }
 
@@ -752,6 +755,16 @@
       });
     }
 
+    var connPill = byId('connection-pill');
+    if (connPill) {
+      connPill.addEventListener('click', function (event) {
+        if (connPill.classList && connPill.classList.contains('is-error')) {
+          var byPointer = Boolean(event && event.detail > 0);
+          self.openSettingsModal({ openedByPointer: byPointer });
+        }
+      });
+    }
+
     bindClick('btn-play-pause', function () {
       if (typeof self._handlers.onPlayPause === 'function') {
         self._handlers.onPlayPause();
@@ -865,6 +878,10 @@
 
     var sepEl = pill.querySelector ? pill.querySelector('.pill-sep') : null;
     pill.classList.remove('is-connected', 'is-searching', 'is-error', 'is-demo');
+    if (pill.style) {
+      pill.style.cursor = '';
+    }
+    pill.title = '';
     var playerName = st.playerName || 'BluOS';
     nameEl.textContent = playerName;
 
@@ -897,6 +914,18 @@
     } else if (st.state === 'error') {
       pill.classList.add('is-error');
       textEl.textContent = st.message || 'Player unreachable';
+      if (st.reason === 'not_found' || st.reason === 'unconfigured') {
+        if (pill.style) {
+          pill.style.cursor = 'pointer';
+        }
+        pill.title = 'Click to open Settings';
+        if (!this._lastSignalStatus || !this._lastSignalStatus.title) {
+          var artistHintEl = byId('track-artist');
+          if (artistHintEl) {
+            artistHintEl.textContent = 'Player not found on LAN \u2014 open Settings (\u2699) to enter your BluOS IP';
+          }
+        }
+      }
     } else {
       pill.classList.add('is-searching');
       textEl.textContent = st.message || 'Idle';

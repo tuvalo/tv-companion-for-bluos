@@ -119,7 +119,7 @@ See **[`docs/SETUP_WEBOS.md`](./docs/SETUP_WEBOS.md)** for full step-by-step ins
 
 ```bash
 npm start
-# Optional flags: PORT=8080 npm start | npm start -- --debug-log
+# Optional flags: PORT=8080 npm start | npm run start:debug | npm start --debug-log
 ```
 
 Open the printed `http://<YOUR_LAN_IP>:8080/` URL in the LG TV browser and bookmark it. (`POST /api/debug-log` is disabled by default and requires `--debug-log` or `ENABLE_DEBUG_LOG=1`.)

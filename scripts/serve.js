@@ -21,6 +21,8 @@ const MIME_TYPES = {
   '.js': 'application/javascript; charset=utf-8',
   '.json': 'application/json; charset=utf-8',
   '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
   '.svg': 'image/svg+xml; charset=utf-8',
   '.ico': 'image/x-icon',
   '.txt': 'text/plain; charset=utf-8',
@@ -54,7 +56,7 @@ function resolveStaticPath(pathname) {
   // Prevent serving hidden files, tests, scripts, or dist artifacts over HTTP
   const allowedTopLevel = new Set(['index.html', 'appinfo.json', 'icon.png', 'largeIcon.png']);
   const firstSegment = rel.split(path.sep)[0];
-  if (!allowedTopLevel.has(rel) && firstSegment !== 'css' && firstSegment !== 'js') {
+  if (!allowedTopLevel.has(rel) && firstSegment !== 'css' && firstSegment !== 'js' && firstSegment !== 'demo-assets') {
     return null;
   }
   return fullPath;
@@ -277,6 +279,14 @@ function createServer(options) {
   });
 }
 
+function isDebugLogFlagEnabled(argv, env) {
+  const args = Array.isArray(argv) ? argv : process.argv;
+  const environment = env || process.env;
+  return environment.ENABLE_DEBUG_LOG === '1' ||
+    environment.npm_config_debug_log === 'true' ||
+    args.includes('--debug-log');
+}
+
 function printStartupBanner(port, options) {
   const opts = options || {};
   const lanIps = getLanAddresses();
@@ -292,7 +302,7 @@ function printStartupBanner(port, options) {
   if (lanIps.length > 1) {
     lanIps.slice(1).forEach((ip) => console.log(`  Alternate LAN  : http://${ip}:${port}/`));
   }
-  console.log(`  Debug Log API  : ${opts.enableDebugLog ? 'enabled (logs/)' : 'disabled (pass --debug-log or ENABLE_DEBUG_LOG=1 to enable)'}`);
+  console.log(`  Debug Log API  : ${opts.enableDebugLog ? 'enabled (logs/)' : 'disabled (run "npm run start:debug", "npm start --debug-log", or ENABLE_DEBUG_LOG=1)'}`);
   console.log('');
   console.log('  Configure player IP & optional API keys directly in TV Settings (Gear icon)');
   console.log('  using the TV remote or the LG ThinQ mobile app keyboard.');
@@ -301,11 +311,11 @@ function printStartupBanner(port, options) {
 }
 
 if (require.main === module) {
-  const enableDebugLog = process.env.ENABLE_DEBUG_LOG === '1' || process.argv.includes('--debug-log');
+  const enableDebugLog = isDebugLogFlagEnabled(process.argv, process.env);
   const server = createServer({ enableDebugLog });
   server.listen(PORT, HOST, () => {
     printStartupBanner(PORT, { enableDebugLog });
   });
 }
 
-module.exports = { createServer, getLanAddresses, resolveStaticPath };
+module.exports = { createServer, getLanAddresses, resolveStaticPath, isDebugLogFlagEnabled };

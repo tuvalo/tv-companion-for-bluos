@@ -8,8 +8,8 @@ const path = require('node:path');
 
 const { gatherAppEntries } = require('../scripts/build-ipk.js');
 const { buildDemoHtml, buildDemoSite } = require('../scripts/build-demo.js');
-const { createServer } = require('../scripts/serve.js');
-const { initWebDemo, TOUR_DISMISSED_KEY } = require('../js/demo-bootstrap.js');
+const { createServer, isDebugLogFlagEnabled } = require('../scripts/serve.js');
+const { initWebDemo } = require('../js/demo-bootstrap.js');
 const Config = require('../js/config.js');
 
 const ROOT_DIR = path.resolve(__dirname, '..');
@@ -152,12 +152,13 @@ function stripCommentsStringsAndRegex(source) {
   return { stripped: out, hasTemplateLiteral };
 }
 
-test('TV .ipk excludes demo-only scripts and index.html uses uniform ?v=1.0.0 cache busting', () => {
+test('TV .ipk excludes demo-only scripts and demo-assets, and index.html uses uniform ?v=1.0.0 cache busting', () => {
   const entries = gatherAppEntries('io.github.tuvalo.bluoscompanion');
   const tarPaths = entries.map((e) => e.tarPath);
 
   assert.equal(tarPaths.some((p) => p.includes('mock-bluos.js')), false);
   assert.equal(tarPaths.some((p) => p.includes('demo-bootstrap.js')), false);
+  assert.equal(tarPaths.some((p) => p.includes('demo-assets')), false);
   assert.ok(tarPaths.includes('./usr/palm/applications/io.github.tuvalo.bluoscompanion/js/app.js'));
 
   const html = fs.readFileSync(path.join(ROOT_DIR, 'index.html'), 'utf8');
@@ -180,13 +181,14 @@ test('Interactive Demo build: transforms index.html and emits complete static si
     assert.ok(fs.existsSync(path.join(outDir, 'js', 'mock-bluos.js')));
     assert.ok(fs.existsSync(path.join(outDir, 'js', 'demo-bootstrap.js')));
     assert.ok(fs.existsSync(path.join(outDir, 'css', 'styles.css')));
+    assert.ok(fs.existsSync(path.join(outDir, 'demo-assets', 'cover-northern-telemetry.jpg')));
     assert.ok(fs.existsSync(path.join(outDir, 'icon.png')));
 
     const demoHtml = fs.readFileSync(path.join(outDir, 'index.html'), 'utf8');
     assert.ok(demoHtml.includes('<title>TV Companion for BluOS — Interactive Demo</title>'));
     assert.match(demoHtml, /<body[^>]*\bis-web-demo\b/);
-    assert.ok(demoHtml.includes('id="demo-tour-banner"'));
-    assert.ok(demoHtml.includes('id="btn-dismiss-demo-tour"'));
+    assert.equal(demoHtml.includes('demo-tour-banner'), false);
+    assert.equal(demoHtml.includes('btn-dismiss-demo-tour'), false);
 
     const mockIdx = demoHtml.indexOf('./js/mock-bluos.js?v=1.0.0');
     const bluosIdx = demoHtml.indexOf('./js/bluos.js?v=1.0.0');
@@ -199,7 +201,7 @@ test('Interactive Demo build: transforms index.html and emits complete static si
   }
 });
 
-test('DemoBootstrap: enables Demo Mode automatically and persists banner dismissal', () => {
+test('DemoBootstrap: enables Demo Mode automatically with adaptive accent color', () => {
   const localMap = new Map();
   const sessionMap = new Map();
   const localStorageMock = {
@@ -212,17 +214,9 @@ test('DemoBootstrap: enables Demo Mode automatically and persists banner dismiss
     setItem: (k, v) => sessionMap.set(k, String(v))
   };
 
-  let clickHandler = null;
   const classes = new Set();
-  const banner = { hidden: true };
-  const closeBtn = {
-    addEventListener: (evt, fn) => {
-      if (evt === 'click') clickHandler = fn;
-    }
-  };
   const docMock = {
-    body: { classList: { add: (c) => classes.add(c) } },
-    getElementById: (id) => (id === 'demo-tour-banner' ? banner : (id === 'btn-dismiss-demo-tour' ? closeBtn : null))
+    body: { classList: { add: (c) => classes.add(c) } }
   };
 
   initWebDemo({
@@ -235,25 +229,14 @@ test('DemoBootstrap: enables Demo Mode automatically and persists banner dismiss
   assert.equal(classes.has('is-web-demo'), true);
   assert.equal(Config.loadSettings(localStorageMock).demo.enabled, true);
   assert.equal(Config.loadSettings(localStorageMock).ui.adaptiveAccentColor, true);
-  assert.equal(banner.hidden, false);
-
-  assert.equal(typeof clickHandler, 'function');
-  clickHandler();
-  assert.equal(banner.hidden, true);
-  assert.equal(sessionStorageMock.getItem(TOUR_DISMISSED_KEY), '1');
-
-  // Re-initializing remembers banner dismissal
-  banner.hidden = false;
-  initWebDemo({
-    document: docMock,
-    Config,
-    storage: localStorageMock,
-    sessionStorage: sessionStorageMock
-  });
-  assert.equal(banner.hidden, true);
 });
 
-test('serve.js defaults to read-only (disables /api/debug-log) and serves /demo.html', async () => {
+test('serve.js defaults to read-only (disables /api/debug-log), detects npm --debug-log, and serves /demo.html', async () => {
+  assert.equal(isDebugLogFlagEnabled(['node', 'scripts/serve.js'], {}), false);
+  assert.equal(isDebugLogFlagEnabled(['node', 'scripts/serve.js', '--debug-log'], {}), true);
+  assert.equal(isDebugLogFlagEnabled(['node', 'scripts/serve.js'], { npm_config_debug_log: 'true' }), true);
+  assert.equal(isDebugLogFlagEnabled(['node', 'scripts/serve.js'], { ENABLE_DEBUG_LOG: '1' }), true);
+
   const server = createServer({ quiet: true });
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
 

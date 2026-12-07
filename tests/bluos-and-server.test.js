@@ -199,6 +199,44 @@ test('BluOSController: enforces playback/volume disable guards, validates queue 
   assert.deepEqual(customSubnets, ['10.0.0.', '172.16.4.', '192.168.1.', '192.168.0.', '192.168.50.']);
 });
 
+test('BluOSController: initial no-host scan emits live progress and Settings-guided not_found error', async () => {
+  const states = [];
+  let ctrl = null;
+  ctrl = new BluOSController({
+    getSettings: () => ({
+      bluos: { ip: '', port: 11000, enableAutoSubnetScan: true },
+      demo: { enabled: false }
+    }),
+    fetchFn: async () => ({ ok: false, status: 404, text: async () => '' }),
+    win: { location: { hostname: '192.168.1.20' } },
+    backoffDelaysMs: [50],
+    onConnectionState: (st) => {
+      states.push(st);
+      if (st.state === 'error' && ctrl) {
+        ctrl.stop();
+      }
+    }
+  });
+  ctrl.scanSubnetForBluOS = async (opts) => {
+    if (opts && typeof opts.onProgress === 'function') {
+      opts.onProgress({ scannedHosts: 32, totalHosts: 254, currentSubnet: '192.168.1.', found: null });
+    }
+    return null;
+  };
+
+  ctrl.startPolling();
+  for (let i = 0; i < 20 && !states.some((s) => s.state === 'error'); i += 1) {
+    await new Promise((r) => setTimeout(r, 15));
+  }
+  ctrl.stop();
+
+  assert.ok(states.some((s) => s.state === 'searching' && /Scanning LAN \(192\.168\.1\.x/.test(s.message)));
+  const errState = states.find((s) => s.state === 'error');
+  assert.ok(errState);
+  assert.equal(errState.reason, 'not_found');
+  assert.match(errState.message, /Settings/);
+});
+
 // ============================================================================
 // 2. BluOS XML Parser Edge Cases
 // ============================================================================

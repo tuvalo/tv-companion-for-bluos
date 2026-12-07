@@ -51,6 +51,23 @@
     return 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(createArtworkSvg(track));
   }
 
+  function resolveDemoArtworkUrl(track) {
+    if (track && track.coverAsset &&
+        typeof window !== 'undefined' &&
+        window.location &&
+        /^https?:$/i.test(window.location.protocol)) {
+      if (typeof URL === 'function' && window.location.href) {
+        try {
+          return new URL(track.coverAsset, window.location.href).href;
+        } catch (_err) {
+          // Fall back to relative path
+        }
+      }
+      return track.coverAsset;
+    }
+    return createArtworkDataUrl(track || {});
+  }
+
   var MOCK_TRACKS = [
     {
       id: 'mock-0',
@@ -63,6 +80,7 @@
       service: 'Tidal',
       totlen: 251,
       palette: ['#0f172a', '#1e293b', '#f43f5e'],
+      coverAsset: './demo-assets/cover-northern-telemetry.jpg',
       metadata: {
         lyricsType: 'synced',
         syncedLyrics: [
@@ -179,6 +197,7 @@
       service: 'Tidal',
       totlen: 330,
       palette: ['#0b090a', '#2b192e', '#c77dff'],
+      coverAsset: './demo-assets/cover-low-tide-architecture.jpg',
       metadata: {
         lyricsType: 'unsynced',
         syncedLyrics: null,
@@ -287,6 +306,7 @@
       service: 'Library',
       totlen: 125,
       palette: ['#1b1b1e', '#373f51', '#d8a47f'],
+      coverAsset: './demo-assets/cover-felt-and-brass.jpg',
       metadata: {
         lyricsType: 'none',
         syncedLyrics: null,
@@ -484,7 +504,7 @@
       title: matched.title,
       year: matched.year,
       coverArt: {
-        url: createArtworkDataUrl(matched),
+        url: resolveDemoArtworkUrl(matched),
         source: 'bluos',
         sourceLabel: 'Source: BluOS'
       },
@@ -550,7 +570,7 @@
     this.mac = opts.mac || '00:11:22:33:44:55';
     this.name = opts.name || 'Living Room Streamer';
     this.model = opts.model || 'Demo Streamer M1';
-    this.brand = opts.brand || 'BluOS Demo';
+    this.brand = opts.brand || 'BluOS';
     this.etag = 1;
     this.longPollHoldMs = typeof opts.longPollHoldMs === 'number' && opts.longPollHoldMs >= 0
       ? opts.longPollHoldMs
@@ -623,7 +643,7 @@
 
   MockBluOSServer.prototype.getStatusXml = function () {
     var track = this.getCurrentTrack();
-    var artworkUrl = createArtworkDataUrl(track);
+    var artworkUrl = resolveDemoArtworkUrl(track);
     return [
       '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>',
       '<status etag="' + escapeXml(this.etag) + '">',
@@ -874,9 +894,9 @@
         connectionSummary: 'Wrote and performed "Glass Harbor" on analog poly-synth for Northern Telemetry (2021).',
         bio: 'Nadia Solberg is the primary vocalist and keyboardist for Kestrel & Loom, known for intimate close-mic vocals and blending chamber rock with modular electronics. Outside the duo, she has released acclaimed solo electronic records (Clearwater Tape, Cold Lattice).',
         albums: [
-          { title: 'Clearwater Tape', year: '2020', artist: 'Nadia Solberg', coverUrl: createArtworkDataUrl({ title: 'Cold Lattice', artist: 'Nadia Solberg', album: 'Clearwater Tape', palette: ['#0f172a', '#1e293b', '#38bdf8'] }) },
-          { title: 'Signal Drift', year: '2017', artist: 'Kestrel & Loom', coverUrl: createArtworkDataUrl({ title: 'Copper Wire', artist: 'Kestrel & Loom', album: 'Signal Drift', palette: ['#1e293b', '#334155', '#e2e8f0'] }) },
-          { title: 'Afterglow Transit', year: '2023', artist: 'Kestrel & Loom', coverUrl: createArtworkDataUrl({ title: 'Paper Lanterns', artist: 'Kestrel & Loom', album: 'Afterglow Transit', palette: ['#3b0764', '#be123c', '#fbbf24'] }) }
+          { title: 'Clearwater Tape', year: '2020', artist: 'Nadia Solberg', coverUrl: resolveDemoArtworkUrl({ title: 'Cold Lattice', artist: 'Nadia Solberg', album: 'Clearwater Tape', palette: ['#0f172a', '#1e293b', '#38bdf8'], coverAsset: './demo-assets/cover-clearwater-tape.jpg' }) },
+          { title: 'Signal Drift', year: '2017', artist: 'Kestrel & Loom', coverUrl: resolveDemoArtworkUrl({ title: 'Copper Wire', artist: 'Kestrel & Loom', album: 'Signal Drift', palette: ['#1e293b', '#334155', '#e2e8f0'], coverAsset: './demo-assets/cover-signal-drift.jpg' }) },
+          { title: 'Afterglow Transit', year: '2023', artist: 'Kestrel & Loom', coverUrl: resolveDemoArtworkUrl({ title: 'Paper Lanterns', artist: 'Kestrel & Loom', album: 'Afterglow Transit', palette: ['#3b0764', '#be123c', '#fbbf24'], coverAsset: './demo-assets/cover-afterglow-transit.jpg' }) }
         ],
         connections: [
           { name: 'Maren Lind', relation: 'Frequent Producer' },
@@ -894,9 +914,9 @@
         connectionSummary: 'Produced and engineered Northern Telemetry, shaping its spliced vocal textures and analog warmth.',
         bio: 'Known for tactile quarter-inch tape mixes and natural room acoustics, Maren Lind has produced every Kestrel & Loom studio album since Signal Drift (2017), alongside records for Velvet Pier and Static Meridian.',
         albums: [
-          { title: 'Signal Drift', year: '2017', artist: 'Kestrel & Loom', coverUrl: createArtworkDataUrl({ title: 'Copper Wire', artist: 'Kestrel & Loom', album: 'Signal Drift', palette: ['#1e293b', '#334155', '#e2e8f0'] }) },
-          { title: 'Clearwater Tape', year: '2020', artist: 'Nadia Solberg', coverUrl: createArtworkDataUrl({ title: 'Cold Lattice', artist: 'Nadia Solberg', album: 'Clearwater Tape', palette: ['#0f172a', '#1e293b', '#38bdf8'] }) },
-          { title: 'Afterglow Transit', year: '2023', artist: 'Kestrel & Loom', coverUrl: createArtworkDataUrl({ title: 'Paper Lanterns', artist: 'Kestrel & Loom', album: 'Afterglow Transit', palette: ['#3b0764', '#be123c', '#fbbf24'] }) }
+          { title: 'Signal Drift', year: '2017', artist: 'Kestrel & Loom', coverUrl: resolveDemoArtworkUrl({ title: 'Copper Wire', artist: 'Kestrel & Loom', album: 'Signal Drift', palette: ['#1e293b', '#334155', '#e2e8f0'], coverAsset: './demo-assets/cover-signal-drift.jpg' }) },
+          { title: 'Clearwater Tape', year: '2020', artist: 'Nadia Solberg', coverUrl: resolveDemoArtworkUrl({ title: 'Cold Lattice', artist: 'Nadia Solberg', album: 'Clearwater Tape', palette: ['#0f172a', '#1e293b', '#38bdf8'], coverAsset: './demo-assets/cover-clearwater-tape.jpg' }) },
+          { title: 'Afterglow Transit', year: '2023', artist: 'Kestrel & Loom', coverUrl: resolveDemoArtworkUrl({ title: 'Paper Lanterns', artist: 'Kestrel & Loom', album: 'Afterglow Transit', palette: ['#3b0764', '#be123c', '#fbbf24'], coverAsset: './demo-assets/cover-afterglow-transit.jpg' }) }
         ],
         connections: [
           { name: 'Nadia Solberg', relation: 'Frequent Collaborator' },
@@ -913,8 +933,8 @@
         connectionSummary: 'Provided modular synth programming and brass arrangements across Kestrel & Loom\'s Northern Telemetry.',
         bio: 'Co-founder and multi-instrumentalist of Kestrel & Loom, Henrik Vale also composes minimalist score pieces for independent Nordic cinema and builds custom analog filter banks.',
         albums: [
-          { title: 'Signal Drift', year: '2017', artist: 'Kestrel & Loom', coverUrl: createArtworkDataUrl({ title: 'Copper Wire', artist: 'Kestrel & Loom', album: 'Signal Drift', palette: ['#1e293b', '#334155', '#e2e8f0'] }) },
-          { title: 'Afterglow Transit', year: '2023', artist: 'Kestrel & Loom', coverUrl: createArtworkDataUrl({ title: 'Paper Lanterns', artist: 'Kestrel & Loom', album: 'Afterglow Transit', palette: ['#3b0764', '#be123c', '#fbbf24'] }) }
+          { title: 'Signal Drift', year: '2017', artist: 'Kestrel & Loom', coverUrl: resolveDemoArtworkUrl({ title: 'Copper Wire', artist: 'Kestrel & Loom', album: 'Signal Drift', palette: ['#1e293b', '#334155', '#e2e8f0'], coverAsset: './demo-assets/cover-signal-drift.jpg' }) },
+          { title: 'Afterglow Transit', year: '2023', artist: 'Kestrel & Loom', coverUrl: resolveDemoArtworkUrl({ title: 'Paper Lanterns', artist: 'Kestrel & Loom', album: 'Afterglow Transit', palette: ['#3b0764', '#be123c', '#fbbf24'], coverAsset: './demo-assets/cover-afterglow-transit.jpg' }) }
         ],
         connections: [
           { name: 'Nadia Solberg', relation: 'Bandmate' },
@@ -931,7 +951,7 @@
         connectionSummary: 'Wrote and sang "Cinder Waltz" for Velvet Pier\'s Low Tide Architecture (2019).',
         bio: 'Celebrated for her luminous alto phrasing in dream-pop group Harbor Choir, Clara Okafor also delivered signature guest vocal performances with Velvet Pier and Fjord Archive.',
         albums: [
-          { title: 'Paper Lanterns', year: '2018', artist: 'Clara Okafor', coverUrl: createArtworkDataUrl({ title: 'Rain on Slate', artist: 'Clara Okafor', album: 'Paper Lanterns', palette: ['#4c1d95', '#831843', '#f472b6'] }) }
+          { title: 'Paper Lanterns', year: '2018', artist: 'Clara Okafor', coverUrl: resolveDemoArtworkUrl({ title: 'Rain on Slate', artist: 'Clara Okafor', album: 'Paper Lanterns', palette: ['#4c1d95', '#831843', '#f472b6'], coverAsset: './demo-assets/cover-paper-lanterns.jpg' }) }
         ],
         connections: [
           { name: 'Velvet Pier', relation: 'Collaborator' },
@@ -950,7 +970,7 @@
         year: '2017',
         label: 'Fjordline Records',
         genre: 'Art Rock / Alternative',
-        coverUrl: createArtworkDataUrl({ title: 'Copper Wire', artist: 'Kestrel & Loom', album: 'Signal Drift', palette: ['#1e293b', '#334155', '#e2e8f0'] }),
+        coverUrl: resolveDemoArtworkUrl({ title: 'Copper Wire', artist: 'Kestrel & Loom', album: 'Signal Drift', palette: ['#1e293b', '#334155', '#e2e8f0'], coverAsset: './demo-assets/cover-signal-drift.jpg' }),
         synopsis: 'Produced with Maren Lind inside a converted timber warehouse, Signal Drift paired layered guitars with tape loops and string quartets, laying the groundwork for Northern Telemetry.',
         tracks: [
           { number: '01', title: 'Copper Wire', durationSecs: 284 },
@@ -974,7 +994,7 @@
         year: '2023',
         label: 'Fjordline Records',
         genre: 'Art Rock',
-        coverUrl: createArtworkDataUrl({ title: 'Paper Lanterns', artist: 'Kestrel & Loom', album: 'Afterglow Transit', palette: ['#3b0764', '#be123c', '#fbbf24'] }),
+        coverUrl: resolveDemoArtworkUrl({ title: 'Paper Lanterns', artist: 'Kestrel & Loom', album: 'Afterglow Transit', palette: ['#3b0764', '#be123c', '#fbbf24'], coverAsset: './demo-assets/cover-afterglow-transit.jpg' }),
         synopsis: 'Famed for its organic warmth and live-room immediacy, Afterglow Transit reunited Kestrel & Loom with producer Maren Lind for ten tightly sculpted songs.',
         tracks: [
           { number: '01', title: 'Northbound', durationSecs: 237 },
@@ -997,7 +1017,7 @@
         year: '2020',
         label: 'Fjordline Records',
         genre: 'Electronic',
-        coverUrl: createArtworkDataUrl({ title: 'Cold Lattice', artist: 'Nadia Solberg', album: 'Clearwater Tape', palette: ['#0f172a', '#1e293b', '#38bdf8'] }),
+        coverUrl: resolveDemoArtworkUrl({ title: 'Cold Lattice', artist: 'Nadia Solberg', album: 'Clearwater Tape', palette: ['#0f172a', '#1e293b', '#38bdf8'], coverAsset: './demo-assets/cover-clearwater-tape.jpg' }),
         synopsis: 'Nadia Solberg\'s solo album, sculpted from drum-machine patterns, upright piano fragments, and analog synths with longtime producer Maren Lind.',
         tracks: [
           { number: '01', title: 'Clearwater', durationSecs: 295 },
@@ -1022,10 +1042,14 @@
       var trackName = String(p.trackTitle || '').trim();
       var artName = String(p.artist || '').trim();
       if (trackName.toLowerCase() === 'sodium rain' || trackName.toLowerCase() === 'beacon nine') {
+        var shortcutCover = trackName === 'Sodium Rain'
+          ? './demo-assets/cover-northern-telemetry.jpg'
+          : './demo-assets/cover-afterglow-transit.jpg';
         return Object.assign({}, MOCK_ALBUMS['signal drift'], {
           title: trackName === 'Sodium Rain' ? 'Northern Telemetry' : 'Afterglow Transit',
           artist: 'Kestrel & Loom',
           year: trackName === 'Sodium Rain' ? '2021' : '2023',
+          coverUrl: resolveDemoArtworkUrl({ title: trackName, artist: 'Kestrel & Loom', album: trackName === 'Sodium Rain' ? 'Northern Telemetry' : 'Afterglow Transit', coverAsset: shortcutCover }),
           highlightTrack: trackName
         });
       }
@@ -1061,7 +1085,7 @@
       connectionSummary: p.knownSummary || (p.contextTrack && p.contextTrack.title ? ('Connected to "' + p.contextTrack.title + '".') : ''),
       bio: personName + ' is featured in Demo Mode exploration. Connect a real BluOS player to fetch full Wikipedia biographies and live MusicBrainz discographies.',
       albums: [
-        { title: 'Signal Drift', year: '2017', artist: 'Kestrel & Loom', coverUrl: createArtworkDataUrl({ title: 'Signal Drift', artist: 'Kestrel & Loom', album: 'Signal Drift' }) }
+        { title: 'Signal Drift', year: '2017', artist: 'Kestrel & Loom', coverUrl: resolveDemoArtworkUrl({ title: 'Signal Drift', artist: 'Kestrel & Loom', album: 'Signal Drift', coverAsset: './demo-assets/cover-signal-drift.jpg' }) }
       ],
       connections: [
         { name: 'Maren Lind', relation: 'Producer' },
