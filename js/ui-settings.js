@@ -795,17 +795,25 @@
       var missing = (Config && typeof Config.getMissingOnboardingEnhancements === 'function')
         ? Config.getMissingOnboardingEnhancements(currentSettings, ctxOpts)
         : [];
-      var pillEl = byId('settings-onboarding-pill');
       var descEl = byId('settings-onboarding-desc');
-      if (pillEl) {
-        pillEl.textContent = missing.length + ' optional enhancement' + (missing.length === 1 ? '' : 's') + ' available';
-      }
       if (descEl && missing.length > 0) {
-        var labels = [];
+        var parts = [];
         for (var i = 0; i < missing.length; i += 1) {
-          labels.push(missing[i].label);
+          if (missing[i].id === 'gemini') {
+            parts.push('a free Gemini key');
+          } else if (missing[i].id === 'listenbrainz') {
+            parts.push('a ListenBrainz token');
+          } else if (missing[i].id === 'lg-tv') {
+            parts.push('an LG Dev Mode token');
+          } else if (missing[i].label) {
+            parts.push(missing[i].label);
+          }
         }
-        descEl.textContent = 'Add ' + labels.join(' & ') + ' via the guided setup wizard anytime.';
+        if (missing.length === 1 && missing[0].id === 'lg-tv') {
+          descEl.textContent = 'Finish setup: add an LG Dev Mode token to keep the TV app active.';
+        } else {
+          descEl.textContent = 'Finish setup: add ' + parts.join(' or ') + ' for AI stories & smarter discovery.';
+        }
       }
       bannerEl.hidden = false;
     };

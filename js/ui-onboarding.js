@@ -658,14 +658,14 @@
 
   function getOnboardingSteps(isWebOS) {
     var steps = [
-      { id: 'player', num: 1, label: 'BluOS Player' },
-      { id: 'gemini', num: 2, label: 'Gemini AI' },
+      { id: 'player', num: 1, label: 'BluOS' },
+      { id: 'gemini', num: 2, label: 'Gemini' },
       { id: 'listenbrainz', num: 3, label: 'ListenBrainz' }
     ];
     if (isWebOS) {
-      steps.push({ id: 'lg-tv', num: 4, label: 'LG TV Renewal' });
+      steps.push({ id: 'lg-tv', num: 4, label: 'LG TV' });
     }
-    steps.push({ id: 'ready', num: steps.length + 1, label: 'Style & Ready' });
+    steps.push({ id: 'ready', num: steps.length + 1, label: 'Style' });
     return steps;
   }
 
@@ -705,7 +705,7 @@
     }
 
     function buildSwitchLabel(inputId, titleText, descText, checked, disabled) {
-      var row = el('label', 'onboarding-switch-card' + (disabled ? ' is-disabled' : ''));
+      var row = el('label', 'onboarding-switch-row' + (disabled ? ' is-disabled' : ''));
       row.setAttribute('for', inputId);
 
       var copy = el('div', 'onboarding-switch-copy');
@@ -725,87 +725,36 @@
       return { row: row, input: input };
     }
 
-    function buildGetKeyCard(opts, isWebOS) {
-      var card = el('div', 'onboarding-card onboarding-instruction-card');
-      var head = el('div', 'onboarding-step-badge-row');
-      head.appendChild(el('span', 'onboarding-num-badge', '1'));
-      head.appendChild(el('span', 'onboarding-instruction-title', opts.stepLabel));
-      card.appendChild(head);
-
-      var showQr = Boolean(isWebOS && opts.showQrOnTv !== false && opts.url);
-      if (showQr) {
-        var row = el('div', 'onboarding-qr-row');
-        row.appendChild(createQrSvgElement(opts.url, 'onboarding-qr-svg', 'QR code for ' + opts.urlDisplay));
-
-        var info = el('div', 'onboarding-qr-info');
-        info.appendChild(el('div', 'onboarding-url-text', opts.urlDisplay || opts.url));
-        info.appendChild(el('p', 'onboarding-muted-copy', opts.instructionsPhone));
-        row.appendChild(info);
-        card.appendChild(row);
-      } else {
-        var body = el('div', 'onboarding-instruction-body');
-        if (opts.url) {
-          var link = el('a', 'onboarding-url-link', (opts.urlDisplay || opts.url) + ' \u2197');
-          link.href = opts.url;
-          link.target = '_blank';
-          link.rel = 'noopener noreferrer';
-          body.appendChild(link);
-        }
-        var textSegments = isWebOS ? opts.instructionsPhoneSegments : opts.instructionsDesktopSegments;
-        if (Array.isArray(textSegments)) {
-          body.appendChild(createMixedTextParagraph('onboarding-muted-copy', textSegments));
-        } else {
-          body.appendChild(el('p', 'onboarding-muted-copy', isWebOS ? opts.instructionsPhone : (opts.instructionsDesktop || opts.instructionsPhone)));
-        }
-        card.appendChild(body);
-      }
-      return card;
-    }
-
-    function buildPasteIntoTvCard(self, isWebOS, customSegments) {
+    function buildThinqFooter(self, isWebOS) {
       if (!isWebOS) {
         return null;
       }
       var st = self._onboardingState;
-      var card = el('div', 'onboarding-card onboarding-instruction-card');
+      var wrap = el('div', 'onboarding-thinq-footer');
 
-      var head = el('div', 'onboarding-paste-header');
-      var titleGroup = el('div', 'onboarding-step-badge-row');
-      titleGroup.appendChild(el('span', 'onboarding-num-badge', '2'));
-      titleGroup.appendChild(el('span', 'onboarding-instruction-title', 'Paste into your TV'));
-      head.appendChild(titleGroup);
+      var line = el('div', 'onboarding-thinq-line');
+      line.appendChild(createMixedTextParagraph('onboarding-thinq-hint', [
+        'Paste easily with the ',
+        { tag: 'strong', text: 'LG ThinQ' },
+        ' app keyboard on your phone.'
+      ]));
 
-      var toggleBtn = el('button', 'btn-secondary onboarding-thinq-btn', st.thinqQrOpen ? 'Hide ThinQ QR' : 'Get LG ThinQ (QR)');
+      var toggleBtn = el('button', 'btn-onboarding-quiet onboarding-thinq-toggle', st.thinqQrOpen ? 'Hide ThinQ QR \u25B4' : 'Get ThinQ QR \u25BE');
       toggleBtn.type = 'button';
       toggleBtn.id = 'btn-onboarding-thinq-qr';
       toggleBtn.setAttribute('aria-expanded', st.thinqQrOpen ? 'true' : 'false');
       toggleBtn.addEventListener('click', function () {
         st.thinqQrOpen = !st.thinqQrOpen;
-        self._renderOnboardingStep();
+        self._renderOnboardingStepBody();
       });
-      head.appendChild(toggleBtn);
-      card.appendChild(head);
-
-      var defaultSegments = [
-        'Select the input box below on your TV, then open ',
-        { tag: 'strong', text: 'LG ThinQ' },
-        ' on your phone \u2192 ',
-        { tag: 'strong', text: 'Remote' },
-        ' \u2192 ',
-        { tag: 'strong', text: 'Keyboard' },
-        ' icon \u2192 ',
-        { tag: 'strong', text: 'Paste' },
-        '.'
-      ];
-      card.appendChild(createMixedTextParagraph('onboarding-muted-copy', customSegments || defaultSegments));
+      line.appendChild(toggleBtn);
+      wrap.appendChild(line);
 
       if (st.thinqQrOpen) {
         var drawer = el('div', 'onboarding-thinq-drawer');
-        var grid = el('div', 'onboarding-thinq-grid');
-
         var stores = [
-          { title: 'iPhone / iPad', store: 'App Store', host: 'apps.apple.com', url: THINQ_IOS_URL },
-          { title: 'Android', store: 'Google Play', host: 'play.google.com', url: THINQ_ANDROID_URL }
+          { title: 'iPhone / iPad', store: 'App Store', url: THINQ_IOS_URL },
+          { title: 'Android', store: 'Google Play', url: THINQ_ANDROID_URL }
         ];
         var i;
         for (i = 0; i < stores.length; i += 1) {
@@ -815,16 +764,13 @@
           var meta = el('div', 'onboarding-thinq-meta');
           meta.appendChild(el('div', 'onboarding-thinq-platform', item.title));
           meta.appendChild(el('div', 'onboarding-thinq-store-name', item.store));
-          meta.appendChild(el('div', 'onboarding-thinq-host', item.host));
           box.appendChild(meta);
-          grid.appendChild(box);
+          drawer.appendChild(box);
         }
-        drawer.appendChild(grid);
-        drawer.appendChild(el('p', 'onboarding-thinq-caption', 'Scan to install LG ThinQ (or open it directly if already installed).'));
-        card.appendChild(drawer);
+        wrap.appendChild(drawer);
       }
 
-      return card;
+      return wrap;
     }
 
     UIManager.prototype._bindOnboardingDialog = function () {
@@ -1217,25 +1163,28 @@
         (function (step, idx) {
           var isActive = idx === st.stepIndex;
           var isDone = self._isOnboardingStepConfigured(step.id);
-          var cls = 'onboarding-step-pill';
+          var cls = 'onboarding-step-tab';
           if (isActive) {
             cls += ' is-active';
-          } else if (isDone) {
+          }
+          if (isDone) {
             cls += ' is-done';
           }
-          var pill = el('button', cls);
-          pill.type = 'button';
-          pill.setAttribute('data-step-id', step.id);
+          var tab = el('button', cls);
+          tab.type = 'button';
+          tab.setAttribute('data-step-id', step.id);
           if (isActive) {
-            pill.setAttribute('aria-current', 'step');
+            tab.setAttribute('aria-current', 'step');
           }
-          pill.appendChild(el('span', 'onboarding-step-num', isDone ? '\u2713' : String(step.num)));
-          pill.appendChild(el('span', 'onboarding-step-label', step.label));
-          pill.addEventListener('click', function () {
+          if (isDone) {
+            tab.appendChild(el('span', 'onboarding-step-dot'));
+          }
+          tab.appendChild(el('span', 'onboarding-step-label', step.label));
+          tab.addEventListener('click', function () {
             st.stepIndex = idx;
             self._renderOnboardingStep();
           });
-          nav.appendChild(pill);
+          nav.appendChild(tab);
         })(st.steps[i], i);
       }
     };
@@ -1256,13 +1205,7 @@
         skipStepBtn.hidden = !showSkip;
       }
       if (nextBtn) {
-        if (stepId === 'player') {
-          nextBtn.textContent = 'Continue to BYOK \u2192';
-        } else if (stepId === 'ready') {
-          nextBtn.textContent = 'Start Listening \u2192';
-        } else {
-          nextBtn.textContent = 'Next \u2192';
-        }
+        nextBtn.textContent = stepId === 'ready' ? 'Start Listening \u2192' : 'Next \u2192';
       }
     };
 
@@ -1394,8 +1337,8 @@
 
       if (!key) {
         var emptyMsg = provider === 'gemini'
-          ? 'Without a key, Stories fall back to standard Wikipedia summaries.'
-          : 'Free & open-source. Upgrades Related Music & Explore immediately\u2014even if you leave scrobbling off.';
+          ? 'Free Google key \u2022 falls back to Wikipedia if skipped'
+          : 'Free open-source token';
         updateStatus({ state: 'empty', message: emptyMsg, username: '' });
         return;
       }
@@ -1467,52 +1410,29 @@
     };
 
     // ------------------------------------------------------------------------
-    // Step 1: BluOS Player
+    // Step 1: BluOS Player (Cinema Centered)
     // ------------------------------------------------------------------------
     UIManager.prototype._renderStepPlayer = function (container) {
       var self = this;
       var st = this._onboardingState;
-      var grid = el('div', 'onboarding-grid onboarding-grid-5-7');
+      var wrap = el('div', 'onboarding-cinema-wrap is-narrow');
 
-      var left = el('div', 'onboarding-col');
-      var intro = el('div', 'onboarding-copy-block');
-      intro.appendChild(el('h3', 'onboarding-step-heading', 'Turn your OLED into living-room liner notes'));
-      intro.appendChild(el('p', 'onboarding-body-copy', 'First, let\u2019s connect to your BluOS streamer. Then we\u2019ll walk through optional free keys so you get the full experience.'));
-      left.appendChild(intro);
+      var head = el('div', 'onboarding-cinema-head');
+      head.appendChild(el('h3', 'onboarding-cinema-title', 'Connect your BluOS player'));
+      head.appendChild(el('p', 'onboarding-cinema-subtitle', 'Synced lyrics, credits, artwork & OLED protection work out of the box.'));
+      wrap.appendChild(head);
 
-      var oobCard = el('div', 'onboarding-card');
-      oobCard.appendChild(el('div', 'onboarding-section-kicker', 'Works out of the box (no keys needed)'));
-      var oobList = el('ul', 'onboarding-check-list');
-      var oobItems = [
-        'Time-synced lyrics & album tracklists',
-        'Credits, bios & interactive Explore graph',
-        'Artist & album fanart photography',
-        'Signal Path telemetry & OLED burn-in suite'
-      ];
-      var i;
-      for (i = 0; i < oobItems.length; i += 1) {
-        var li = el('li', 'onboarding-check-item');
-        li.appendChild(el('span', 'onboarding-check-mark', '\u2713'));
-        li.appendChild(el('span', '', oobItems[i]));
-        oobList.appendChild(li);
-      }
-      oobCard.appendChild(oobList);
-      left.appendChild(oobCard);
-
-      var right = el('div', 'onboarding-col');
-      right.appendChild(el('div', 'onboarding-section-kicker', 'Step 1 \u2022 BluOS Streamer Connection'));
-
+      var surface = el('div', 'onboarding-surface');
       if (st.scanState === 'scanning') {
-        var scanCard = el('div', 'onboarding-card is-accent');
         var scanRow = el('div', 'onboarding-scan-header');
         var scanLeft = el('div', 'onboarding-scan-title-wrap');
         scanLeft.appendChild(el('span', 'onboarding-pulse-dot'));
-        scanLeft.appendChild(el('span', 'onboarding-strong-text', 'Scanning your local network...'));
+        scanLeft.appendChild(el('span', 'onboarding-strong-text', 'Searching your network for BluOS\u2026'));
         scanRow.appendChild(scanLeft);
-        var countSpan = el('span', 'onboarding-mono-muted', st.scannedHosts + '/' + st.totalHosts + ' hosts');
+        var countSpan = el('span', 'onboarding-mono-muted', st.scannedHosts + '/' + st.totalHosts);
         countSpan.id = 'onboarding-scan-count';
         scanRow.appendChild(countSpan);
-        scanCard.appendChild(scanRow);
+        surface.appendChild(scanRow);
 
         var track = el('div', 'onboarding-scan-track');
         var bar = el('div', 'onboarding-scan-fill');
@@ -1520,61 +1440,59 @@
         var pct = st.totalHosts > 0 ? Math.min(100, Math.round((st.scannedHosts / st.totalHosts) * 100)) : 0;
         bar.style.width = pct + '%';
         track.appendChild(bar);
-        scanCard.appendChild(track);
-        right.appendChild(scanCard);
+        surface.appendChild(track);
       } else if (st.scanState === 'found' || trimStr(st.bluosIp)) {
-        var foundCard = el('div', 'onboarding-card is-success-card onboarding-found-row');
+        var foundRow = el('div', 'onboarding-found-row');
         var foundLeft = el('div', 'onboarding-found-info');
         foundLeft.appendChild(el('div', 'onboarding-success-circle', '\u2713'));
         var foundMeta = el('div', '');
-        foundMeta.appendChild(el('div', 'onboarding-strong-text', (st.bluosPlayerName || 'BluOS Player') + ' Connected'));
+        foundMeta.appendChild(el('div', 'onboarding-strong-text', st.bluosPlayerName || 'BluOS Player'));
         foundMeta.appendChild(el('div', 'onboarding-mono-success', (st.bluosIp || st.bluosHostname) + ':' + (st.bluosPort || 11000)));
         foundLeft.appendChild(foundMeta);
-        foundCard.appendChild(foundLeft);
+        foundRow.appendChild(foundLeft);
 
-        var rescanBtn = el('button', 'btn-secondary', 'Re-scan');
-        rescanBtn.type = 'button';
-        rescanBtn.id = 'btn-onboarding-rescan';
-        rescanBtn.addEventListener('click', function () {
+        var rescanLink = el('button', 'btn-onboarding-quiet onboarding-inline-link', 'Re-scan');
+        rescanLink.type = 'button';
+        rescanLink.id = 'btn-onboarding-rescan';
+        rescanLink.addEventListener('click', function () {
           self._runOnboardingLanScan();
         });
-        foundCard.appendChild(rescanBtn);
-        right.appendChild(foundCard);
+        foundRow.appendChild(rescanLink);
+        surface.appendChild(foundRow);
       } else {
-        var retryCard = el('div', 'onboarding-card onboarding-found-row');
+        var retryRow = el('div', 'onboarding-found-row');
         var msg = st.scanState === 'not_found'
-          ? 'No BluOS player responded on this subnet. Retry scan or enter IP below.'
-          : 'Ready to scan your LAN subnet for BluOS players.';
-        retryCard.appendChild(el('div', 'onboarding-muted-copy', msg));
-        var scanNowBtn = el('button', 'btn-primary', 'Scan LAN (/24)');
-        scanNowBtn.type = 'button';
-        scanNowBtn.id = 'btn-onboarding-rescan';
-        scanNowBtn.addEventListener('click', function () {
+          ? 'No player found on this subnet.'
+          : 'Ready to scan your subnet.';
+        retryRow.appendChild(el('span', 'onboarding-muted-copy', msg));
+        var scanBtn = el('button', 'btn-primary', 'Scan LAN');
+        scanBtn.type = 'button';
+        scanBtn.id = 'btn-onboarding-rescan';
+        scanBtn.addEventListener('click', function () {
           self._runOnboardingLanScan();
         });
-        retryCard.appendChild(scanNowBtn);
-        right.appendChild(retryCard);
+        retryRow.appendChild(scanBtn);
+        surface.appendChild(retryRow);
       }
+      wrap.appendChild(surface);
 
-      var manualCard = el('div', 'onboarding-card');
-      var manualToggle = el('button', 'onboarding-accordion-toggle');
+      var manualWrap = el('div', 'onboarding-manual-wrap');
+      var manualToggle = el('button', 'btn-onboarding-quiet onboarding-manual-toggle', 'Enter IP or hostname manually ' + (st.manualIpOpen ? '\u25B4' : '\u25BE'));
       manualToggle.type = 'button';
       manualToggle.id = 'btn-onboarding-toggle-manual';
       manualToggle.setAttribute('aria-expanded', st.manualIpOpen ? 'true' : 'false');
-      manualToggle.appendChild(el('span', '', 'Or enter IP address / hostname manually'));
-      manualToggle.appendChild(el('span', '', st.manualIpOpen ? '\u25B2' : '\u25BC'));
       manualToggle.addEventListener('click', function () {
         st.manualIpOpen = !st.manualIpOpen;
         self._renderOnboardingStepBody();
       });
-      manualCard.appendChild(manualToggle);
+      manualWrap.appendChild(manualToggle);
 
       if (st.manualIpOpen) {
         var fields = el('div', 'onboarding-manual-grid');
         var ipGroup = el('div', 'form-group');
-        var ipLbl = el('label', '', 'BluOS IP');
+        var ipLbl = el('label', 'sr-only', 'BluOS IP');
         ipLbl.setAttribute('for', 'onboarding-bluos-ip');
-        var ipInput = el('input', '');
+        var ipInput = el('input', 'onboarding-mono-input');
         ipInput.type = 'text';
         ipInput.id = 'onboarding-bluos-ip';
         ipInput.placeholder = '192.168.1.50';
@@ -1596,13 +1514,14 @@
         fields.appendChild(ipGroup);
 
         var portGroup = el('div', 'form-group');
-        var portLbl = el('label', '', 'Port');
+        var portLbl = el('label', 'sr-only', 'Port');
         portLbl.setAttribute('for', 'onboarding-bluos-port');
-        var portInput = el('input', '');
+        var portInput = el('input', 'onboarding-mono-input');
         portInput.type = 'number';
         portInput.id = 'onboarding-bluos-port';
         portInput.min = '1';
         portInput.max = '65535';
+        portInput.placeholder = '11000';
         portInput.value = String(st.bluosPort || 11000);
         portInput.addEventListener('input', function () {
           st.bluosPort = portInput.value;
@@ -1615,9 +1534,9 @@
         fields.appendChild(portGroup);
 
         var hostGroup = el('div', 'form-group');
-        var hostLbl = el('label', '', 'Hostname Fallback');
+        var hostLbl = el('label', 'sr-only', 'Hostname Fallback');
         hostLbl.setAttribute('for', 'onboarding-bluos-hostname');
-        var hostInput = el('input', '');
+        var hostInput = el('input', 'onboarding-mono-input');
         hostInput.type = 'text';
         hostInput.id = 'onboarding-bluos-hostname';
         hostInput.placeholder = 'nad-amp.local';
@@ -1633,80 +1552,49 @@
         hostGroup.appendChild(hostInput);
         fields.appendChild(hostGroup);
 
-        manualCard.appendChild(fields);
+        manualWrap.appendChild(fields);
       }
 
-      right.appendChild(manualCard);
-      grid.appendChild(left);
-      grid.appendChild(right);
-      container.appendChild(grid);
+      wrap.appendChild(manualWrap);
+      container.appendChild(wrap);
     };
 
     // ------------------------------------------------------------------------
-    // Step 2: Google Gemini AI
+    // Step 2: Google Gemini AI (Cinema Centered)
     // ------------------------------------------------------------------------
     UIManager.prototype._renderStepGemini = function (container) {
       var self = this;
       var st = this._onboardingState;
-      var verified = st.geminiStatus && st.geminiStatus.state === 'valid';
-      var grid = el('div', 'onboarding-grid onboarding-grid-5-7');
+      var wrap = el('div', 'onboarding-cinema-wrap');
 
-      var left = el('div', 'onboarding-col');
-      var previewCard = el('div', 'onboarding-card' + (verified ? ' is-accent' : ''));
-      var previewHead = el('div', 'onboarding-preview-head');
-      previewHead.appendChild(el('span', 'onboarding-section-kicker is-accent', 'What Gemini Unlocks'));
-      previewHead.appendChild(el('span', 'onboarding-pill-badge' + (verified ? ' is-success' : ''), verified ? 'Active' : 'Preview'));
-      previewCard.appendChild(previewHead);
+      var head = el('div', 'onboarding-cinema-head');
+      head.appendChild(el('h3', 'onboarding-cinema-title', 'Unlock AI Studio Stories'));
+      head.appendChild(el('p', 'onboarding-cinema-subtitle', 'Add a free Google Gemini key for grounded recording anecdotes, whispers & blurbs.'));
+      wrap.appendChild(head);
 
-      var quoteBox = el('div', 'onboarding-quote-box');
-      quoteBox.appendChild(el('div', 'onboarding-quote-kicker', 'STUDIO STORY \u2022 GROUNDED IN WIKIPEDIA'));
-      quoteBox.appendChild(el('p', 'onboarding-quote-text', '\u201CRecorded live in one take at Abbey Road Studio Two, the brass counter-melody was arranged on the back of a tape box minutes before rolling.\u201D'));
-      previewCard.appendChild(quoteBox);
-
-      var miniGrid = el('div', 'onboarding-mini-grid-2');
-      var mini1 = el('div', 'onboarding-mini-box');
-      mini1.appendChild(el('strong', '', 'Showcase Whispers'));
-      mini1.appendChild(el('span', '', 'Ambient notes in Album Mode'));
-      var mini2 = el('div', 'onboarding-mini-box');
-      mini2.appendChild(el('strong', '', 'Related Blurbs'));
-      mini2.appendChild(el('span', '', 'Why similar tracks fit'));
-      miniGrid.appendChild(mini1);
-      miniGrid.appendChild(mini2);
-      previewCard.appendChild(miniGrid);
-      left.appendChild(previewCard);
-
-      var freeCallout = el('div', 'onboarding-card is-success-card');
-      freeCallout.appendChild(el('strong', 'onboarding-free-title', '100% Free Tier Supported'));
-      freeCallout.appendChild(el('p', 'onboarding-free-copy', 'A free Google AI Studio API key is all you need \u2014 no credit card or paid billing plan required.'));
-      left.appendChild(freeCallout);
-
-      var right = el('div', 'onboarding-col');
-      var kickerRow = el('div', 'onboarding-kicker-row');
-      kickerRow.appendChild(el('span', 'onboarding-section-kicker', 'Step 2 \u2022 Google Gemini AI'));
-      kickerRow.appendChild(el('span', 'onboarding-pill-badge is-success', 'Free Tier Key'));
-      right.appendChild(kickerRow);
-      right.appendChild(el('h3', 'onboarding-step-heading', 'Grounded Studio Stories, Whispers & Blurbs'));
-
-      right.appendChild(buildGetKeyCard({
-        stepLabel: 'Get your free API key',
-        url: GEMINI_KEY_URL,
-        urlDisplay: 'aistudio.google.com/apikey',
-        instructionsPhone: 'Scan with your phone camera to open Google AI Studio, create a free key, and copy it.',
-        instructionsDesktop: 'Open in a new tab, sign in to Google AI Studio, create a free API key, and copy it.'
-      }, st.isWebOS));
-
-      var pasteCard = buildPasteIntoTvCard(this, st.isWebOS);
-      if (pasteCard) {
-        right.appendChild(pasteCard);
+      var surface = el('div', 'onboarding-surface');
+      var actionRow = el('div', 'onboarding-qr-action-row');
+      if (st.isWebOS) {
+        actionRow.appendChild(createQrSvgElement(GEMINI_KEY_URL, 'onboarding-qr-svg', 'QR code for aistudio.google.com/apikey'));
       }
 
-      var inputGroup = el('div', 'form-group');
-      var lbl = el('label', '', 'Google Gemini API Key');
+      var inputCol = el('div', 'onboarding-qr-input-col');
+      if (st.isWebOS) {
+        inputCol.appendChild(el('div', 'onboarding-url-text', 'aistudio.google.com/apikey'));
+      } else {
+        var gemLink = el('a', 'onboarding-url-link', 'aistudio.google.com/apikey \u2197');
+        gemLink.href = GEMINI_KEY_URL;
+        gemLink.target = '_blank';
+        gemLink.rel = 'noopener noreferrer';
+        inputCol.appendChild(gemLink);
+      }
+
+      var lbl = el('label', 'sr-only', 'Google Gemini API Key');
       lbl.setAttribute('for', 'onboarding-gemini-key');
       var input = el('input', 'onboarding-mono-input');
       input.type = 'text';
       input.id = 'onboarding-gemini-key';
-      input.placeholder = 'AIzaSy...';
+      input.placeholder = 'Paste Gemini API key (AIzaSy...)';
       input.autocomplete = 'off';
       input.setAttribute('autocapitalize', 'none');
       input.setAttribute('autocorrect', 'off');
@@ -1723,7 +1611,7 @@
           statusEl.classList.add('is-' + st.geminiStatus.state);
         }
       } else {
-        statusEl.textContent = 'Without a key, Stories fall back to standard Wikipedia summaries.';
+        statusEl.textContent = 'Free Google key \u2022 falls back to Wikipedia if skipped';
       }
 
       input.addEventListener('input', function () {
@@ -1734,94 +1622,57 @@
         }, 'Gemini key saved \u2713');
       });
 
-      inputGroup.appendChild(lbl);
-      inputGroup.appendChild(input);
-      inputGroup.appendChild(statusEl);
-      right.appendChild(inputGroup);
+      inputCol.appendChild(lbl);
+      inputCol.appendChild(input);
+      inputCol.appendChild(statusEl);
+      actionRow.appendChild(inputCol);
+      surface.appendChild(actionRow);
 
-      grid.appendChild(left);
-      grid.appendChild(right);
-      container.appendChild(grid);
+      var thinqFooter = buildThinqFooter(this, st.isWebOS);
+      if (thinqFooter) {
+        surface.appendChild(thinqFooter);
+      }
+
+      wrap.appendChild(surface);
+      container.appendChild(wrap);
     };
 
     // ------------------------------------------------------------------------
-    // Step 3: ListenBrainz
+    // Step 3: ListenBrainz (Cinema Centered)
     // ------------------------------------------------------------------------
     UIManager.prototype._renderStepListenBrainz = function (container) {
       var self = this;
       var st = this._onboardingState;
-      var verified = st.lbStatus && st.lbStatus.state === 'valid';
-      var grid = el('div', 'onboarding-grid onboarding-grid-5-7');
+      var wrap = el('div', 'onboarding-cinema-wrap');
 
-      var left = el('div', 'onboarding-col');
-      var heroCard = el('div', 'onboarding-card' + (verified ? ' is-accent' : ''));
-      var heroHead = el('div', 'onboarding-preview-head');
-      heroHead.appendChild(el('span', 'onboarding-section-kicker is-accent', 'Smarter Related Music & Explore'));
-      var badgeText = verified && st.lbStatus.username ? ('@' + st.lbStatus.username) : 'Top Feature';
-      heroHead.appendChild(el('span', 'onboarding-pill-badge' + (verified ? ' is-success' : ''), badgeText));
-      heroCard.appendChild(heroHead);
-      heroCard.appendChild(createMixedTextParagraph('onboarding-muted-copy', [
-        'Unlocks personalized ',
-        { tag: 'strong', text: 'LB Radio' },
-        ' similarity & deep ',
-        { tag: 'strong', text: 'Explore' },
-        ' artist top-releases driven by real listener taste graphs.'
-      ]));
+      var head = el('div', 'onboarding-cinema-head');
+      head.appendChild(el('h3', 'onboarding-cinema-title', 'Smarter Related Music'));
+      head.appendChild(el('p', 'onboarding-cinema-subtitle', 'Unlock personalized ListenBrainz discovery & Explore picks, plus optional TV scrobbling.'));
+      wrap.appendChild(head);
 
-      var shelf = el('div', 'onboarding-discovery-shelf');
-      var picks = [
-        { initials: 'KH', cls: 'is-sky', title: 'Khruangbin \u2022 Maria Tambi\u00e9n', sub: 'LB Radio Pick \u2022 Groove & Analog Tone' },
-        { initials: 'NB', cls: 'is-amber', title: 'Nils Frahm \u2022 Spaces', sub: 'Top Release \u2022 Shared Collaborator' }
-      ];
-      var i;
-      for (i = 0; i < picks.length; i += 1) {
-        var pick = picks[i];
-        var item = el('div', 'onboarding-discovery-item');
-        item.appendChild(el('div', 'onboarding-discovery-art ' + pick.cls, pick.initials));
-        var meta = el('div', 'onboarding-discovery-meta');
-        meta.appendChild(el('div', 'onboarding-discovery-title', pick.title));
-        meta.appendChild(el('div', 'onboarding-discovery-sub', pick.sub));
-        item.appendChild(meta);
-        shelf.appendChild(item);
-      }
-      heroCard.appendChild(shelf);
-      left.appendChild(heroCard);
-
-      var scrobbleBonus = el('div', 'onboarding-card');
-      var bonusHead = el('div', 'onboarding-preview-head');
-      bonusHead.appendChild(el('span', 'onboarding-strong-text', 'Plus: Honest TV Scrobbling'));
-      bonusHead.appendChild(el('span', 'onboarding-mono-success', 'playing_now \u2192 listen'));
-      scrobbleBonus.appendChild(bonusHead);
-      scrobbleBonus.appendChild(el('p', 'onboarding-muted-copy', 'Counts real accumulated listen time and automatically skips seeks, pauses, radio streams, and HDMI eARC inputs.'));
-      left.appendChild(scrobbleBonus);
-
-      var right = el('div', 'onboarding-col');
-      var kickerRow = el('div', 'onboarding-kicker-row');
-      kickerRow.appendChild(el('span', 'onboarding-section-kicker', 'Step 3 \u2022 ListenBrainz (Optional)'));
-      kickerRow.appendChild(el('span', 'onboarding-pill-badge', 'Free Open-Source'));
-      right.appendChild(kickerRow);
-      right.appendChild(el('h3', 'onboarding-step-heading', 'Smarter Related Music, Discovery & Optional Scrobbling'));
-
-      right.appendChild(buildGetKeyCard({
-        stepLabel: 'Get your free User Token',
-        url: LISTENBRAINZ_TOKEN_URL,
-        urlDisplay: 'listenbrainz.org/settings',
-        instructionsPhone: 'Scan with your phone camera to open ListenBrainz settings and copy your User Token.',
-        instructionsDesktop: 'Open in a new tab, sign in to ListenBrainz, and copy your User Token.'
-      }, st.isWebOS));
-
-      var pasteCard = buildPasteIntoTvCard(this, st.isWebOS);
-      if (pasteCard) {
-        right.appendChild(pasteCard);
+      var surface = el('div', 'onboarding-surface');
+      var actionRow = el('div', 'onboarding-qr-action-row');
+      if (st.isWebOS) {
+        actionRow.appendChild(createQrSvgElement(LISTENBRAINZ_TOKEN_URL, 'onboarding-qr-svg', 'QR code for listenbrainz.org/settings'));
       }
 
-      var inputGroup = el('div', 'form-group');
-      var lbl = el('label', '', 'ListenBrainz User Token');
+      var inputCol = el('div', 'onboarding-qr-input-col');
+      if (st.isWebOS) {
+        inputCol.appendChild(el('div', 'onboarding-url-text', 'listenbrainz.org/settings'));
+      } else {
+        var lbLink = el('a', 'onboarding-url-link', 'listenbrainz.org/settings \u2197');
+        lbLink.href = LISTENBRAINZ_TOKEN_URL;
+        lbLink.target = '_blank';
+        lbLink.rel = 'noopener noreferrer';
+        inputCol.appendChild(lbLink);
+      }
+
+      var lbl = el('label', 'sr-only', 'ListenBrainz User Token');
       lbl.setAttribute('for', 'onboarding-lb-token');
       var input = el('input', 'onboarding-mono-input');
       input.type = 'text';
       input.id = 'onboarding-lb-token';
-      input.placeholder = 'xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx';
+      input.placeholder = 'Paste ListenBrainz User Token';
       input.autocomplete = 'off';
       input.setAttribute('autocapitalize', 'none');
       input.setAttribute('autocorrect', 'off');
@@ -1838,16 +1689,17 @@
           statusEl.classList.add('is-' + st.lbStatus.state);
         }
       } else {
-        statusEl.textContent = 'Free & open-source. Upgrades Related Music & Explore immediately\u2014even if you leave scrobbling off.';
+        statusEl.textContent = 'Free open-source token';
       }
 
       var scrobbleSwitch = buildSwitchLabel(
         'onboarding-lb-scrobble',
         'Also scrobble listens to ListenBrainz',
-        'Auto-enabled when verified; turn off to use your token for Related Music & Explore only.',
+        '',
         st.enableListenBrainzScrobble,
         !trimStr(st.listenbrainzToken)
       );
+      scrobbleSwitch.row.classList.add('onboarding-divider-top');
 
       input.addEventListener('input', function () {
         st.listenbrainzToken = input.value;
@@ -1877,79 +1729,49 @@
         }, 'Scrobble preference saved \u2713');
       });
 
-      inputGroup.appendChild(lbl);
-      inputGroup.appendChild(input);
-      inputGroup.appendChild(statusEl);
-      right.appendChild(inputGroup);
-      right.appendChild(scrobbleSwitch.row);
+      inputCol.appendChild(lbl);
+      inputCol.appendChild(input);
+      inputCol.appendChild(statusEl);
+      actionRow.appendChild(inputCol);
+      surface.appendChild(actionRow);
+      surface.appendChild(scrobbleSwitch.row);
 
-      grid.appendChild(left);
-      grid.appendChild(right);
-      container.appendChild(grid);
+      var thinqFooter = buildThinqFooter(this, st.isWebOS);
+      if (thinqFooter) {
+        surface.appendChild(thinqFooter);
+      }
+
+      wrap.appendChild(surface);
+      container.appendChild(wrap);
     };
 
     // ------------------------------------------------------------------------
-    // Step 4 (LG webOS .ipk only): LG Dev Mode Renewal
+    // Step 4 (LG webOS .ipk only): LG Dev Mode Renewal (Cinema Centered)
     // ------------------------------------------------------------------------
     UIManager.prototype._renderStepLgTv = function (container) {
       var self = this;
       var st = this._onboardingState;
-      var grid = el('div', 'onboarding-grid onboarding-grid-5-7');
+      var wrap = el('div', 'onboarding-cinema-wrap is-narrow');
 
-      var left = el('div', 'onboarding-col');
-      var infoCard = el('div', 'onboarding-card is-accent');
-      var head = el('div', 'onboarding-preview-head');
-      head.appendChild(el('span', 'onboarding-section-kicker is-accent', 'Why This Matters on LG TV'));
-      head.appendChild(el('span', 'onboarding-pill-badge is-accent', '.ipk Only'));
-      infoCard.appendChild(head);
-      infoCard.appendChild(el('p', 'onboarding-body-copy', 'LG webOS Developer Mode resets its 1,000-hour countdown only when refreshed. If it hits zero, sideloaded apps are uninstalled until you re-enable Dev Mode.'));
-      infoCard.appendChild(createMixedTextParagraph('onboarding-muted-copy', [
-        'Paste your 64-character ',
-        { tag: 'code', text: 'sessionToken' },
-        ' once and this app will silently keep your session alive every 24 hours.'
-      ]));
-      left.appendChild(infoCard);
+      var head = el('div', 'onboarding-cinema-head');
+      head.appendChild(el('h3', 'onboarding-cinema-title', 'Keep TV App Active'));
+      head.appendChild(el('p', 'onboarding-cinema-subtitle', 'Auto-renew LG Developer Mode every 24h so your app never expires after 1,000 hours.'));
+      wrap.appendChild(head);
 
-      var right = el('div', 'onboarding-col');
-      right.appendChild(el('div', 'onboarding-section-kicker', 'Step 4 \u2022 LG webOS Maintenance (Optional)'));
-      right.appendChild(el('h3', 'onboarding-step-heading', 'Automatic 1,000-Hour Dev Mode Renewal'));
-
-      right.appendChild(buildGetKeyCard({
-        stepLabel: 'Copy your 64-char Session Token',
-        showQrOnTv: false,
-        instructionsPhoneSegments: [
-          'On your computer, open ',
-          { tag: 'strong', text: 'webOS Dev Manager' },
-          ' \u2192 ',
-          { tag: 'strong', text: 'Info / Developer Mode' },
-          ' \u2192 copy ',
-          { tag: 'strong', text: 'Session Token' },
-          '.'
-        ]
-      }, st.isWebOS));
-
-      var pasteCard = buildPasteIntoTvCard(this, st.isWebOS, [
-        'Send the token to your phone (or use a USB keyboard), select the box below on TV, and paste using the ',
-        { tag: 'strong', text: 'LG ThinQ' },
-        ' app keyboard.'
-      ]);
-      if (pasteCard) {
-        right.appendChild(pasteCard);
-      }
-
+      var surface = el('div', 'onboarding-surface');
       var inputGroup = el('div', 'form-group');
-      var lbl = el('label', '', 'LG Dev Mode 64-char Session Token');
+      var lbl = el('label', '', '64-char LG Session Token');
       lbl.setAttribute('for', 'onboarding-lg-token');
 
       var actionRow = el('div', 'onboarding-inline-action-row');
       var input = el('input', 'onboarding-mono-input');
       input.type = 'password';
       input.id = 'onboarding-lg-token';
-      input.placeholder = '64-character sessionToken';
+      input.placeholder = 'Paste 64-char sessionToken';
       input.autocomplete = 'off';
       input.value = st.lgDevSessionToken;
 
-      var testBtn = el('button', 'btn-secondary', 'Test Now');
+      var testBtn = el('button', 'btn-secondary', 'Test');
       testBtn.type = 'button';
       testBtn.id = 'btn-onboarding-test-lg';
       actionRow.appendChild(input);
@@ -1965,7 +1787,7 @@
           statusEl.classList.add('is-' + st.lgStatus.state);
         }
       } else {
-        statusEl.textContent = 'Optional, but prevents sideloaded TV apps from expiring after 1,000 hours.';
+        statusEl.textContent = 'From webOS Dev Manager \u2192 Info \u2192 Session Token';
       }
 
       input.addEventListener('input', function () {
@@ -1981,7 +1803,7 @@
           return;
         }
         testBtn.disabled = true;
-        st.lgStatus = { state: 'checking', message: 'Sending renewal test ping...' };
+        st.lgStatus = { state: 'checking', message: 'Testing renewal...' };
         statusEl.textContent = st.lgStatus.message;
         statusEl.classList.remove('is-valid', 'is-invalid');
         statusEl.classList.add('is-checking');
@@ -1991,7 +1813,7 @@
             var ok = Boolean(res && res.ok);
             st.lgStatus = {
               state: ok ? 'valid' : 'invalid',
-              message: (res && res.message) ? res.message : (ok ? 'Dev Mode renewal ping sent \u2713' : 'Renewal check failed')
+              message: (res && res.message) ? res.message : (ok ? 'Renewal active \u2014 refreshes every 24h' : 'Renewal check failed')
             };
             statusEl.textContent = st.lgStatus.message;
             statusEl.classList.remove('is-checking', 'is-valid', 'is-invalid');
@@ -2012,25 +1834,27 @@
       inputGroup.appendChild(lbl);
       inputGroup.appendChild(actionRow);
       inputGroup.appendChild(statusEl);
-      right.appendChild(inputGroup);
+      surface.appendChild(inputGroup);
 
-      grid.appendChild(left);
-      grid.appendChild(right);
-      container.appendChild(grid);
+      var thinqFooter = buildThinqFooter(this, st.isWebOS);
+      if (thinqFooter) {
+        surface.appendChild(thinqFooter);
+      }
+
+      wrap.appendChild(surface);
+      container.appendChild(wrap);
     };
 
     // ------------------------------------------------------------------------
-    // Final Step: Visual Personalization & Setup Summary
+    // Final Step: Visual Personalization & Summary (Cinema Centered)
     // ------------------------------------------------------------------------
     UIManager.prototype._renderStepReady = function (container) {
       var self = this;
       var st = this._onboardingState;
-      var stepNum = st.steps.length;
-      var grid = el('div', 'onboarding-grid onboarding-grid-6-6');
+      var grid = el('div', 'onboarding-style-grid');
 
       var left = el('div', 'onboarding-col');
-      left.appendChild(el('div', 'onboarding-section-kicker', 'Step ' + stepNum + ' \u2022 Make It Yours'));
-      left.appendChild(el('h3', 'onboarding-step-heading', 'Quick OLED Visual Style'));
+      left.appendChild(el('h3', 'onboarding-style-title', 'Make it yours'));
 
       // Live Mini Now Playing Preview
       var preview = el('div', 'onboarding-mini-player');
@@ -2041,7 +1865,7 @@
       previewTop.appendChild(el('div', 'onboarding-mini-art', 'ART'));
       var previewMeta = el('div', 'onboarding-mini-meta');
       previewMeta.appendChild(el('div', 'onboarding-mini-track', 'Midnight in Reykjavik'));
-      previewMeta.appendChild(el('div', 'onboarding-mini-artist', 'Solstice Quartet \u2022 Northern Echoes'));
+      previewMeta.appendChild(el('div', 'onboarding-mini-artist', 'Solstice Quartet'));
       var progTrack = el('div', 'onboarding-mini-progress');
       progTrack.appendChild(el('div', 'onboarding-mini-progress-fill'));
       previewMeta.appendChild(progTrack);
@@ -2052,32 +1876,30 @@
       if (st.showControls) {
         var ctrlRow = el('div', 'onboarding-mini-controls');
         ctrlRow.id = 'onboarding-preview-controls';
-        ctrlRow.appendChild(el('div', 'onboarding-mini-transport', '\u23EE  \u23F8  \u23ED'));
+        ctrlRow.appendChild(el('div', 'onboarding-mini-transport', '\u23EE \u23F8 \u23ED'));
         ctrlRow.appendChild(el('div', 'onboarding-mini-vol', 'VOL 42%'));
         preview.appendChild(ctrlRow);
       }
       left.appendChild(preview);
 
-      // Personalization Toggles: ONLY Adaptive Accent Color + Playback & Volume Controls
-      var accentCard = el('div', 'onboarding-card onboarding-accent-card');
+      var togglesWrap = el('div', 'onboarding-style-toggles');
+      var accentBlock = el('div', 'onboarding-accent-block');
       var accentSwitch = buildSwitchLabel(
         'onboarding-adaptive-accent',
-        'Album-Art Adaptive Accent Color',
-        'Matches progress bar & highlights to the album cover.',
+        'Adaptive album accent color',
+        '',
         st.adaptiveAccentColor,
         false
       );
-      accentSwitch.row.className = 'onboarding-switch-inline';
       accentSwitch.input.addEventListener('change', function () {
         st.adaptiveAccentColor = Boolean(accentSwitch.input.checked);
         self._commitOnboardingPatch({ ui: { adaptiveAccentColor: st.adaptiveAccentColor } }, 'Visual style saved \u2713');
         self._renderOnboardingStepBody();
       });
-      accentCard.appendChild(accentSwitch.row);
+      accentBlock.appendChild(accentSwitch.row);
 
       if (st.adaptiveAccentColor) {
         var modeRow = el('div', 'onboarding-mode-row');
-        modeRow.appendChild(el('span', 'onboarding-muted-copy', 'Color Style:'));
         var modes = [
           { id: 'vibrant', label: 'Vibrant' },
           { id: 'legacy', label: 'Muted' }
@@ -2095,14 +1917,14 @@
             modeRow.appendChild(btn);
           })(modes[m]);
         }
-        accentCard.appendChild(modeRow);
+        accentBlock.appendChild(modeRow);
       }
-      left.appendChild(accentCard);
+      togglesWrap.appendChild(accentBlock);
 
       var controlsSwitch = buildSwitchLabel(
         'onboarding-show-controls',
-        'Show Playback & Volume Controls',
-        'Control BluOS directly from your TV screen.',
+        'Playback & volume controls',
+        '',
         st.showControls,
         false
       );
@@ -2116,24 +1938,19 @@
         }, 'Controls preference saved \u2713');
         self._renderOnboardingStepBody();
       });
-      left.appendChild(controlsSwitch.row);
+      togglesWrap.appendChild(controlsSwitch.row);
+      left.appendChild(togglesWrap);
 
-      // Right: Clickable Setup Summary Checklist
+      // Right: Calm Summary List inside single surface
       var right = el('div', 'onboarding-col');
-      var sumHead = el('div', 'onboarding-preview-head');
-      sumHead.appendChild(el('span', 'onboarding-section-kicker', 'Your Setup Summary'));
-      sumHead.appendChild(el('span', 'onboarding-muted-copy', 'Click any row to edit'));
-      right.appendChild(sumHead);
+      var summarySurface = el('div', 'onboarding-surface onboarding-summary-surface');
 
-      var summaryList = el('div', 'onboarding-summary-list');
-      var lbDetail = 'Skipped';
+      var lbVal = 'Skipped';
       if (st.lbStatus && st.lbStatus.state === 'valid') {
-        var userHandle = st.lbStatus.username ? ('@' + st.lbStatus.username) : 'Verified';
-        lbDetail = st.enableListenBrainzScrobble
-          ? ('Related Music + Scrobbling (' + userHandle + ')')
-          : ('Related Music & Explore (scrobbling off)');
+        var handle = st.lbStatus.username ? ('@' + st.lbStatus.username) : 'Active';
+        lbVal = st.enableListenBrainzScrobble ? (handle + ' + Scrobble') : handle;
       } else if (trimStr(st.listenbrainzToken)) {
-        lbDetail = 'Token entered';
+        lbVal = 'Entered';
       }
 
       var rows = [
@@ -2141,31 +1958,29 @@
           stepId: 'player',
           name: 'BluOS Player',
           ok: Boolean(trimStr(st.bluosIp) || trimStr(st.bluosHostname)),
-          detail: trimStr(st.bluosIp)
-            ? ((st.bluosPlayerName || 'BluOS') + ' (' + st.bluosIp + ')')
-            : (trimStr(st.bluosHostname) || 'Not connected yet')
+          val: trimStr(st.bluosIp) || trimStr(st.bluosHostname) || 'Not set'
         },
         {
           stepId: 'gemini',
-          name: 'Google Gemini AI',
+          name: 'Gemini AI',
           ok: st.geminiStatus && st.geminiStatus.state === 'valid',
-          detail: (st.geminiStatus && st.geminiStatus.state === 'valid')
-            ? 'Active (Free-tier key verified)'
-            : (trimStr(st.geminiApiKey) ? 'Key entered' : 'Wikipedia fallback (add key anytime)')
+          val: (st.geminiStatus && st.geminiStatus.state === 'valid')
+            ? 'Active'
+            : (trimStr(st.geminiApiKey) ? 'Entered' : 'Wikipedia fallback')
         },
         {
           stepId: 'listenbrainz',
           name: 'ListenBrainz',
           ok: st.lbStatus && st.lbStatus.state === 'valid',
-          detail: lbDetail
+          val: lbVal
         }
       ];
       if (st.isWebOS) {
         rows.push({
           stepId: 'lg-tv',
-          name: 'LG Dev Mode Renewal',
+          name: 'LG Dev Renewal',
           ok: Boolean(trimStr(st.lgDevSessionToken)),
-          detail: trimStr(st.lgDevSessionToken) ? 'Auto-renewing every 24h' : 'Not configured'
+          val: trimStr(st.lgDevSessionToken) ? 'Active' : 'Skipped'
         });
       }
 
@@ -2177,14 +1992,11 @@
           rowBtn.setAttribute('data-jump-step', rowInfo.stepId);
 
           var rowLeft = el('div', 'onboarding-summary-left');
-          rowLeft.appendChild(el('span', 'onboarding-summary-dot' + (rowInfo.ok ? ' is-ok' : ''), rowInfo.ok ? '\u2713' : '\u2022'));
-          var rowMeta = el('div', 'onboarding-summary-meta');
-          rowMeta.appendChild(el('div', 'onboarding-summary-name', rowInfo.name));
-          rowMeta.appendChild(el('div', 'onboarding-summary-detail', rowInfo.detail));
-          rowLeft.appendChild(rowMeta);
+          rowLeft.appendChild(el('span', 'onboarding-summary-dot' + (rowInfo.ok ? ' is-ok' : '')));
+          rowLeft.appendChild(el('span', 'onboarding-summary-name', rowInfo.name));
 
           rowBtn.appendChild(rowLeft);
-          rowBtn.appendChild(el('span', 'onboarding-summary-action', rowInfo.ok ? 'Edit' : 'Add \u2192'));
+          rowBtn.appendChild(el('span', 'onboarding-summary-val', rowInfo.val + ' \u203A'));
           rowBtn.addEventListener('click', function () {
             var k;
             for (k = 0; k < st.steps.length; k += 1) {
@@ -2195,11 +2007,11 @@
               }
             }
           });
-          summaryList.appendChild(rowBtn);
+          summarySurface.appendChild(rowBtn);
         })(rows[r]);
       }
 
-      right.appendChild(summaryList);
+      right.appendChild(summarySurface);
       grid.appendChild(left);
       grid.appendChild(right);
       container.appendChild(grid);

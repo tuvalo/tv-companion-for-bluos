@@ -142,7 +142,7 @@ async function withOnboardingDom(isWebDemo, fn) {
 
   const staticIds = [
     'settings-dialog', 'settings-form', 'btn-close-settings', 'settings-feedback',
-    'settings-onboarding-banner', 'settings-onboarding-pill', 'settings-onboarding-desc',
+    'settings-onboarding-banner', 'settings-onboarding-desc',
     'btn-launch-onboarding-banner', 'btn-dismiss-onboarding-banner', 'btn-run-onboarding-wizard',
     'settings-byok-summary', 'set-bluos-ip', 'set-bluos-port', 'set-bluos-hostname',
     'set-auto-scan', 'set-demo-mode', 'set-playback-controls', 'set-volume-controls',
@@ -486,7 +486,7 @@ test('UIOnboarding wizard renders 5 steps on webOS and 4 on LAN, splits Get/Past
     assert.equal(collectNodes(body, (n) => n.tagName === 'SELECT').length, 0);
     assert.equal(collectNodes(body, (n) => n.type === 'checkbox').length, 0);
     assert.equal(collectNodes(body, (n) => n.tagName === 'SVG').length, 1);
-    assert.ok(collectNodes(body, (n) => n.textContent.includes('Free Tier')).length >= 1);
+    assert.ok(collectNodes(body, (n) => /free Google/i.test(n.textContent)).length >= 1);
 
     // Expand ThinQ QR drawer -> 2 extra QRs (App Store + Google Play)
     findNodeById([body], 'btn-onboarding-thinq-qr').click();
@@ -560,7 +560,7 @@ test('Settings onboarding banner guides existing users with missing BYOK keys an
     ui.openSettingsModal();
     const banner = byIdMap.get('settings-onboarding-banner');
     assert.equal(banner.hidden, false);
-    assert.match(byIdMap.get('settings-onboarding-pill').textContent, /optional enhancement/);
+    assert.match(byIdMap.get('settings-onboarding-desc').textContent, /^Finish setup:.*Gemini.*ListenBrainz/i);
     assert.equal(byIdMap.get('settings-byok-summary').textContent, '0/2 BYOK keys configured');
 
     // Launch Setup Wizard jumps directly to first unconfigured BYOK step (Gemini)

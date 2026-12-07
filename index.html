@@ -363,21 +363,12 @@
         <section id="settings-panel-general" class="dialog-panel">
           <!-- SETTINGS_ONBOARDING_BANNER_START -->
           <div id="settings-onboarding-banner" class="settings-onboarding-banner" hidden>
-            <div class="settings-onboarding-banner-main">
-              <div class="settings-onboarding-icon" aria-hidden="true">&#10024;</div>
-              <div class="settings-onboarding-copy">
-                <div class="settings-onboarding-title-row">
-                  <h3 class="settings-onboarding-title">Unlock the full liner-notes experience</h3>
-                  <span id="settings-onboarding-pill" class="settings-onboarding-pill">2 optional enhancements available</span>
-                </div>
-                <p id="settings-onboarding-desc" class="settings-onboarding-desc">
-                  Add free-tier Gemini AI Stories &amp; ListenBrainz Related Music &amp; Scrobbling via the guided setup wizard anytime.
-                </p>
-              </div>
-            </div>
+            <span id="settings-onboarding-desc" class="settings-onboarding-desc">
+              Finish setup: add a free Gemini key or ListenBrainz token for AI stories &amp; smarter discovery.
+            </span>
             <div class="settings-onboarding-actions">
-              <button type="button" id="btn-launch-onboarding-banner" class="btn-primary">Launch Setup Wizard</button>
-              <button type="button" id="btn-dismiss-onboarding-banner" class="btn-onboarding-ghost">Dismiss</button>
+              <button type="button" id="btn-launch-onboarding-banner" class="btn-primary">Setup Wizard</button>
+              <button type="button" id="btn-dismiss-onboarding-banner" class="btn-onboarding-dismiss" aria-label="Dismiss">&times;</button>
             </div>
           </div>
           <!-- SETTINGS_ONBOARDING_BANNER_END -->
@@ -640,28 +631,19 @@
   <!-- ONBOARDING_DIALOG_START -->
   <dialog id="onboarding-dialog" closedby="any" aria-labelledby="onboarding-title">
     <div class="onboarding-shell">
+      <h2 id="onboarding-title" class="sr-only">TV Companion for BluOS Setup</h2>
       <header class="onboarding-header">
-        <div class="onboarding-header-top">
-          <div>
-            <div class="onboarding-eyebrow">
-              <span class="onboarding-eyebrow-tag">First-Time Setup</span>
-              <span aria-hidden="true">&bull;</span>
-              <span>Stored locally on this TV &mdash; no cloud account</span>
-            </div>
-            <h2 id="onboarding-title">TV Companion for BluOS</h2>
-          </div>
-          <button type="button" id="btn-onboarding-skip-all" class="btn-onboarding-ghost">Skip Setup &times;</button>
-        </div>
-        <nav id="onboarding-step-pills" class="onboarding-step-pills" aria-label="Setup steps"></nav>
+        <nav id="onboarding-step-pills" class="onboarding-stepper" aria-label="Setup steps"></nav>
+        <button type="button" id="btn-onboarding-skip-all" class="btn-onboarding-quiet">Skip</button>
       </header>
       <div id="onboarding-body" class="onboarding-body"></div>
       <footer class="onboarding-footer">
         <div class="onboarding-footer-left">
-          <button type="button" id="btn-onboarding-prev" class="btn-secondary">&larr; Back</button>
+          <button type="button" id="btn-onboarding-prev" class="btn-onboarding-quiet">&larr; Back</button>
           <span id="onboarding-save-status" class="onboarding-save-status" role="status" aria-live="polite"></span>
         </div>
         <div class="onboarding-footer-right">
-          <button type="button" id="btn-onboarding-skip-step" class="btn-onboarding-ghost">Skip for now</button>
+          <button type="button" id="btn-onboarding-skip-step" class="btn-onboarding-quiet">Skip for now</button>
           <button type="button" id="btn-onboarding-next" class="btn-primary">Next &rarr;</button>
         </div>
       </footer>
