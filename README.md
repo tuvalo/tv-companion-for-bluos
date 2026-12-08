@@ -17,7 +17,7 @@
 
 ## Why I Built This
 
-Most hi-fi streamers show a an album thumbnail and a progress bar on a TV—wasting a 65-inch OLED screen across the room while risking static burn-in. I wanted a **living-room liner-notes experience** engineered specifically for 10-foot viewing on an OLED panel: pure black, hardware burn-in protection, 24bit High resolution audio and AI music commentary that is grounded in real references instead of hallucinating trivia.
+Most hi-fi streamers show an album thumbnail and a progress bar on a TV—wasting a 65-inch OLED screen across the room while risking static burn-in. I wanted a **living-room liner-notes experience** engineered specifically for 10-foot viewing on an OLED panel: pure black, hardware burn-in protection, 24bit High resolution audio and AI music commentary that is grounded in real references instead of hallucinating trivia.
 
 ---
 
@@ -77,7 +77,7 @@ Rather than firing raw prompts at an LLM on every song change, the enrichment pi
 - **Deterministic-First + Grounded Generation:** MusicBrainz and Wikipedia REST/wikitext retrieval + music-entity validation run before Gemini is ever called, preventing homonym/disambiguation hallucinations.
 - **Production LLM Guardrails:** `1.8 s` skip-settle debounce, `AbortController` cancellation on track skip, automatic `503` model fallback chain, RPM vs. RPD `429` cooldowns honoring `Retry-After`, safe JSON repair, and `90`-day versioned IndexedDB caching (`20` cache namespaces).
 - **Session Memory & Observability:** Contiguous album-session topic deduplication plus an invisible, secret-redacted per-track pipeline logger ([`js/logger.js`](./js/logger.js)).
-- **Strict Target Verification:** Zero runtime dependencies, ES5 syntax compliance across `js/` for older webOS Chromium engines, and **124 automated unit/integration/contract tests** running in `< 1 s`.
+- **Strict Target Verification:** Zero runtime dependencies, ES5 syntax compliance across `js/` for older webOS Chromium engines, and **132 automated unit/integration/contract tests** running in `< 1 s`.
 
 ---
 
@@ -143,7 +143,7 @@ Open the printed `http://<YOUR_LAN_IP>:8080/` URL in the LG TV browser and bookm
 Requires Node.js `>= 18` with zero `npm install` needed:
 
 ```bash
-npm test         # Run all 124 unit, integration, contract & webOS ES5 compatibility tests
+npm test         # Run all 132 unit, integration, contract & webOS ES5 compatibility tests
 npm run build:ipk   # Build dist/io.github.tuvalo.bluoscompanion_1.0.0_all.ipk
 npm run build:demo  # Build static Interactive Demo site into dist/demo/
 ```
