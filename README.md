@@ -17,7 +17,7 @@
 
 ## Why I Built This
 
-Most hi-fi streamers show a tiny album thumbnail and a progress bar on a TV—wasting a 65-inch OLED screen across the room while risking static burn-in. I wanted a **living-room liner-notes experience** engineered specifically for 10-foot viewing on an OLED panel: pure `#000000` black, zero-dependency reliability over local `file://` webOS packaging, hardware burn-in protection, and AI music commentary that is grounded in real references instead of hallucinating trivia.
+Most hi-fi streamers show a an album thumbnail and a progress bar on a TV—wasting a 65-inch OLED screen across the room while risking static burn-in. I wanted a **living-room liner-notes experience** engineered specifically for 10-foot viewing on an OLED panel: pure black, hardware burn-in protection, 24bit High resolution audio and AI music commentary that is grounded in real references instead of hallucinating trivia.
 
 ---
 
@@ -36,7 +36,7 @@ Most hi-fi streamers show a tiny album thumbnail and a progress bar on a TV—wa
 - **8 Dynamic Editorial Views + Smart Consolidation:**
   1. **Lyrics** — Time-synced `.lrc` playback via LRCLIB (centered `40px` bold active line) or clean top-aligned scroll for plain lyrics.
   2. **Credits & Personnel** — MusicBrainz + Wikipedia wikitext extraction with **Album-Session Credits Delta** (*Written By*, *This Track / Guests*, and *Core Album Lineup*).
-  3. **Stories** — Recording, composition, and production anecdotes grounded in Wikipedia context with optional **Google Gemini** synthesis (bilingual English & Hebrew with pure-script guards).
+  3. **Stories** — Recording, composition, and production anecdotes grounded in Wikipedia context with optional **Google Gemini** synthesis.
   4. **Album Deep-Dive** — Release overview, label/year metadata, and editorial notes.
   5. **Tracklist** — Active BluOS queue or album track sequence highlighting the currently playing track.
   6. **Artist Profile & Fanart** — Biography and imagery from TheAudioDB & Wikipedia.
@@ -45,12 +45,11 @@ Most hi-fi streamers show a tiny album thumbnail and a progress bar on a TV—wa
   - Automatically hides empty views, merges short Artist & Album blurbs (`< 400` chars) into **Artist & Album Overview**, and drops cleanly into **Pure Showcase Mode** for minimal tracks or HDMI eARC / optical passthrough inputs.
 - **Liner Notes Rabbit Hole (`Explore` Drawer):** Click any credited songwriter, producer, musician, or recommended artist/track to open a 3-level interactive biography, discography, and collaborator graph without interrupting playback.
 - **Signal Path Popover:** Click the top audio-format pill (`FLAC 24-bit/96kHz`, etc.) to inspect BluOS playback telemetry—source service, stream encoding, sample rate/bit depth, player model, and volume.
-- **OLED Burn-In Protection Suite:**
+- **OLED Burn-In Protection:**
   - True `#000000` canvas with max `12%` opacity ambient cover backdrop and optional adaptive album-art accent palette.
   - **Coprime Lissajous pixel orbit** (`887 s` X / `1031 s` Y, `±6 px`) to prevent repetitive pixel trails.
   - **15-minute** split-screen layout mirroring and Showcase horizontal panning.
   - **5-minute** paused/stopped drifting digital-clock screensaver, plus LG TV keep-awake during active playback.
-- **Showcase Ambient Wings:** In Pure Showcase mode, dim subordinate gallery photos and short session-deduplicated whispers fade into the left/right black flanks.
 - **Opt-In ListenBrainz Scrobbling:** Honest accumulated playback timer (ignores seeks, pauses, standby freezes, radio streams, and passthrough inputs), Repeat-1 detection, MusicBrainz ID attachment, and bounded offline retry queue.
 - **Zero Dependencies & Dual Build Targets:** Shared core (`css/`, `js/`) produces both a lean standalone LG webOS `.ipk` (no demo/mock code packaged) and the GitHub Pages Interactive Demo.
 
