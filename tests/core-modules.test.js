@@ -345,6 +345,36 @@ test('WebOSRenewal: handles blank token, opaque response, LG fail JSON, timeout,
   assert.ok(opaqueRes.lastSuccessAt);
   const firstSuccessAt = opaqueRes.lastSuccessAt;
 
+  // LG API success returning errorMsg: "GNL" produces meaningful renewal text (never "GNL")
+  const gnlStorage = createMemoryStorage();
+  const gnlJsonRes = await WebOSRenewal.renewDevModeSession(
+    'TOKEN_1',
+    async () => ({
+      ok: true,
+      status: 200,
+      text: async () => JSON.stringify({ result: 'success', errorCode: '200', errorMsg: 'GNL' })
+    }),
+    gnlStorage,
+    { nowFn: () => 1_500_000 }
+  );
+  assert.equal(gnlJsonRes.ok, true);
+  assert.match(gnlJsonRes.message, /renewed/i);
+  assert.equal(/\bGNL\b/i.test(gnlJsonRes.message), false);
+
+  const gnlPlainRes = await WebOSRenewal.renewDevModeSession(
+    'TOKEN_1',
+    async () => ({
+      ok: true,
+      status: 200,
+      text: async () => 'GNL'
+    }),
+    gnlStorage,
+    { nowFn: () => 1_600_000 }
+  );
+  assert.equal(gnlPlainRes.ok, true);
+  assert.match(gnlPlainRes.message, /renewed/i);
+  assert.equal(/\bGNL\b/i.test(gnlPlainRes.message), false);
+
   // LG API failure preserves prior lastSuccessAt
   const failRes = await WebOSRenewal.renewDevModeSession(
     'TOKEN_1',

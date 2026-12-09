@@ -3562,7 +3562,8 @@
     applyTextDirectionAndFont: applyTextDirectionAndFont,
     preloadImageCandidate: preloadImageCandidate,
     getProgressSection: getProgressSection,
-    isLgTvDevice: isLgTvDevice
+    isLgTvDevice: isLgTvDevice,
+    createTvIconSvg: createTvIconSvg
   };
 
   var uiColorMod = resolveUISubmodule('UIColor', './ui-color.js');

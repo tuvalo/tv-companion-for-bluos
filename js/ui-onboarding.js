@@ -682,6 +682,52 @@
     var byId = h.byId;
     var clearElement = h.clearElement;
     var el = h.el;
+    var createTvIconSvg = h.createTvIconSvg;
+
+    var MINI_ICON_PATHS = {
+      prev: 'M6 6h2v12H6zm3.5 6l8.5 6V6z',
+      next: 'M6 18l8.5-6L6 6v12zM16 6v12h2V6h-2z',
+      pause: 'M6 19h4V5H6v14zm8-14v14h4V5h-4z',
+      'vol-down': 'M3 9v6h4l5 5V4L7 9H3zm13.5 3c0-1.77-1.02-3.29-2.5-4.03v8.05c1.48-.73 2.5-2.25 2.5-4.02z',
+      'vol-up': 'M3 9v6h4l5 5V4L7 9H3zm13.5 3c0-1.77-1.02-3.29-2.5-4.03v8.05c1.48-.73 2.5-2.25 2.5-4.02zM14 3.23v2.06c2.89.86 5 3.54 5 6.71s-2.11 5.85-5 6.71v2.06c4.01-.91 7-4.49 7-8.77s-2.99-7.86-7-8.77z'
+    };
+
+    function createMiniIconSvg(name) {
+      if (typeof createTvIconSvg === 'function') {
+        var icon = createTvIconSvg(name);
+        if (icon) {
+          return icon;
+        }
+      }
+      if (typeof document === 'undefined' || typeof document.createElementNS !== 'function' || !MINI_ICON_PATHS[name]) {
+        return null;
+      }
+      var ns = 'http://www.w3.org/2000/svg';
+      var svg = document.createElementNS(ns, 'svg');
+      svg.setAttribute('viewBox', '0 0 24 24');
+      svg.setAttribute('aria-hidden', 'true');
+      svg.setAttribute('focusable', 'false');
+      var path = document.createElementNS(ns, 'path');
+      path.setAttribute('d', MINI_ICON_PATHS[name]);
+      svg.appendChild(path);
+      return svg;
+    }
+
+    function stripStatusSymbolPrefix(msg) {
+      return String(msg || '').replace(/^[\u2713\u2717]\s*/, '');
+    }
+
+    function buildToggleButton(className, id, labelText, isOpen) {
+      var btn = el('button', className);
+      btn.type = 'button';
+      btn.id = id;
+      btn.setAttribute('aria-expanded', isOpen ? 'true' : 'false');
+      btn.appendChild(el('span', 'onboarding-toggle-label', labelText));
+      var chev = el('span', 'onboarding-chevron' + (isOpen ? ' is-open' : ''));
+      chev.setAttribute('aria-hidden', 'true');
+      btn.appendChild(chev);
+      return btn;
+    }
 
     function resolveIsWebOS(options) {
       if (options && typeof options.isWebOSApp === 'boolean') {
@@ -739,10 +785,12 @@
         ' app keyboard on your phone.'
       ]));
 
-      var toggleBtn = el('button', 'btn-onboarding-quiet onboarding-thinq-toggle', st.thinqQrOpen ? 'Hide ThinQ QR \u25B4' : 'Get ThinQ QR \u25BE');
-      toggleBtn.type = 'button';
-      toggleBtn.id = 'btn-onboarding-thinq-qr';
-      toggleBtn.setAttribute('aria-expanded', st.thinqQrOpen ? 'true' : 'false');
+      var toggleBtn = buildToggleButton(
+        'btn-onboarding-quiet onboarding-thinq-toggle',
+        'btn-onboarding-thinq-qr',
+        st.thinqQrOpen ? 'Hide ThinQ QR' : 'Get ThinQ QR',
+        st.thinqQrOpen
+      );
       toggleBtn.addEventListener('click', function () {
         st.thinqQrOpen = !st.thinqQrOpen;
         self._renderOnboardingStepBody();
@@ -945,7 +993,7 @@
       this._onboardingAutoSaveTimer = setTimeout(function () {
         self._onboardingAutoSaveTimer = null;
         var patch = typeof patchFn === 'function' ? patchFn() : patchFn;
-        self._commitOnboardingPatch(patch, statusText || 'Saved to TV storage \u2713');
+        self._commitOnboardingPatch(patch, statusText || 'Saved to TV storage');
       }, typeof delayMs === 'number' ? delayMs : 600);
     };
 
@@ -1205,7 +1253,7 @@
         skipStepBtn.hidden = !showSkip;
       }
       if (nextBtn) {
-        nextBtn.textContent = stepId === 'ready' ? 'Start Listening \u2192' : 'Next \u2192';
+        nextBtn.textContent = stepId === 'ready' ? 'Start Listening' : 'Next';
       }
     };
 
@@ -1283,7 +1331,7 @@
                 port: Number(st.bluosPort) || 11000,
                 playerName: st.bluosPlayerName
               }
-            }, 'Player found & saved \u2713');
+            }, 'Player found & saved');
             if (typeof self._handlers.onManualScanSuccess === 'function') {
               self._handlers.onManualScanSuccess(found);
             }
@@ -1372,7 +1420,7 @@
             var username = usernameMatch ? usernameMatch[1] : '';
             updateStatus({
               state: stateVal,
-              message: res.message || '',
+              message: stripStatusSymbolPrefix(res.message),
               username: username
             });
 
@@ -1387,7 +1435,7 @@
                   listenbrainzToken: key,
                   enableListenBrainzScrobble: true
                 }
-              }, 'ListenBrainz verified & scrobbling enabled \u2713');
+              }, 'ListenBrainz verified & scrobbling enabled');
             }
           })
           .catch(function () {
@@ -1396,7 +1444,7 @@
             }
             updateStatus({
               state: 'invalid',
-              message: '\u2717 Could not verify ' + (provider === 'listenbrainz' ? 'token' : 'key'),
+              message: 'Could not verify ' + (provider === 'listenbrainz' ? 'token' : 'key'),
               username: ''
             });
           });
@@ -1444,7 +1492,12 @@
       } else if (st.scanState === 'found' || trimStr(st.bluosIp)) {
         var foundRow = el('div', 'onboarding-found-row');
         var foundLeft = el('div', 'onboarding-found-info');
-        foundLeft.appendChild(el('div', 'onboarding-success-circle', '\u2713'));
+        var checkCircle = el('div', 'onboarding-success-circle');
+        checkCircle.setAttribute('aria-hidden', 'true');
+        var checkIcon = el('span', 'onboarding-check-icon');
+        checkIcon.setAttribute('aria-hidden', 'true');
+        checkCircle.appendChild(checkIcon);
+        foundLeft.appendChild(checkCircle);
         var foundMeta = el('div', '');
         foundMeta.appendChild(el('div', 'onboarding-strong-text', st.bluosPlayerName || 'BluOS Player'));
         foundMeta.appendChild(el('div', 'onboarding-mono-success', (st.bluosIp || st.bluosHostname) + ':' + (st.bluosPort || 11000)));
@@ -1477,10 +1530,12 @@
       wrap.appendChild(surface);
 
       var manualWrap = el('div', 'onboarding-manual-wrap');
-      var manualToggle = el('button', 'btn-onboarding-quiet onboarding-manual-toggle', 'Enter IP or hostname manually ' + (st.manualIpOpen ? '\u25B4' : '\u25BE'));
-      manualToggle.type = 'button';
-      manualToggle.id = 'btn-onboarding-toggle-manual';
-      manualToggle.setAttribute('aria-expanded', st.manualIpOpen ? 'true' : 'false');
+      var manualToggle = buildToggleButton(
+        'btn-onboarding-quiet onboarding-manual-toggle',
+        'btn-onboarding-toggle-manual',
+        'Enter IP or hostname manually',
+        st.manualIpOpen
+      );
       manualToggle.addEventListener('click', function () {
         st.manualIpOpen = !st.manualIpOpen;
         self._renderOnboardingStepBody();
@@ -1507,7 +1562,7 @@
           self._renderOnboardingStepPills();
           self._scheduleOnboardingAutoSave(function () {
             return self._buildOnboardingFullPatch();
-          }, 'Player connection saved \u2713');
+          }, 'Player connection saved');
         });
         ipGroup.appendChild(ipLbl);
         ipGroup.appendChild(ipInput);
@@ -1527,7 +1582,7 @@
           st.bluosPort = portInput.value;
           self._scheduleOnboardingAutoSave(function () {
             return self._buildOnboardingFullPatch();
-          }, 'Player port saved \u2713');
+          }, 'Player port saved');
         });
         portGroup.appendChild(portLbl);
         portGroup.appendChild(portInput);
@@ -1546,7 +1601,7 @@
           self._renderOnboardingStepPills();
           self._scheduleOnboardingAutoSave(function () {
             return self._buildOnboardingFullPatch();
-          }, 'Hostname saved \u2713');
+          }, 'Hostname saved');
         });
         hostGroup.appendChild(hostLbl);
         hostGroup.appendChild(hostInput);
@@ -1582,7 +1637,7 @@
       if (st.isWebOS) {
         inputCol.appendChild(el('div', 'onboarding-url-text', 'aistudio.google.com/apikey'));
       } else {
-        var gemLink = el('a', 'onboarding-url-link', 'aistudio.google.com/apikey \u2197');
+        var gemLink = el('a', 'onboarding-url-link', 'aistudio.google.com/apikey \u203A');
         gemLink.href = GEMINI_KEY_URL;
         gemLink.target = '_blank';
         gemLink.rel = 'noopener noreferrer';
@@ -1619,7 +1674,7 @@
         self._verifyOnboardingApiKey('gemini', 700);
         self._scheduleOnboardingAutoSave(function () {
           return { apis: { geminiApiKey: trimStr(st.geminiApiKey) } };
-        }, 'Gemini key saved \u2713');
+        }, 'Gemini key saved');
       });
 
       inputCol.appendChild(lbl);
@@ -1660,7 +1715,7 @@
       if (st.isWebOS) {
         inputCol.appendChild(el('div', 'onboarding-url-text', 'listenbrainz.org/settings'));
       } else {
-        var lbLink = el('a', 'onboarding-url-link', 'listenbrainz.org/settings \u2197');
+        var lbLink = el('a', 'onboarding-url-link', 'listenbrainz.org/settings \u203A');
         lbLink.href = LISTENBRAINZ_TOKEN_URL;
         lbLink.target = '_blank';
         lbLink.rel = 'noopener noreferrer';
@@ -1718,7 +1773,7 @@
               enableListenBrainzScrobble: Boolean(st.enableListenBrainzScrobble && trimStr(st.listenbrainzToken))
             }
           };
-        }, 'ListenBrainz settings saved \u2713');
+        }, 'ListenBrainz settings saved');
       });
 
       scrobbleSwitch.input.addEventListener('change', function () {
@@ -1726,7 +1781,7 @@
         st.enableListenBrainzScrobble = Boolean(scrobbleSwitch.input.checked);
         self._commitOnboardingPatch({
           apis: { enableListenBrainzScrobble: st.enableListenBrainzScrobble }
-        }, 'Scrobble preference saved \u2713');
+        }, 'Scrobble preference saved');
       });
 
       inputCol.appendChild(lbl);
@@ -1787,14 +1842,14 @@
           statusEl.classList.add('is-' + st.lgStatus.state);
         }
       } else {
-        statusEl.textContent = 'From webOS Dev Manager \u2192 Info \u2192 Session Token';
+        statusEl.textContent = 'From webOS Dev Manager \u203A Info \u203A Session Token';
       }
 
       input.addEventListener('input', function () {
         st.lgDevSessionToken = input.value;
         self._scheduleOnboardingAutoSave(function () {
           return { webos: { lgDevSessionToken: trimStr(st.lgDevSessionToken) } };
-        }, 'LG session token saved \u2713');
+        }, 'LG session token saved');
       });
 
       testBtn.addEventListener('click', function () {
@@ -1811,9 +1866,18 @@
         Promise.resolve(self._handlers.onRenewWebOS(tok))
           .then(function (res) {
             var ok = Boolean(res && res.ok);
+            var rawMsg = trimStr(res && res.message);
+            var msg;
+            if (ok) {
+              msg = (!rawMsg || /^(?:gnl|ok|success|none|200|0)$/i.test(rawMsg))
+                ? 'Dev Mode session renewed \u2014 auto-renews every 24h'
+                : stripStatusSymbolPrefix(rawMsg);
+            } else {
+              msg = rawMsg ? stripStatusSymbolPrefix(rawMsg) : 'Renewal check failed';
+            }
             st.lgStatus = {
               state: ok ? 'valid' : 'invalid',
-              message: (res && res.message) ? res.message : (ok ? 'Renewal active \u2014 refreshes every 24h' : 'Renewal check failed')
+              message: msg
             };
             statusEl.textContent = st.lgStatus.message;
             statusEl.classList.remove('is-checking', 'is-valid', 'is-invalid');
@@ -1876,8 +1940,48 @@
       if (st.showControls) {
         var ctrlRow = el('div', 'onboarding-mini-controls');
         ctrlRow.id = 'onboarding-preview-controls';
-        ctrlRow.appendChild(el('div', 'onboarding-mini-transport', '\u23EE \u23F8 \u23ED'));
-        ctrlRow.appendChild(el('div', 'onboarding-mini-vol', 'VOL 42%'));
+        ctrlRow.setAttribute('aria-hidden', 'true');
+
+        var miniTransport = el('div', 'onboarding-mini-transport');
+        var prevBtn = el('span', 'onboarding-mini-btn');
+        var prevSvg = createMiniIconSvg('prev');
+        if (prevSvg) {
+          prevBtn.appendChild(prevSvg);
+        }
+        var pauseBtn = el('span', 'onboarding-mini-btn is-primary');
+        var pauseSvg = createMiniIconSvg('pause');
+        if (pauseSvg) {
+          pauseBtn.appendChild(pauseSvg);
+        }
+        var nextBtn = el('span', 'onboarding-mini-btn');
+        var nextSvg = createMiniIconSvg('next');
+        if (nextSvg) {
+          nextBtn.appendChild(nextSvg);
+        }
+        miniTransport.appendChild(prevBtn);
+        miniTransport.appendChild(pauseBtn);
+        miniTransport.appendChild(nextBtn);
+        ctrlRow.appendChild(miniTransport);
+
+        var miniVol = el('div', 'onboarding-mini-vol');
+        var volDownBtn = el('span', 'onboarding-mini-vol-btn');
+        var volDownSvg = createMiniIconSvg('vol-down');
+        if (volDownSvg) {
+          volDownBtn.appendChild(volDownSvg);
+        }
+        var volReadout = el('span', 'onboarding-mini-vol-readout');
+        volReadout.appendChild(el('span', 'onboarding-mini-vol-label', 'VOL'));
+        volReadout.appendChild(el('span', '', '42%'));
+        var volUpBtn = el('span', 'onboarding-mini-vol-btn');
+        var volUpSvg = createMiniIconSvg('vol-up');
+        if (volUpSvg) {
+          volUpBtn.appendChild(volUpSvg);
+        }
+        miniVol.appendChild(volDownBtn);
+        miniVol.appendChild(volReadout);
+        miniVol.appendChild(volUpBtn);
+        ctrlRow.appendChild(miniVol);
+
         preview.appendChild(ctrlRow);
       }
       left.appendChild(preview);
@@ -1893,7 +1997,7 @@
       );
       accentSwitch.input.addEventListener('change', function () {
         st.adaptiveAccentColor = Boolean(accentSwitch.input.checked);
-        self._commitOnboardingPatch({ ui: { adaptiveAccentColor: st.adaptiveAccentColor } }, 'Visual style saved \u2713');
+        self._commitOnboardingPatch({ ui: { adaptiveAccentColor: st.adaptiveAccentColor } }, 'Visual style saved');
         self._renderOnboardingStepBody();
       });
       accentBlock.appendChild(accentSwitch.row);
@@ -1911,7 +2015,7 @@
             btn.type = 'button';
             btn.addEventListener('click', function () {
               st.adaptiveAccentMode = mode.id;
-              self._commitOnboardingPatch({ ui: { adaptiveAccentMode: st.adaptiveAccentMode } }, 'Color style saved \u2713');
+              self._commitOnboardingPatch({ ui: { adaptiveAccentMode: st.adaptiveAccentMode } }, 'Color style saved');
               self._renderOnboardingStepBody();
             });
             modeRow.appendChild(btn);
@@ -1935,7 +2039,7 @@
             enablePlaybackControls: st.showControls,
             enableVolumeControls: st.showControls
           }
-        }, 'Controls preference saved \u2713');
+        }, 'Controls preference saved');
         self._renderOnboardingStepBody();
       });
       togglesWrap.appendChild(controlsSwitch.row);

@@ -18,6 +18,7 @@
   var RENEWAL_INTERVAL_MS = 24 * 60 * 60 * 1000;
   var STATUS_STORAGE_KEY = 'bluos_tv_webos_renewal_v1';
   var DEFAULT_TIMEOUT_MS = 10000;
+  var DEFAULT_SUCCESS_MESSAGE = 'Dev Mode session renewed \u2014 auto-renews every 24h';
 
   var memoryStatusStore = Object.create(null);
 
@@ -213,11 +214,11 @@
             message = parsed.errorMsg || parsed.message || ('LG API error ' + codeStr);
           } else {
             ok = true;
-            message = parsed.errorMsg || parsed.message || 'Dev Mode session renewed';
+            message = DEFAULT_SUCCESS_MESSAGE;
           }
         } else {
           ok = true;
-          message = (rawText && rawText.trim().slice(0, 120)) || 'Dev Mode session renewed';
+          message = DEFAULT_SUCCESS_MESSAGE;
         }
       }
     } catch (err) {

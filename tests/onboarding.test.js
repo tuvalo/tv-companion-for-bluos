@@ -461,15 +461,32 @@ test('UIOnboarding wizard renders 5 steps on webOS and 4 on LAN, splits Get/Past
       },
       onRenewWebOS: (tok) => {
         renewCalledWith = tok;
-        return Promise.resolve({ ok: true, message: 'Dev Mode session renewed' });
+        return Promise.resolve({ ok: true, message: 'GNL' });
       }
     });
+
+    const fs = require('node:fs');
+    const path = require('node:path');
+    const onboardingSrc = fs.readFileSync(path.join(__dirname, '..', 'js', 'ui-onboarding.js'), 'utf8');
+    const htmlSrc = fs.readFileSync(path.join(__dirname, '..', 'index.html'), 'utf8');
+    const onboardingHtmlMatch = /<!-- ONBOARDING_DIALOG_START -->([\s\S]*?)<!-- ONBOARDING_DIALOG_END -->/.exec(htmlSrc);
+    assert.ok(onboardingHtmlMatch, 'Expected onboarding dialog section in index.html');
+    const forbiddenGlyphRe = /\\u(?:25B4|25BE|23EE|23F8|23ED|2192|2197)|[\u25B4\u25BE\u23EE\u23F8\u23ED\u2192\u2197]/;
+    assert.equal(forbiddenGlyphRe.test(onboardingSrc), false, 'ui-onboarding.js must not use missing/emoji glyphs');
+    assert.equal(/&[lr]arr;|[\u25B4\u25BE\u23EE\u23F8\u23ED\u2192\u2197]/.test(onboardingHtmlMatch[1]), false, 'onboarding dialog HTML must not use missing glyphs');
 
     // 1. LAN mode -> 4 steps (no LG TV Renewal, no AudioDB)
     ui.openOnboardingWizard({ isWebOSApp: false, autoScan: false });
     assert.equal(ui.isOnboardingOpen(), true);
     let pills = collectNodes(byIdMap.get('onboarding-step-pills'), (n) => n.tagName === 'BUTTON');
     assert.deepEqual(pills.map((p) => p.getAttribute('data-step-id')), ['player', 'gemini', 'listenbrainz', 'ready']);
+    let body = byIdMap.get('onboarding-body');
+    const manualBtn = findNodeById([body], 'btn-onboarding-toggle-manual');
+    assert.ok(manualBtn);
+    assert.equal(collectNodes(manualBtn, (n) => n.classList.contains('onboarding-chevron') && !n.classList.contains('is-open')).length, 1);
+    manualBtn.click();
+    const manualBtnOpen = findNodeById([byIdMap.get('onboarding-body')], 'btn-onboarding-toggle-manual');
+    assert.equal(collectNodes(manualBtnOpen, (n) => n.classList.contains('onboarding-chevron') && n.classList.contains('is-open')).length, 1);
 
     // Close and open in webOS mode -> 5 steps + autoScan
     ui.closeOnboardingWizard({ skipMarkComplete: true });
@@ -482,15 +499,19 @@ test('UIOnboarding wizard renders 5 steps on webOS and 4 on LAN, splits Get/Past
 
     // 2. Step 2 Gemini: Free-tier badge, QR + ThinQ drawer, NO model selector / blurbs toggle
     pills[1].click();
-    let body = byIdMap.get('onboarding-body');
+    body = byIdMap.get('onboarding-body');
     assert.equal(collectNodes(body, (n) => n.tagName === 'SELECT').length, 0);
     assert.equal(collectNodes(body, (n) => n.type === 'checkbox').length, 0);
     assert.equal(collectNodes(body, (n) => n.tagName === 'SVG').length, 1);
     assert.ok(collectNodes(body, (n) => /free Google/i.test(n.textContent)).length >= 1);
 
-    // Expand ThinQ QR drawer -> 2 extra QRs (App Store + Google Play)
-    findNodeById([body], 'btn-onboarding-thinq-qr').click();
+    // Expand ThinQ QR drawer -> 2 extra QRs (App Store + Google Play) and CSS chevron rotates
+    const thinqBtnClosed = findNodeById([body], 'btn-onboarding-thinq-qr');
+    assert.equal(collectNodes(thinqBtnClosed, (n) => n.classList.contains('onboarding-chevron') && !n.classList.contains('is-open')).length, 1);
+    thinqBtnClosed.click();
     assert.equal(collectNodes(body, (n) => n.tagName === 'SVG').length, 3);
+    const thinqBtnOpen = findNodeById([body], 'btn-onboarding-thinq-qr');
+    assert.equal(collectNodes(thinqBtnOpen, (n) => n.classList.contains('onboarding-chevron') && n.classList.contains('is-open')).length, 1);
 
     // 3. Step 3 ListenBrainz: Smarter Related Music preview + auto-enables scrobble upon verification
     pills[2].click();
@@ -509,7 +530,7 @@ test('UIOnboarding wizard renders 5 steps on webOS and 4 on LAN, splits Get/Past
     scrobbleCb.dispatchEvent({ type: 'change', target: scrobbleCb });
     assert.equal(settings.apis.enableListenBrainzScrobble, false);
 
-    // 4. Step 4 LG TV Renewal -> triggers onRenewWebOS
+    // 4. Step 4 LG TV Renewal -> triggers onRenewWebOS and translates raw "GNL" into meaningful text
     pills[3].click();
     body = byIdMap.get('onboarding-body');
     const lgInput = findNodeById([body], 'onboarding-lg-token');
@@ -518,16 +539,26 @@ test('UIOnboarding wizard renders 5 steps on webOS and 4 on LAN, splits Get/Past
     findNodeById([body], 'btn-onboarding-test-lg').click();
     await new Promise((r) => setTimeout(r, 0));
     assert.equal(renewCalledWith, '0'.repeat(64));
+    const lgStatus = findNodeById([body], 'onboarding-lg-status');
+    assert.ok(lgStatus);
+    assert.match(lgStatus.textContent, /renewed/i);
+    assert.equal(/\bGNL\b/i.test(lgStatus.textContent), false);
 
     // Back key steps back to ListenBrainz rather than closing
     assert.equal(ui.handleOnboardingBackKey(), true);
     assert.equal(ui.isOnboardingOpen(), true);
 
-    // 5. Final Step Style & Ready: NO Ambient Whispers toggle, toggling controls removes preview bar cleanly
+    // 5. Final Step Style & Ready: NO Ambient Whispers toggle, preview controls match app SVG transport + volume pill
     pills[4].click();
     body = byIdMap.get('onboarding-body');
     assert.equal(collectNodes(body, (n) => n.textContent.includes('Ambient Whisper')).length, 0);
-    assert.ok(findNodeById([body], 'onboarding-preview-controls'));
+    const previewCtrls = findNodeById([body], 'onboarding-preview-controls');
+    assert.ok(previewCtrls);
+    assert.equal(collectNodes(previewCtrls, (n) => n.classList.contains('onboarding-mini-btn')).length, 3);
+    assert.equal(collectNodes(previewCtrls, (n) => n.classList.contains('is-primary')).length, 1);
+    assert.equal(collectNodes(previewCtrls, (n) => n.classList.contains('onboarding-mini-vol-btn')).length, 2);
+    assert.equal(collectNodes(previewCtrls, (n) => n.tagName === 'SVG').length, 5);
+    assert.equal(collectNodes(previewCtrls, (n) => /[\u23EE\u23F8\u23ED]/.test(n.textContent)).length, 0);
     const showCtrl = findNodeById([body], 'onboarding-show-controls');
     showCtrl.checked = false;
     showCtrl.dispatchEvent({ type: 'change', target: showCtrl });
