@@ -580,6 +580,14 @@
     return fallbacks;
   }
 
+  function getGeminiThinkingConfig(modelName) {
+    var clean = trimStr(modelName).toLowerCase();
+    if (clean === 'gemini-3.8-flash' || clean.indexOf('gemini-3.8-flash-') === 0) {
+      return { thinkingLevel: 'low' };
+    }
+    return null;
+  }
+
   function normalizeArtistComparisonKey(name) {
     var str = trimStr(name);
     if (!str) {
@@ -1411,6 +1419,7 @@
     parseJsonSafely: parseJsonSafely,
     extractGeminiText: extractGeminiText,
     getGemini503FallbackChain: getGemini503FallbackChain,
+    getGeminiThinkingConfig: getGeminiThinkingConfig,
     normalizeArtistComparisonKey: normalizeArtistComparisonKey,
     extractArtistComparisonKeys: extractArtistComparisonKeys,
     isSameOrCurrentArtist: isSameOrCurrentArtist,

@@ -3530,7 +3530,7 @@ test('BluOS XML edge cases, relative /Artwork URL resolution & volume/seek clamp
   assert.equal(cover.url, 'http://192.168.1.44:11000/Artwork?id=77');
 });
 
-test('Gemini 503 fallback chain: retries gemini-3.8-flash -> gemini-3.5-flash-lite -> gemini-3.1-flash-lite on HTTP 503 without looping or retrying non-503 errors', async () => {
+test('Gemini 429 & 503 fallback chain + thinkingConfig: retries gemini-3.8-flash -> gemini-3.5-flash-lite -> gemini-3.1-flash-lite on 503/429, sets thinkingLevel low only on 3.8-flash, and skips fallback on other errors', async () => {
   const storage = createMemoryStorage();
   Config.saveSettings({
     demo: { enabled: false },
@@ -3540,17 +3540,20 @@ test('Gemini 503 fallback chain: retries gemini-3.8-flash -> gemini-3.5-flash-li
   await cache.init();
 
   const calledModels = [];
+  const capturedConfigs = [];
   let scenario = '503-on-3.5';
 
   const engine = new MetadataEngine({
     cache,
     getSettings: () => Config.loadSettings(storage),
-    fetchFn: async (url) => {
+    fetchFn: async (url, init) => {
       const u = String(url);
       if (u.includes('generativelanguage.googleapis.com')) {
         const m = u.match(/models\/([^:]+):generateContent/);
         const modelName = m ? decodeURIComponent(m[1]) : '';
         calledModels.push(modelName);
+        const bodyObj = init && init.body ? JSON.parse(init.body) : {};
+        capturedConfigs.push({ model: modelName, generationConfig: bodyObj.generationConfig || {} });
         if (scenario === '503-on-3.5' && modelName === 'gemini-3.5-flash-lite') {
           return {
             ok: false,
@@ -3575,7 +3578,25 @@ test('Gemini 503 fallback chain: retries gemini-3.8-flash -> gemini-3.5-flash-li
             text: async () => JSON.stringify({ error: { code: 503, message: 'High demand' } })
           };
         }
-        if (scenario === '503-then-429') {
+        if (scenario === '503-then-429-to-3.1-ok') {
+          if (modelName === 'gemini-3.8-flash') {
+            return {
+              ok: false,
+              status: 503,
+              headers: new Headers({ 'content-type': 'application/json' }),
+              text: async () => JSON.stringify({ error: { code: 503, message: 'High demand' } })
+            };
+          }
+          if (modelName === 'gemini-3.5-flash-lite') {
+            return {
+              ok: false,
+              status: 429,
+              headers: new Headers({ 'content-type': 'application/json' }),
+              text: async () => JSON.stringify({ error: { code: 429, message: 'Quota exceeded' } })
+            };
+          }
+        }
+        if (scenario === '503-then-429-all') {
           if (modelName === 'gemini-3.8-flash') {
             return {
               ok: false,
@@ -3591,6 +3612,22 @@ test('Gemini 503 fallback chain: retries gemini-3.8-flash -> gemini-3.5-flash-li
             text: async () => JSON.stringify({ error: { code: 429, message: 'Quota exceeded' } })
           };
         }
+        if (scenario === '429-on-3.8' && modelName === 'gemini-3.8-flash') {
+          return {
+            ok: false,
+            status: 429,
+            headers: new Headers({ 'content-type': 'application/json' }),
+            text: async () => JSON.stringify({ error: { code: 429, message: 'Quota exceeded' } })
+          };
+        }
+        if (scenario === '429-on-3.5' && modelName === 'gemini-3.5-flash-lite') {
+          return {
+            ok: false,
+            status: 429,
+            headers: new Headers({ 'content-type': 'application/json' }),
+            text: async () => JSON.stringify({ error: { code: 429, message: 'Quota exceeded' } })
+          };
+        }
         if (scenario === 'always-503') {
           return {
             ok: false,
@@ -3599,12 +3636,12 @@ test('Gemini 503 fallback chain: retries gemini-3.8-flash -> gemini-3.5-flash-li
             text: async () => JSON.stringify({ error: { code: 503, message: 'High demand' } })
           };
         }
-        if (scenario === '429-error') {
+        if (scenario === '400-error') {
           return {
             ok: false,
-            status: 429,
+            status: 400,
             headers: new Headers({ 'content-type': 'application/json' }),
-            text: async () => JSON.stringify({ error: { code: 429, message: 'Quota exceeded' } })
+            text: async () => JSON.stringify({ error: { code: 400, message: 'Bad request' } })
           };
         }
         return {
@@ -3620,7 +3657,7 @@ test('Gemini 503 fallback chain: retries gemini-3.8-flash -> gemini-3.5-flash-li
     }
   });
 
-  // 1. Primary gemini-3.5-flash-lite 503 falls back to gemini-3.1-flash-lite and succeeds
+  // 1. Primary gemini-3.5-flash-lite 503 falls back to gemini-3.1-flash-lite and omits thinkingConfig on both
   const res1 = await engine._callGemini('Test 503 fallback');
   assert.equal(res1.ok, true);
   assert.equal(res1.model, 'gemini-3.1-flash-lite');
@@ -3629,9 +3666,12 @@ test('Gemini 503 fallback chain: retries gemini-3.8-flash -> gemini-3.5-flash-li
   assert.equal(res1.attempts.length, 2);
   assert.equal(res1.attempts[0].status, 503);
   assert.equal(res1.attempts[1].status, 200);
+  assert.equal('thinkingConfig' in capturedConfigs[0].generationConfig, false);
+  assert.equal('thinkingConfig' in capturedConfigs[1].generationConfig, false);
 
-  // 2. Primary gemini-3.8-flash 503 falls back to gemini-3.5-flash-lite and succeeds
+  // 2. Primary gemini-3.8-flash sends thinkingLevel: 'low', 503 falls back to 3.5-flash-lite WITHOUT thinkingConfig
   calledModels.length = 0;
+  capturedConfigs.length = 0;
   scenario = '503-on-3.8';
   const res2 = await engine._callGemini('Test 3.8 -> 3.5 fallback', { model: 'gemini-3.8-flash' });
   assert.equal(res2.ok, true);
@@ -3641,9 +3681,12 @@ test('Gemini 503 fallback chain: retries gemini-3.8-flash -> gemini-3.5-flash-li
   assert.equal(res2.attempts.length, 2);
   assert.equal(res2.attempts[0].status, 503);
   assert.equal(res2.attempts[1].status, 200);
+  assert.deepEqual(capturedConfigs[0].generationConfig.thinkingConfig, { thinkingLevel: 'low' });
+  assert.equal('thinkingConfig' in capturedConfigs[1].generationConfig, false);
 
   // 3. Double 503 on gemini-3.8-flash and gemini-3.5-flash-lite falls through to gemini-3.1-flash-lite
   calledModels.length = 0;
+  capturedConfigs.length = 0;
   scenario = '503-on-3.8-and-3.5';
   const res3 = await engine._callGemini('Test 3.8 -> 3.5 -> 3.1 fallback', { model: 'gemini-3.8-flash' });
   assert.equal(res3.ok, true);
@@ -3652,15 +3695,29 @@ test('Gemini 503 fallback chain: retries gemini-3.8-flash -> gemini-3.5-flash-li
   assert.deepEqual(calledModels, ['gemini-3.8-flash', 'gemini-3.5-flash-lite', 'gemini-3.1-flash-lite']);
   assert.equal(res3.attempts.length, 3);
   assert.deepEqual(res3.attempts.map((a) => a.status), [503, 503, 200]);
+  assert.deepEqual(capturedConfigs[0].generationConfig.thinkingConfig, { thinkingLevel: 'low' });
+  assert.equal('thinkingConfig' in capturedConfigs[1].generationConfig, false);
+  assert.equal('thinkingConfig' in capturedConfigs[2].generationConfig, false);
 
-  // 4. 503 on gemini-3.8-flash -> 429 on gemini-3.5-flash-lite activates cooldown and stops without trying gemini-3.1-flash-lite
+  // 4a. 503 on gemini-3.8-flash -> 429 on gemini-3.5-flash-lite falls through to gemini-3.1-flash-lite and succeeds
   calledModels.length = 0;
-  scenario = '503-then-429';
-  const res4 = await engine._callGemini('Test 503 then 429', { model: 'gemini-3.8-flash' });
-  assert.equal(res4.ok, false);
-  assert.equal(res4.status, 429);
-  assert.equal(res4.model, 'gemini-3.5-flash-lite');
-  assert.deepEqual(calledModels, ['gemini-3.8-flash', 'gemini-3.5-flash-lite']);
+  capturedConfigs.length = 0;
+  scenario = '503-then-429-to-3.1-ok';
+  const res4a = await engine._callGemini('Test 503 then 429 to 3.1 ok', { model: 'gemini-3.8-flash' });
+  assert.equal(res4a.ok, true);
+  assert.equal(res4a.model, 'gemini-3.1-flash-lite');
+  assert.deepEqual(calledModels, ['gemini-3.8-flash', 'gemini-3.5-flash-lite', 'gemini-3.1-flash-lite']);
+  assert.deepEqual(res4a.attempts.map((a) => a.status), [503, 429, 200]);
+  engine.resetGeminiCooldown();
+
+  // 4b. 503 on gemini-3.8-flash -> 429 on gemini-3.5-flash-lite -> 429 on gemini-3.1-flash-lite returns 429 from 3.1
+  calledModels.length = 0;
+  scenario = '503-then-429-all';
+  const res4b = await engine._callGemini('Test 503 then 429 all', { model: 'gemini-3.8-flash' });
+  assert.equal(res4b.ok, false);
+  assert.equal(res4b.status, 429);
+  assert.equal(res4b.model, 'gemini-3.1-flash-lite');
+  assert.deepEqual(calledModels, ['gemini-3.8-flash', 'gemini-3.5-flash-lite', 'gemini-3.1-flash-lite']);
   engine.resetGeminiCooldown();
 
   // 5. When primary is already gemini-3.1-flash-lite, 503 does not call itself twice
@@ -3671,19 +3728,38 @@ test('Gemini 503 fallback chain: retries gemini-3.8-flash -> gemini-3.5-flash-li
   assert.equal(res5.status, 503);
   assert.deepEqual(calledModels, ['gemini-3.1-flash-lite']);
 
-  // 6. Non-503 errors (e.g. 429) do not trigger the 503 fallback on either model
+  // 6. HTTP 429 falls back cleanly along the chain (3.8 -> 3.5, and 3.5 -> 3.1)
   calledModels.length = 0;
-  scenario = '429-error';
-  const res6 = await engine._callGemini('Rate limited 3.5');
-  assert.equal(res6.ok, false);
-  assert.equal(res6.status, 429);
-  assert.deepEqual(calledModels, ['gemini-3.5-flash-lite']);
+  capturedConfigs.length = 0;
+  scenario = '429-on-3.8';
+  const res6a = await engine._callGemini('Rate limited 3.8', { model: 'gemini-3.8-flash' });
+  assert.equal(res6a.ok, true);
+  assert.equal(res6a.model, 'gemini-3.5-flash-lite');
+  assert.deepEqual(calledModels, ['gemini-3.8-flash', 'gemini-3.5-flash-lite']);
+  assert.deepEqual(capturedConfigs[0].generationConfig.thinkingConfig, { thinkingLevel: 'low' });
+  assert.equal('thinkingConfig' in capturedConfigs[1].generationConfig, false);
   engine.resetGeminiCooldown();
 
   calledModels.length = 0;
-  const res7 = await engine._callGemini('Rate limited 3.8', { model: 'gemini-3.8-flash' });
-  assert.equal(res7.ok, false);
-  assert.equal(res7.status, 429);
+  scenario = '429-on-3.5';
+  const res6b = await engine._callGemini('Rate limited 3.5');
+  assert.equal(res6b.ok, true);
+  assert.equal(res6b.model, 'gemini-3.1-flash-lite');
+  assert.deepEqual(calledModels, ['gemini-3.5-flash-lite', 'gemini-3.1-flash-lite']);
+  engine.resetGeminiCooldown();
+
+  // 7. Non-429/503 client errors (e.g. 400) do not trigger fallback on either model
+  calledModels.length = 0;
+  scenario = '400-error';
+  const res7a = await engine._callGemini('Bad request 3.5');
+  assert.equal(res7a.ok, false);
+  assert.equal(res7a.status, 400);
+  assert.deepEqual(calledModels, ['gemini-3.5-flash-lite']);
+
+  calledModels.length = 0;
+  const res7b = await engine._callGemini('Bad request 3.8', { model: 'gemini-3.8-flash' });
+  assert.equal(res7b.ok, false);
+  assert.equal(res7b.status, 400);
   assert.deepEqual(calledModels, ['gemini-3.8-flash']);
 });
 
@@ -10804,13 +10880,13 @@ test('Collaborator Crossovers: caches Gemini refinements (and rejections) for an
     }
   });
 
-  // 1. Transient Gemini error (429) falls back deterministically and does NOT poison cache
+  // 1. Transient Gemini error (429 across chain) falls back deterministically and does NOT poison cache
   geminiShouldFail = true;
   const failRes = await engine.fetchCollaboratorCrossovers(
     { title: 'All Star', artist: 'Patent Pending', album: "Spring Break '99" },
     { credits: { songwriting: [{ name: 'Greg Camp', roles: ['Composer'] }] } }
   );
-  assert.equal(geminiCalls, 1);
+  assert.equal(geminiCalls, 2);
   assert.equal(failRes.items.length, 1);
   assert.equal(recordedSets.filter((w) => w.key.startsWith('collaborator:crossover:')).length, 0);
 
@@ -10826,7 +10902,7 @@ test('Collaborator Crossovers: caches Gemini refinements (and rejections) for an
       }
     }
   );
-  assert.equal(geminiCalls, 2);
+  assert.equal(geminiCalls, 3);
   assert.equal(res1.items.length, 1);
   assert.equal(res1.items[0].name, 'Greg Camp');
   assert.equal(res1.items[0].summary, 'Also: Smash Mouth, The Defiant');
@@ -10848,7 +10924,7 @@ test('Collaborator Crossovers: caches Gemini refinements (and rejections) for an
       }
     }
   );
-  assert.equal(geminiCalls, 2);
+  assert.equal(geminiCalls, 3);
   assert.equal(res2.items.length, 1);
   assert.equal(res2.items[0].summary, 'Also: Smash Mouth, The Defiant');
   assert.ok(res2.skipped.some((s) => s.name === 'Mike McCready' && s.reason === 'gemini_self_referential_filter'));
@@ -10863,7 +10939,7 @@ test('Collaborator Crossovers: caches Gemini refinements (and rejections) for an
       }
     }
   );
-  assert.equal(geminiCalls, 3);
+  assert.equal(geminiCalls, 4);
   assert.equal(lastGeminiPrompt.includes('- Name: Greg Camp'), false);
   assert.equal(lastGeminiPrompt.includes('- Name: Chad Smith'), true);
   assert.deepEqual(res3.items.map((x) => x.name), ['Chad Smith', 'Greg Camp']);
@@ -10873,7 +10949,7 @@ test('Collaborator Crossovers: caches Gemini refinements (and rejections) for an
     { title: 'Track On Next LP', artist: 'Patent Pending', album: 'Second Studio Album' },
     { credits: { songwriting: [{ name: 'Greg Camp', roles: ['Composer'] }] } }
   );
-  assert.equal(geminiCalls, 4);
+  assert.equal(geminiCalls, 5);
   assert.equal(res4.items.length, 1);
   assert.ok(recordedSets.some((w) => w.key.includes('patent pending|second studio album') && w.ttlDays === 90));
 });
@@ -11241,7 +11317,7 @@ test('Gemini skip-settle delay: aborts rapid skips before sending Gemini HTTP re
   assert.ok((Date.now() - followStart) < 35);
 });
 
-test('Gemini shared 429 cooldown: fails fast across concurrent/subsequent requests, distinguishes RPM vs RPD + Retry-After, and resets on key change', async () => {
+test('Gemini per-model 429 cooldown & flash-lite fallback: isolates cooldowns per model, falls back on 429, distinguishes RPM vs RPD + Retry-After, and resets selectively', async () => {
   const storage = createMemoryStorage();
   Config.saveSettings({
     demo: { enabled: false },
@@ -11250,7 +11326,9 @@ test('Gemini shared 429 cooldown: fails fast across concurrent/subsequent reques
 
   let fakeNow = 1000000;
   let geminiCalls = 0;
+  const calledModels = [];
   let nextMode = 'rpm429';
+  let modelModes = {};
   const logger = new DebugLogger.TrackDebugLogger();
   logger.startTrack('track::artist::album', { title: 'Track', artist: 'Artist', album: 'Album' });
 
@@ -11261,9 +11339,14 @@ test('Gemini shared 429 cooldown: fails fast across concurrent/subsequent reques
     geminiRpdCooldownMs: 900000,
     getSettings: () => Config.loadSettings(storage),
     fetchFn: async (url) => {
-      if (String(url).includes('generativelanguage.googleapis.com')) {
+      const u = String(url);
+      if (u.includes('generativelanguage.googleapis.com')) {
         geminiCalls += 1;
-        if (nextMode === 'rpm429') {
+        const m = u.match(/models\/([^:]+):generateContent/);
+        const modelName = m ? decodeURIComponent(m[1]) : '';
+        calledModels.push(modelName);
+        const effectiveMode = modelModes[modelName] || nextMode;
+        if (effectiveMode === 'rpm429') {
           return {
             ok: false,
             status: 429,
@@ -11272,7 +11355,7 @@ test('Gemini shared 429 cooldown: fails fast across concurrent/subsequent reques
             text: async () => JSON.stringify({ error: { code: 429, message: 'Quota exceeded for GenerateRequestsPerMinutePerProjectPerModel' } })
           };
         }
-        if (nextMode === 'retryAfter45') {
+        if (effectiveMode === 'retryAfter45') {
           return {
             ok: false,
             status: 429,
@@ -11281,7 +11364,7 @@ test('Gemini shared 429 cooldown: fails fast across concurrent/subsequent reques
             text: async () => JSON.stringify({ error: { code: 429, message: 'Rate limit exceeded' } })
           };
         }
-        if (nextMode === 'rpd429') {
+        if (effectiveMode === 'rpd429') {
           return {
             ok: false,
             status: 429,
@@ -11295,7 +11378,7 @@ test('Gemini shared 429 cooldown: fails fast across concurrent/subsequent reques
           status: 200,
           headers: new Headers({ 'content-type': 'application/json' }),
           text: async () => JSON.stringify({
-            candidates: [{ content: { parts: [{ text: 'ok-response' }] } }]
+            candidates: [{ content: { parts: [{ text: 'ok-' + modelName }] } }]
           })
         };
       }
@@ -11303,66 +11386,118 @@ test('Gemini shared 429 cooldown: fails fast across concurrent/subsequent reques
     }
   });
 
-  // 1. RPM 429 activates 25s cooldown; next calls skip network immediately
+  // 1. RPM 429 across chain (3.5 -> 3.1) activates 25s cooldown on both; next calls skip network immediately
   const r1 = await engine._callGemini('prompt 1');
   assert.equal(r1.ok, false);
   assert.equal(r1.status, 429);
-  assert.equal(geminiCalls, 1);
+  assert.equal(r1.model, 'gemini-3.1-flash-lite');
+  assert.equal(geminiCalls, 2);
 
   nextMode = 'ok';
   const r2 = await engine._callGemini('prompt 2');
   assert.equal(r2.ok, false);
   assert.equal(r2.status, 429);
   assert.equal(r2.cooldownSkipped, true);
-  assert.equal(geminiCalls, 1);
+  assert.equal(geminiCalls, 2);
 
   // Still inside 25s window at +24s
   fakeNow += 24000;
   const r3 = await engine._callGemini('prompt 3');
   assert.equal(r3.cooldownSkipped, true);
-  assert.equal(geminiCalls, 1);
+  assert.equal(geminiCalls, 2);
 
   // Past 25s window -> Gemini resumes
   fakeNow += 2000;
   const r4 = await engine._callGemini('prompt 4');
   assert.equal(r4.ok, true);
-  assert.equal(r4.text, 'ok-response');
-  assert.equal(geminiCalls, 2);
+  assert.equal(r4.text, 'ok-gemini-3.5-flash-lite');
+  assert.equal(geminiCalls, 3);
 
-  // 2. Retry-After: 45 header extends RPM cooldown to 45s
+  // 2. Retry-After: 45 header extends RPM cooldown to 45s across both models
   nextMode = 'retryAfter45';
   await engine._callGemini('prompt 5');
-  assert.equal(geminiCalls, 3);
+  assert.equal(geminiCalls, 5);
   nextMode = 'ok';
   fakeNow += 30000;
   const r6 = await engine._callGemini('prompt 6');
   assert.equal(r6.cooldownSkipped, true);
-  assert.equal(geminiCalls, 3);
+  assert.equal(geminiCalls, 5);
 
   fakeNow += 16000;
   const r7 = await engine._callGemini('prompt 7');
   assert.equal(r7.ok, true);
-  assert.equal(geminiCalls, 4);
+  assert.equal(geminiCalls, 6);
 
   // 3. Daily RPD 429 activates 15-minute cooldown, and resetGeminiCooldown() clears it
   nextMode = 'rpd429';
   await engine._callGemini('prompt 8');
-  assert.equal(geminiCalls, 5);
+  assert.equal(geminiCalls, 8);
   nextMode = 'ok';
   fakeNow += 10 * 60 * 1000; // +10 min still blocked by 15m RPD cooldown
   const r9 = await engine._callGemini('prompt 9');
   assert.equal(r9.cooldownSkipped, true);
-  assert.equal(geminiCalls, 5);
+  assert.equal(geminiCalls, 8);
 
   engine.resetGeminiCooldown();
   const r10 = await engine._callGemini('prompt 10');
   assert.equal(r10.ok, true);
-  assert.equal(geminiCalls, 6);
+  assert.equal(geminiCalls, 9);
+
+  // 4. Per-model isolation on gemini-3.8-flash: RPD 429 on 3.8 falls back to 3.5-flash-lite, then 3.5 RPM 429 falls back to 3.1-flash-lite
+  calledModels.length = 0;
+  modelModes = { 'gemini-3.8-flash': 'rpd429' };
+  const p1 = await engine._callGemini('p1', { model: 'gemini-3.8-flash' });
+  assert.equal(p1.ok, true);
+  assert.equal(p1.model, 'gemini-3.5-flash-lite');
+  assert.deepEqual(calledModels, ['gemini-3.8-flash', 'gemini-3.5-flash-lite']);
+
+  // Next call skips cooled 3.8-flash directly to 3.5-flash-lite (only 1 network request)
+  calledModels.length = 0;
+  modelModes = {};
+  const p2 = await engine._callGemini('p2', { model: 'gemini-3.8-flash' });
+  assert.equal(p2.ok, true);
+  assert.equal(p2.model, 'gemini-3.5-flash-lite');
+  assert.deepEqual(calledModels, ['gemini-3.5-flash-lite']);
+
+  // 3.5-flash-lite hits RPM 429 -> falls back to 3.1-flash-lite
+  calledModels.length = 0;
+  modelModes = { 'gemini-3.5-flash-lite': 'rpm429' };
+  const p3 = await engine._callGemini('p3', { model: 'gemini-3.8-flash' });
+  assert.equal(p3.ok, true);
+  assert.equal(p3.model, 'gemini-3.1-flash-lite');
+  assert.deepEqual(calledModels, ['gemini-3.5-flash-lite', 'gemini-3.1-flash-lite']);
+
+  // +10s: both 3.8 (15m RPD) and 3.5 (25s RPM) skipped -> goes straight to 3.1-flash-lite
+  fakeNow += 10000;
+  calledModels.length = 0;
+  modelModes = {};
+  const p4 = await engine._callGemini('p4', { model: 'gemini-3.8-flash' });
+  assert.equal(p4.ok, true);
+  assert.equal(p4.model, 'gemini-3.1-flash-lite');
+  assert.deepEqual(calledModels, ['gemini-3.1-flash-lite']);
+
+  // +16s (past 25s RPM on 3.5, still inside 15m RPD on 3.8): skips 3.8, resumes 3.5-flash-lite
+  fakeNow += 16000;
+  calledModels.length = 0;
+  const p5 = await engine._callGemini('p5', { model: 'gemini-3.8-flash' });
+  assert.equal(p5.ok, true);
+  assert.equal(p5.model, 'gemini-3.5-flash-lite');
+  assert.deepEqual(calledModels, ['gemini-3.5-flash-lite']);
+
+  // Selective reset of only gemini-3.8-flash restores 3.8-flash immediately
+  engine.resetGeminiCooldown('gemini-3.8-flash');
+  calledModels.length = 0;
+  const p6 = await engine._callGemini('p6', { model: 'gemini-3.8-flash' });
+  assert.equal(p6.ok, true);
+  assert.equal(p6.model, 'gemini-3.8-flash');
+  assert.deepEqual(calledModels, ['gemini-3.8-flash']);
 
   const decs = logger.getCurrentSession().decisions.filter((d) => d.scope === 'metadata.gemini');
   assert.ok(decs.some((d) => d.decision === 'cooldown_activated' && d.detail.reason === 'rpm'));
   assert.ok(decs.some((d) => d.decision === 'cooldown_activated' && d.detail.reason === 'rpd'));
   assert.ok(decs.some((d) => d.decision === 'cooldown_skipped'));
+  assert.ok(decs.some((d) => d.decision === 'fallback_after_429' && d.detail.fromModel === 'gemini-3.8-flash' && d.detail.toModel === 'gemini-3.5-flash-lite'));
+  assert.ok(decs.some((d) => d.decision === 'cooldown_fallback_selected' && d.detail.primaryModel === 'gemini-3.8-flash' && d.detail.selectedModel === 'gemini-3.5-flash-lite'));
 });
 
 test('Multi-performer classical & soundtrack queue matching: full tracklist for both, Album Session only for shared performers', () => {

@@ -44,8 +44,9 @@ Before generating track or album anecdotes, `MetadataEngine` gathers verifiable 
 | :--- | :--- | :--- |
 | **Skip-Settle Debounce** | `DEFAULT_GEMINI_SETTLE_DELAY_MS = 1800` ms | Avoids firing Gemini calls when a listener skips rapidly through a playlist. |
 | **In-Flight Cancellation** | `AbortController` wired per `trackFetchId` in `AppController` | Cancels stale fetches immediately on track change and ignores late callbacks. |
-| **503 Model Fallback Chain** | `getGemini503FallbackChain` (`gemini-3.8-flash` → `gemini-3.5-flash-lite` → `gemini-3.1-flash-lite`) | Automatically degrades to a lighter model if the selected model returns `503`. |
-| **RPM vs. RPD 429 Cooldown** | Shared cooldown tracker (`25s` RPM / `15m` RPD, honoring `Retry-After`) | Fails fast across concurrent section fetchers instead of hammering throttled endpoints; resets on API key change. |
+| **429 & 503 Model Fallback Chain** | `getGemini503FallbackChain` (`gemini-3.8-flash` → `gemini-3.5-flash-lite` → `gemini-3.1-flash-lite`) | Automatically degrades to a lighter model when the selected model hits `429` rate limits or `503` capacity errors. |
+| **Per-Model RPM vs. RPD 429 Cooldown** | Per-model cooldown tracker (`25s` RPM / `15m` RPD, honoring `Retry-After`) | Routes straight to `flash-lite` while `3.8-flash` is cooling down, and fails fast across concurrent fetchers only when all chain models are in cooldown; resets on API key change. |
+| **Low Thinking Level for `3.8-flash`** | `getGeminiThinkingConfig` (`thinkingConfig: { thinkingLevel: 'low' }` for `gemini-3.8-flash` only) | Cuts response latency and thinking-token spend on `gemini-3.8-flash` while leaving `flash-lite` requests untouched. |
 | **Per-Request Timeout** | `DEFAULT_GEMINI_TIMEOUT_MS = 20000` ms | Prevents hung TV browser fetches from stalling progressive stage updates. |
 | **Versioned IndexedDB Cache** | 20 section keys in `CACHE_VERSIONS` (`90d` anecdotes, `30d` standard, `7d` unsynced lyrics) | Eliminates repeat LLM calls across plays; bumping a version automatically prunes obsolete entries on startup. |
 

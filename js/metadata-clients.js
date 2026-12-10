@@ -9,8 +9,9 @@
  *   support (`_fetchMusicBrainzJson`, `_findMusicBrainzReleaseGroup`).
  * - Implements deduplicated Wikipedia REST summary, MediaWiki search fallback, and
  *   batched wikitext revision fetchers (`_fetchWikipediaSummary`, `_searchWikipediaSummary`,
- *   `_fetchWikipediaWikitext`), plus `_callGemini` (with 503 fallback chain
- *   `gemini-3.8-flash` -> `gemini-3.5-flash-lite` -> `gemini-3.1-flash-lite`)
+ *   `_fetchWikipediaWikitext`), plus `_callGemini` (with 429 & 503 fallback chain
+ *   `gemini-3.8-flash` -> `gemini-3.5-flash-lite` -> `gemini-3.1-flash-lite`,
+ *   per-model 429 cooldowns, and `thinkingLevel: 'low'` for `gemini-3.8-flash`)
  *   and `_getMockSection` (Demo Mode).
  *
  * Dependencies: `BluOSTV._MetadataUtils` (`js/metadata-utils.js`).
@@ -27,6 +28,7 @@
   var DEFAULT_GEMINI_TIMEOUT_MS = U.DEFAULT_GEMINI_TIMEOUT_MS;
   var DEFAULT_GEMINI_MODEL = U.DEFAULT_GEMINI_MODEL;
   var getGemini503FallbackChain = U.getGemini503FallbackChain;
+  var getGeminiThinkingConfig = U.getGeminiThinkingConfig;
   var DEFAULT_GEMINI_SETTLE_DELAY_MS = 1800;
   var DEFAULT_GEMINI_RPM_COOLDOWN_MS = 25000;
   var DEFAULT_GEMINI_RPD_COOLDOWN_MS = 15 * 60 * 1000;
@@ -90,8 +92,7 @@
       ? opts.geminiRpdCooldownMs
       : DEFAULT_GEMINI_RPD_COOLDOWN_MS;
     this.nowFn = typeof opts.nowFn === 'function' ? opts.nowFn : function () { return Date.now(); };
-    this._geminiCooldownUntil = 0;
-    this._geminiCooldownReason = '';
+    this._geminiCooldownsByModel = Object.create(null);
     this._signalSettleUntil = typeof WeakMap === 'function' ? new WeakMap() : null;
     this._defaultGeminiSettleUntil = 0;
     this._mbQueuePromise = Promise.resolve();
@@ -1207,9 +1208,35 @@
     });
   }
 
-  MetadataEngine.prototype.resetGeminiCooldown = function () {
-    this._geminiCooldownUntil = 0;
-    this._geminiCooldownReason = '';
+  MetadataEngine.prototype.resetGeminiCooldown = function (modelName) {
+    var cleanModel = trimStr(modelName);
+    if (cleanModel) {
+      delete this._geminiCooldownsByModel[cleanModel];
+      return;
+    }
+    this._geminiCooldownsByModel = Object.create(null);
+  };
+
+  MetadataEngine.prototype._getGeminiModelCooldown = function (targetModel, nowMs) {
+    var key = trimStr(targetModel);
+    if (!key) {
+      return null;
+    }
+    var entry = this._geminiCooldownsByModel[key];
+    if (!entry) {
+      return null;
+    }
+    var checkNow = typeof nowMs === 'number' ? nowMs : this.nowFn();
+    if (entry.until > checkNow) {
+      return {
+        model: key,
+        until: entry.until,
+        reason: entry.reason || 'rpm',
+        remainingMs: entry.until - checkNow
+      };
+    }
+    delete this._geminiCooldownsByModel[key];
+    return null;
   };
 
   MetadataEngine.prototype._markTrackStartForGemini = function (signal) {
@@ -1254,12 +1281,16 @@
       return;
     }
     var until = this.nowFn() + cooldownMs;
-    if (until > this._geminiCooldownUntil) {
-      this._geminiCooldownUntil = until;
-      this._geminiCooldownReason = reason;
+    var key = trimStr(targetModel) || DEFAULT_GEMINI_MODEL;
+    var prev = this._geminiCooldownsByModel[key];
+    if (!prev || until > prev.until) {
+      this._geminiCooldownsByModel[key] = {
+        until: until,
+        reason: reason
+      };
     }
     this._logDecision('metadata.gemini', 'cooldown_activated', {
-      model: targetModel,
+      model: key,
       reason: reason,
       cooldownMs: cooldownMs
     });
@@ -1289,28 +1320,34 @@
       });
     }
 
-    var generationConfig = {
-      temperature: typeof opts.temperature === 'number' ? opts.temperature : 0.4
-    };
-    if (opts.responseMimeType) {
-      generationConfig.responseMimeType = opts.responseMimeType;
-    }
-
-    var body = {
-      contents: [
-        {
-          role: 'user',
-          parts: [{ text: promptText }]
-        }
-      ],
-      generationConfig: generationConfig
-    };
-
     var geminiTimeout = (typeof opts.timeoutMs === 'number' && Number.isFinite(opts.timeoutMs) && opts.timeoutMs > 0)
       ? opts.timeoutMs
       : this.geminiTimeoutMs;
 
     function sendForModel(targetModel) {
+      var generationConfig = {
+        temperature: typeof opts.temperature === 'number' ? opts.temperature : 0.4
+      };
+      if (opts.responseMimeType) {
+        generationConfig.responseMimeType = opts.responseMimeType;
+      }
+      var thinkingConfig = typeof getGeminiThinkingConfig === 'function'
+        ? getGeminiThinkingConfig(targetModel)
+        : null;
+      if (thinkingConfig) {
+        generationConfig.thinkingConfig = thinkingConfig;
+      }
+
+      var body = {
+        contents: [
+          {
+            role: 'user',
+            parts: [{ text: promptText }]
+          }
+        ],
+        generationConfig: generationConfig
+      };
+
       var url = 'https://generativelanguage.googleapis.com/v1beta/models/' +
         encodeURIComponent(targetModel) +
         ':generateContent?key=' +
@@ -1393,11 +1430,37 @@
       }
 
       var now = self.nowFn();
-      if (!opts.bypassCooldown && self._geminiCooldownUntil > now) {
+      var modelChain = getGemini503FallbackChain(model);
+
+      function findNextEligibleIndex(startIdx) {
+        var checkNow = self.nowFn();
+        for (var i = startIdx; i < modelChain.length; i += 1) {
+          if (opts.bypassCooldown || !self._getGeminiModelCooldown(modelChain[i], checkNow)) {
+            return i;
+          }
+        }
+        return -1;
+      }
+
+      var firstIdx = findNextEligibleIndex(0);
+      if (firstIdx === -1) {
+        var primaryCooldown = self._getGeminiModelCooldown(model, now);
+        var skipReason = (primaryCooldown && primaryCooldown.reason) ? primaryCooldown.reason : 'rpm';
+        var remainingMs = primaryCooldown ? primaryCooldown.remainingMs : 0;
+        for (var ci = 0; ci < modelChain.length; ci += 1) {
+          var cooled = self._getGeminiModelCooldown(modelChain[ci], now);
+          if (cooled && (remainingMs === 0 || cooled.remainingMs < remainingMs)) {
+            remainingMs = cooled.remainingMs;
+            if (!primaryCooldown) {
+              skipReason = cooled.reason;
+            }
+          }
+        }
         self._logDecision('metadata.gemini', 'cooldown_skipped', {
           model: model,
-          reason: self._geminiCooldownReason || 'rpm',
-          remainingMs: self._geminiCooldownUntil - now
+          reason: skipReason,
+          remainingMs: remainingMs,
+          cooledModels: modelChain.slice()
         });
         return {
           ok: false,
@@ -1407,13 +1470,19 @@
           status: 429,
           finishReason: '',
           blockReason: '',
-          errorBody: 'Skipped during Gemini 429 cooldown (' + (self._geminiCooldownReason || 'rpm') + ')',
+          errorBody: 'Skipped during Gemini 429 cooldown (' + skipReason + ')',
           cooldownSkipped: true,
           attempts: attempts
         };
       }
 
-      var modelChain = getGemini503FallbackChain(model);
+      if (firstIdx > 0) {
+        self._logDecision('metadata.gemini', 'cooldown_fallback_selected', {
+          primaryModel: model,
+          selectedModel: modelChain[firstIdx],
+          skippedModels: modelChain.slice(0, firstIdx)
+        });
+      }
 
       function attemptAt(index) {
         var targetModel = modelChain[index];
@@ -1421,21 +1490,33 @@
           attempts.push(buildAttemptSummary(targetModel, res));
           if (res && res.status === 429) {
             self._activateGeminiCooldown(targetModel, res);
+            if (!(opts.signal && opts.signal.aborted)) {
+              var next429Idx = findNextEligibleIndex(index + 1);
+              if (next429Idx !== -1) {
+                self._logDecision('metadata.gemini', 'fallback_after_429', {
+                  fromModel: targetModel,
+                  toModel: modelChain[next429Idx]
+                });
+                return attemptAt(next429Idx);
+              }
+            }
             return formatGeminiResult(targetModel, res, attempts);
           }
           if (
             res &&
             res.status === 503 &&
-            index + 1 < modelChain.length &&
             !(opts.signal && opts.signal.aborted)
           ) {
-            return attemptAt(index + 1);
+            var next503Idx = findNextEligibleIndex(index + 1);
+            if (next503Idx !== -1) {
+              return attemptAt(next503Idx);
+            }
           }
           return formatGeminiResult(targetModel, res, attempts);
         });
       }
 
-      return attemptAt(0);
+      return attemptAt(firstIdx);
     });
   };
 
