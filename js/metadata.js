@@ -622,7 +622,11 @@
         encodeURIComponent(key);
       var testBody = JSON.stringify({
         contents: [{ role: 'user', parts: [{ text: 'ok' }] }],
-        generationConfig: { maxOutputTokens: 1, temperature: 0 }
+        generationConfig: {
+          maxOutputTokens: 1,
+          temperature: 0,
+          thinkingConfig: { thinkingLevel: 'LOW' }
+        }
       });
 
       var geminiAttempts = [];

@@ -661,6 +661,7 @@
               return self._callGemini(prompt, {
                 responseMimeType: 'application/json',
                 temperature: 0.1,
+                tier: 'structured',
                 skipSettleDelay: true,
                 signal: signal
               }).then(function (gemRes) {

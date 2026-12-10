@@ -57,7 +57,7 @@ test('Config: loadSettings, saveSettings, volume migration, and localStorage per
   const initial = Config.loadSettings(storage);
   assert.equal(initial.bluos.port, 11000);
   assert.equal(initial.bluos.enableVolumeControls, true);
-  assert.equal(initial.apis.geminiModel, 'gemini-3.8-flash');
+  assert.equal(initial.apis.geminiModel, 'gemini-4-hydrogen');
   assert.equal(initial.apis.theAudioDbApiKey, '123');
   assert.equal(Config.isInitialSetupNeeded(initial), true);
 
@@ -2168,7 +2168,8 @@ test('Anecdotes & Gemini resilience: bare album Wikipedia lookup, deduplicated W
 
   assert.equal(secondSongCalls, 1, 'In-flight Wikipedia summary fetch for Second_Song should be deduplicated across sections');
   assert.ok(capturedAnecdotePrompt.includes('Parent Album Context (Second Song):'));
-  assert.equal('thinkingConfig' in (capturedGenConfig || {}), false, 'Must not set thinkingBudget: 0');
+  assert.deepEqual(capturedGenConfig && capturedGenConfig.thinkingConfig, { thinkingLevel: 'LOW' });
+  assert.equal('thinkingBudget' in ((capturedGenConfig && capturedGenConfig.thinkingConfig) || {}), false, 'Must not set thinkingBudget');
   assert.ok(geminiModelsCalled.includes('gemini-3.5-flash-lite'));
   assert.ok(geminiModelsCalled.includes('gemini-3.1-flash-lite'));
   assert.equal(geminiModelsCalled.includes('gemini-2.5-flash-lite'), false);
@@ -3530,7 +3531,7 @@ test('BluOS XML edge cases, relative /Artwork URL resolution & volume/seek clamp
   assert.equal(cover.url, 'http://192.168.1.44:11000/Artwork?id=77');
 });
 
-test('Gemini 429 & 503 fallback chain + thinkingConfig: retries gemini-3.8-flash -> gemini-3.5-flash-lite -> gemini-3.1-flash-lite on 503/429, sets thinkingLevel low only on 3.8-flash, and skips fallback on other errors', async () => {
+test('Gemini 429 & 503 fallback chain + thinkingConfig + tiering: retries gemini-4-hydrogen -> gemini-3.8-flash -> gemini-3.5-flash-lite -> gemini-3.1-flash-lite, sends thinkingLevel LOW on all models, and routes structured tier to flash-lite', async () => {
   const storage = createMemoryStorage();
   Config.saveSettings({
     demo: { enabled: false },
@@ -3562,7 +3563,7 @@ test('Gemini 429 & 503 fallback chain + thinkingConfig: retries gemini-3.8-flash
             text: async () => JSON.stringify({ error: { code: 503, message: 'High demand' } })
           };
         }
-        if (scenario === '503-on-3.8' && modelName === 'gemini-3.8-flash') {
+        if (scenario === '503-on-4h-3.8' && (modelName === 'gemini-4-hydrogen' || modelName === 'gemini-3.8-flash')) {
           return {
             ok: false,
             status: 503,
@@ -3570,7 +3571,7 @@ test('Gemini 429 & 503 fallback chain + thinkingConfig: retries gemini-3.8-flash
             text: async () => JSON.stringify({ error: { code: 503, message: 'High demand' } })
           };
         }
-        if (scenario === '503-on-3.8-and-3.5' && (modelName === 'gemini-3.8-flash' || modelName === 'gemini-3.5-flash-lite')) {
+        if (scenario === '503-on-4h-3.8-3.5' && modelName !== 'gemini-3.1-flash-lite') {
           return {
             ok: false,
             status: 503,
@@ -3578,7 +3579,15 @@ test('Gemini 429 & 503 fallback chain + thinkingConfig: retries gemini-3.8-flash
             text: async () => JSON.stringify({ error: { code: 503, message: 'High demand' } })
           };
         }
-        if (scenario === '503-then-429-to-3.1-ok') {
+        if (scenario === '429-on-4h-and-503-on-3.8') {
+          if (modelName === 'gemini-4-hydrogen') {
+            return {
+              ok: false,
+              status: 429,
+              headers: new Headers({ 'content-type': 'application/json' }),
+              text: async () => JSON.stringify({ error: { code: 429, message: 'Quota exceeded' } })
+            };
+          }
           if (modelName === 'gemini-3.8-flash') {
             return {
               ok: false,
@@ -3587,17 +3596,9 @@ test('Gemini 429 & 503 fallback chain + thinkingConfig: retries gemini-3.8-flash
               text: async () => JSON.stringify({ error: { code: 503, message: 'High demand' } })
             };
           }
-          if (modelName === 'gemini-3.5-flash-lite') {
-            return {
-              ok: false,
-              status: 429,
-              headers: new Headers({ 'content-type': 'application/json' }),
-              text: async () => JSON.stringify({ error: { code: 429, message: 'Quota exceeded' } })
-            };
-          }
         }
         if (scenario === '503-then-429-all') {
-          if (modelName === 'gemini-3.8-flash') {
+          if (modelName === 'gemini-4-hydrogen' || modelName === 'gemini-3.8-flash') {
             return {
               ok: false,
               status: 503,
@@ -3612,7 +3613,7 @@ test('Gemini 429 & 503 fallback chain + thinkingConfig: retries gemini-3.8-flash
             text: async () => JSON.stringify({ error: { code: 429, message: 'Quota exceeded' } })
           };
         }
-        if (scenario === '429-on-3.8' && modelName === 'gemini-3.8-flash') {
+        if (scenario === '429-on-4h' && modelName === 'gemini-4-hydrogen') {
           return {
             ok: false,
             status: 429,
@@ -3657,67 +3658,56 @@ test('Gemini 429 & 503 fallback chain + thinkingConfig: retries gemini-3.8-flash
     }
   });
 
-  // 1. Primary gemini-3.5-flash-lite 503 falls back to gemini-3.1-flash-lite and omits thinkingConfig on both
+  // 1. Primary gemini-3.5-flash-lite 503 falls back to gemini-3.1-flash-lite; both send thinkingLevel: 'LOW'
   const res1 = await engine._callGemini('Test 503 fallback');
   assert.equal(res1.ok, true);
   assert.equal(res1.model, 'gemini-3.1-flash-lite');
   assert.equal(res1.text, 'Fallback succeeded');
   assert.deepEqual(calledModels, ['gemini-3.5-flash-lite', 'gemini-3.1-flash-lite']);
   assert.equal(res1.attempts.length, 2);
-  assert.equal(res1.attempts[0].status, 503);
-  assert.equal(res1.attempts[1].status, 200);
-  assert.equal('thinkingConfig' in capturedConfigs[0].generationConfig, false);
-  assert.equal('thinkingConfig' in capturedConfigs[1].generationConfig, false);
+  assert.deepEqual(capturedConfigs[0].generationConfig.thinkingConfig, { thinkingLevel: 'LOW' });
+  assert.deepEqual(capturedConfigs[1].generationConfig.thinkingConfig, { thinkingLevel: 'LOW' });
 
-  // 2. Primary gemini-3.8-flash sends thinkingLevel: 'low', 503 falls back to 3.5-flash-lite WITHOUT thinkingConfig
+  // 2. Primary gemini-4-hydrogen 503 -> 3.8-flash 503 -> 3.5-flash-lite 200
   calledModels.length = 0;
   capturedConfigs.length = 0;
-  scenario = '503-on-3.8';
-  const res2 = await engine._callGemini('Test 3.8 -> 3.5 fallback', { model: 'gemini-3.8-flash' });
+  scenario = '503-on-4h-3.8';
+  const res2 = await engine._callGemini('Test 4h -> 3.8 -> 3.5 fallback', { model: 'gemini-4-hydrogen' });
   assert.equal(res2.ok, true);
   assert.equal(res2.model, 'gemini-3.5-flash-lite');
-  assert.equal(res2.text, 'Fallback succeeded');
-  assert.deepEqual(calledModels, ['gemini-3.8-flash', 'gemini-3.5-flash-lite']);
-  assert.equal(res2.attempts.length, 2);
-  assert.equal(res2.attempts[0].status, 503);
-  assert.equal(res2.attempts[1].status, 200);
-  assert.deepEqual(capturedConfigs[0].generationConfig.thinkingConfig, { thinkingLevel: 'low' });
-  assert.equal('thinkingConfig' in capturedConfigs[1].generationConfig, false);
+  assert.deepEqual(calledModels, ['gemini-4-hydrogen', 'gemini-3.8-flash', 'gemini-3.5-flash-lite']);
+  assert.ok(capturedConfigs.every((c) => c.generationConfig.thinkingConfig && c.generationConfig.thinkingConfig.thinkingLevel === 'LOW'));
 
-  // 3. Double 503 on gemini-3.8-flash and gemini-3.5-flash-lite falls through to gemini-3.1-flash-lite
+  // 3. Full 4-model cascade on 503: 4-hydrogen -> 3.8-flash -> 3.5-flash-lite -> 3.1-flash-lite
   calledModels.length = 0;
   capturedConfigs.length = 0;
-  scenario = '503-on-3.8-and-3.5';
-  const res3 = await engine._callGemini('Test 3.8 -> 3.5 -> 3.1 fallback', { model: 'gemini-3.8-flash' });
+  scenario = '503-on-4h-3.8-3.5';
+  const res3 = await engine._callGemini('Test full 4-model 503 cascade', { model: 'gemini-4-hydrogen' });
   assert.equal(res3.ok, true);
   assert.equal(res3.model, 'gemini-3.1-flash-lite');
-  assert.equal(res3.text, 'Fallback succeeded');
-  assert.deepEqual(calledModels, ['gemini-3.8-flash', 'gemini-3.5-flash-lite', 'gemini-3.1-flash-lite']);
-  assert.equal(res3.attempts.length, 3);
-  assert.deepEqual(res3.attempts.map((a) => a.status), [503, 503, 200]);
-  assert.deepEqual(capturedConfigs[0].generationConfig.thinkingConfig, { thinkingLevel: 'low' });
-  assert.equal('thinkingConfig' in capturedConfigs[1].generationConfig, false);
-  assert.equal('thinkingConfig' in capturedConfigs[2].generationConfig, false);
+  assert.deepEqual(calledModels, ['gemini-4-hydrogen', 'gemini-3.8-flash', 'gemini-3.5-flash-lite', 'gemini-3.1-flash-lite']);
+  assert.deepEqual(res3.attempts.map((a) => a.status), [503, 503, 503, 200]);
+  assert.ok(capturedConfigs.every((c) => c.generationConfig.thinkingConfig && c.generationConfig.thinkingConfig.thinkingLevel === 'LOW'));
 
-  // 4a. 503 on gemini-3.8-flash -> 429 on gemini-3.5-flash-lite falls through to gemini-3.1-flash-lite and succeeds
+  // 4a. Mixed 429 + 503 cascade: 4-hydrogen (429) -> 3.8-flash (503) -> 3.5-flash-lite (200)
   calledModels.length = 0;
   capturedConfigs.length = 0;
-  scenario = '503-then-429-to-3.1-ok';
-  const res4a = await engine._callGemini('Test 503 then 429 to 3.1 ok', { model: 'gemini-3.8-flash' });
+  scenario = '429-on-4h-and-503-on-3.8';
+  const res4a = await engine._callGemini('Test 429 then 503', { model: 'gemini-4-hydrogen' });
   assert.equal(res4a.ok, true);
-  assert.equal(res4a.model, 'gemini-3.1-flash-lite');
-  assert.deepEqual(calledModels, ['gemini-3.8-flash', 'gemini-3.5-flash-lite', 'gemini-3.1-flash-lite']);
-  assert.deepEqual(res4a.attempts.map((a) => a.status), [503, 429, 200]);
+  assert.equal(res4a.model, 'gemini-3.5-flash-lite');
+  assert.deepEqual(calledModels, ['gemini-4-hydrogen', 'gemini-3.8-flash', 'gemini-3.5-flash-lite']);
+  assert.deepEqual(res4a.attempts.map((a) => a.status), [429, 503, 200]);
   engine.resetGeminiCooldown();
 
-  // 4b. 503 on gemini-3.8-flash -> 429 on gemini-3.5-flash-lite -> 429 on gemini-3.1-flash-lite returns 429 from 3.1
+  // 4b. Exhausting entire 4-model chain returns final 429 from gemini-3.1-flash-lite
   calledModels.length = 0;
   scenario = '503-then-429-all';
-  const res4b = await engine._callGemini('Test 503 then 429 all', { model: 'gemini-3.8-flash' });
+  const res4b = await engine._callGemini('Test full chain exhausted', { model: 'gemini-4-hydrogen' });
   assert.equal(res4b.ok, false);
   assert.equal(res4b.status, 429);
   assert.equal(res4b.model, 'gemini-3.1-flash-lite');
-  assert.deepEqual(calledModels, ['gemini-3.8-flash', 'gemini-3.5-flash-lite', 'gemini-3.1-flash-lite']);
+  assert.deepEqual(calledModels, ['gemini-4-hydrogen', 'gemini-3.8-flash', 'gemini-3.5-flash-lite', 'gemini-3.1-flash-lite']);
   engine.resetGeminiCooldown();
 
   // 5. When primary is already gemini-3.1-flash-lite, 503 does not call itself twice
@@ -3728,16 +3718,16 @@ test('Gemini 429 & 503 fallback chain + thinkingConfig: retries gemini-3.8-flash
   assert.equal(res5.status, 503);
   assert.deepEqual(calledModels, ['gemini-3.1-flash-lite']);
 
-  // 6. HTTP 429 falls back cleanly along the chain (3.8 -> 3.5, and 3.5 -> 3.1)
+  // 6. HTTP 429 falls back cleanly (4-hydrogen -> 3.8-flash, and 3.5-flash-lite -> 3.1-flash-lite)
   calledModels.length = 0;
   capturedConfigs.length = 0;
-  scenario = '429-on-3.8';
-  const res6a = await engine._callGemini('Rate limited 3.8', { model: 'gemini-3.8-flash' });
+  scenario = '429-on-4h';
+  const res6a = await engine._callGemini('Rate limited 4h', { model: 'gemini-4-hydrogen' });
   assert.equal(res6a.ok, true);
-  assert.equal(res6a.model, 'gemini-3.5-flash-lite');
-  assert.deepEqual(calledModels, ['gemini-3.8-flash', 'gemini-3.5-flash-lite']);
-  assert.deepEqual(capturedConfigs[0].generationConfig.thinkingConfig, { thinkingLevel: 'low' });
-  assert.equal('thinkingConfig' in capturedConfigs[1].generationConfig, false);
+  assert.equal(res6a.model, 'gemini-3.8-flash');
+  assert.deepEqual(calledModels, ['gemini-4-hydrogen', 'gemini-3.8-flash']);
+  assert.deepEqual(capturedConfigs[0].generationConfig.thinkingConfig, { thinkingLevel: 'LOW' });
+  assert.deepEqual(capturedConfigs[1].generationConfig.thinkingConfig, { thinkingLevel: 'LOW' });
   engine.resetGeminiCooldown();
 
   calledModels.length = 0;
@@ -3748,19 +3738,43 @@ test('Gemini 429 & 503 fallback chain + thinkingConfig: retries gemini-3.8-flash
   assert.deepEqual(calledModels, ['gemini-3.5-flash-lite', 'gemini-3.1-flash-lite']);
   engine.resetGeminiCooldown();
 
-  // 7. Non-429/503 client errors (e.g. 400) do not trigger fallback on either model
+  // 7. tier: 'structured' routes gemini-4-hydrogen / gemini-3.8-flash -> gemini-3.5-flash-lite -> gemini-3.1-flash-lite
+  Config.saveSettings({
+    demo: { enabled: false },
+    apis: { geminiApiKey: 'gem-key', geminiModel: 'gemini-4-hydrogen', listenbrainzToken: '', theAudioDbApiKey: '' }
+  }, storage);
+  calledModels.length = 0;
+  scenario = '429-on-3.5';
+  const resTier = await engine._callGemini('Structured query', { tier: 'structured' });
+  assert.equal(resTier.ok, true);
+  assert.equal(resTier.model, 'gemini-3.1-flash-lite');
+  assert.deepEqual(calledModels, ['gemini-3.5-flash-lite', 'gemini-3.1-flash-lite']);
+  engine.resetGeminiCooldown();
+
+  Config.saveSettings({
+    demo: { enabled: false },
+    apis: { geminiApiKey: 'gem-key', geminiModel: 'gemini-3.1-flash-lite', listenbrainzToken: '', theAudioDbApiKey: '' }
+  }, storage);
+  calledModels.length = 0;
+  scenario = 'ok';
+  const resTier31 = await engine._callGemini('Structured query on 3.1', { tier: 'structured' });
+  assert.equal(resTier31.ok, true);
+  assert.equal(resTier31.model, 'gemini-3.1-flash-lite');
+  assert.deepEqual(calledModels, ['gemini-3.1-flash-lite']);
+
+  // 8. Non-429/503 client errors (e.g. 400) do not trigger fallback
   calledModels.length = 0;
   scenario = '400-error';
-  const res7a = await engine._callGemini('Bad request 3.5');
-  assert.equal(res7a.ok, false);
-  assert.equal(res7a.status, 400);
-  assert.deepEqual(calledModels, ['gemini-3.5-flash-lite']);
+  const res8a = await engine._callGemini('Bad request 3.1');
+  assert.equal(res8a.ok, false);
+  assert.equal(res8a.status, 400);
+  assert.deepEqual(calledModels, ['gemini-3.1-flash-lite']);
 
   calledModels.length = 0;
-  const res7b = await engine._callGemini('Bad request 3.8', { model: 'gemini-3.8-flash' });
-  assert.equal(res7b.ok, false);
-  assert.equal(res7b.status, 400);
-  assert.deepEqual(calledModels, ['gemini-3.8-flash']);
+  const res8b = await engine._callGemini('Bad request 4h', { model: 'gemini-4-hydrogen' });
+  assert.equal(res8b.ok, false);
+  assert.equal(res8b.status, 400);
+  assert.deepEqual(calledModels, ['gemini-4-hydrogen']);
 });
 
 test('Wikipedia Credits quoted-title filtering & arranger classification: drops other tracks and keeps arrangers out of songwriting', () => {
@@ -11443,18 +11457,26 @@ test('Gemini per-model 429 cooldown & flash-lite fallback: isolates cooldowns pe
   assert.equal(r10.ok, true);
   assert.equal(geminiCalls, 9);
 
-  // 4. Per-model isolation on gemini-3.8-flash: RPD 429 on 3.8 falls back to 3.5-flash-lite, then 3.5 RPM 429 falls back to 3.1-flash-lite
+  // 4. Per-model isolation across all 4 models: 4-hydrogen (RPD 429) -> 3.8-flash (RPD 429) -> 3.5-flash-lite (RPM 429) -> 3.1-flash-lite
+  calledModels.length = 0;
+  modelModes = { 'gemini-4-hydrogen': 'rpd429' };
+  const p0 = await engine._callGemini('p0', { model: 'gemini-4-hydrogen' });
+  assert.equal(p0.ok, true);
+  assert.equal(p0.model, 'gemini-3.8-flash');
+  assert.deepEqual(calledModels, ['gemini-4-hydrogen', 'gemini-3.8-flash']);
+
+  // Next call skips cooled 4-hydrogen directly to 3.8-flash
   calledModels.length = 0;
   modelModes = { 'gemini-3.8-flash': 'rpd429' };
-  const p1 = await engine._callGemini('p1', { model: 'gemini-3.8-flash' });
+  const p1 = await engine._callGemini('p1', { model: 'gemini-4-hydrogen' });
   assert.equal(p1.ok, true);
   assert.equal(p1.model, 'gemini-3.5-flash-lite');
   assert.deepEqual(calledModels, ['gemini-3.8-flash', 'gemini-3.5-flash-lite']);
 
-  // Next call skips cooled 3.8-flash directly to 3.5-flash-lite (only 1 network request)
+  // Next call skips both cooled 4-hydrogen and 3.8-flash, starting directly on 3.5-flash-lite
   calledModels.length = 0;
   modelModes = {};
-  const p2 = await engine._callGemini('p2', { model: 'gemini-3.8-flash' });
+  const p2 = await engine._callGemini('p2', { model: 'gemini-4-hydrogen' });
   assert.equal(p2.ok, true);
   assert.equal(p2.model, 'gemini-3.5-flash-lite');
   assert.deepEqual(calledModels, ['gemini-3.5-flash-lite']);
@@ -11462,42 +11484,51 @@ test('Gemini per-model 429 cooldown & flash-lite fallback: isolates cooldowns pe
   // 3.5-flash-lite hits RPM 429 -> falls back to 3.1-flash-lite
   calledModels.length = 0;
   modelModes = { 'gemini-3.5-flash-lite': 'rpm429' };
-  const p3 = await engine._callGemini('p3', { model: 'gemini-3.8-flash' });
+  const p3 = await engine._callGemini('p3', { model: 'gemini-4-hydrogen' });
   assert.equal(p3.ok, true);
   assert.equal(p3.model, 'gemini-3.1-flash-lite');
   assert.deepEqual(calledModels, ['gemini-3.5-flash-lite', 'gemini-3.1-flash-lite']);
 
-  // +10s: both 3.8 (15m RPD) and 3.5 (25s RPM) skipped -> goes straight to 3.1-flash-lite
+  // +10s: 4-hydrogen (15m RPD), 3.8 (15m RPD), and 3.5 (25s RPM) all skipped -> goes straight to 3.1-flash-lite
   fakeNow += 10000;
   calledModels.length = 0;
   modelModes = {};
-  const p4 = await engine._callGemini('p4', { model: 'gemini-3.8-flash' });
+  const p4 = await engine._callGemini('p4', { model: 'gemini-4-hydrogen' });
   assert.equal(p4.ok, true);
   assert.equal(p4.model, 'gemini-3.1-flash-lite');
   assert.deepEqual(calledModels, ['gemini-3.1-flash-lite']);
 
-  // +16s (past 25s RPM on 3.5, still inside 15m RPD on 3.8): skips 3.8, resumes 3.5-flash-lite
+  // +16s (past 25s RPM on 3.5, still inside 15m RPD on 4-hydrogen & 3.8): skips both and resumes 3.5-flash-lite
   fakeNow += 16000;
   calledModels.length = 0;
-  const p5 = await engine._callGemini('p5', { model: 'gemini-3.8-flash' });
+  const p5 = await engine._callGemini('p5', { model: 'gemini-4-hydrogen' });
   assert.equal(p5.ok, true);
   assert.equal(p5.model, 'gemini-3.5-flash-lite');
   assert.deepEqual(calledModels, ['gemini-3.5-flash-lite']);
 
-  // Selective reset of only gemini-3.8-flash restores 3.8-flash immediately
+  // Selective reset of only gemini-3.8-flash restores 3.8-flash while keeping 4-hydrogen cooled
   engine.resetGeminiCooldown('gemini-3.8-flash');
   calledModels.length = 0;
-  const p6 = await engine._callGemini('p6', { model: 'gemini-3.8-flash' });
+  const p6 = await engine._callGemini('p6', { model: 'gemini-4-hydrogen' });
   assert.equal(p6.ok, true);
   assert.equal(p6.model, 'gemini-3.8-flash');
   assert.deepEqual(calledModels, ['gemini-3.8-flash']);
+
+  // Selective reset of gemini-4-hydrogen restores 4-hydrogen immediately
+  engine.resetGeminiCooldown('gemini-4-hydrogen');
+  calledModels.length = 0;
+  const p7 = await engine._callGemini('p7', { model: 'gemini-4-hydrogen' });
+  assert.equal(p7.ok, true);
+  assert.equal(p7.model, 'gemini-4-hydrogen');
+  assert.deepEqual(calledModels, ['gemini-4-hydrogen']);
 
   const decs = logger.getCurrentSession().decisions.filter((d) => d.scope === 'metadata.gemini');
   assert.ok(decs.some((d) => d.decision === 'cooldown_activated' && d.detail.reason === 'rpm'));
   assert.ok(decs.some((d) => d.decision === 'cooldown_activated' && d.detail.reason === 'rpd'));
   assert.ok(decs.some((d) => d.decision === 'cooldown_skipped'));
+  assert.ok(decs.some((d) => d.decision === 'fallback_after_429' && d.detail.fromModel === 'gemini-4-hydrogen' && d.detail.toModel === 'gemini-3.8-flash'));
   assert.ok(decs.some((d) => d.decision === 'fallback_after_429' && d.detail.fromModel === 'gemini-3.8-flash' && d.detail.toModel === 'gemini-3.5-flash-lite'));
-  assert.ok(decs.some((d) => d.decision === 'cooldown_fallback_selected' && d.detail.primaryModel === 'gemini-3.8-flash' && d.detail.selectedModel === 'gemini-3.5-flash-lite'));
+  assert.ok(decs.some((d) => d.decision === 'cooldown_fallback_selected' && d.detail.primaryModel === 'gemini-4-hydrogen'));
 });
 
 test('Multi-performer classical & soundtrack queue matching: full tracklist for both, Album Session only for shared performers', () => {
@@ -11711,6 +11742,214 @@ test('Multi-performer classical & soundtrack queue matching: full tracklist for 
   assert.equal(extractPlaylistAlbumRun(vaQueue, {
     title: 'Track 1', artist: 'Various Artists', album: 'Now 99', song: 0, service: 'Qobuz'
   }), null);
+});
+
+test('Gemini model tiering: routes structured tasks (album summary, crossovers, LB-backed related, unstructured credits) to flash-lite while keeping stories and LB-empty related on gemini-4-hydrogen with thinkingLevel LOW', async () => {
+  const storage = createMemoryStorage();
+  Config.saveSettings({
+    demo: { enabled: false },
+    apis: {
+      geminiApiKey: 'test-key-tier',
+      geminiModel: 'gemini-4-hydrogen',
+      listenbrainzToken: '',
+      theAudioDbApiKey: '',
+      enableRelatedBlurbs: true
+    }
+  }, storage);
+
+  const cache = new TTLIndexedDBCache({ indexedDB: null });
+  await cache.init();
+
+  const geminiCalls = [];
+  let lbReturnsData = true;
+
+  const engine = new MetadataEngine({
+    cache,
+    musicBrainzMinIntervalMs: 0,
+    getSettings: () => Config.loadSettings(storage),
+    fetchFn: async (url, init) => {
+      const u = String(url);
+      if (u.includes('en.wikipedia.org/api/rest_v1/page/summary/Echoes_LP')) {
+        return {
+          ok: true,
+          status: 200,
+          headers: new Headers({ 'content-type': 'application/json' }),
+          text: async () => JSON.stringify({
+            title: 'Echoes LP',
+            type: 'standard',
+            extract: 'Echoes LP is a 2020 studio album by The Echo Band recorded in London.'
+          })
+        };
+      }
+      if (u.includes('en.wikipedia.org/api/rest_v1/page/summary/The_Echo_Band')) {
+        return {
+          ok: true,
+          status: 200,
+          headers: new Headers({ 'content-type': 'application/json' }),
+          text: async () => JSON.stringify({
+            title: 'The Echo Band',
+            type: 'standard',
+            extract: 'The Echo Band is a British indie rock band formed in 2015.'
+          })
+        };
+      }
+      if (u.includes('en.wikipedia.org/api/rest_v1/page/summary/Jane_Producer')) {
+        return {
+          ok: true,
+          status: 200,
+          headers: new Headers({ 'content-type': 'application/json' }),
+          text: async () => JSON.stringify({
+            title: 'Jane Producer',
+            type: 'standard',
+            extract: 'Jane Producer is a British record producer known for albums by Blur and Pulp.'
+          })
+        };
+      }
+      if (u.includes('en.wikipedia.org/w/api.php') && u.includes('action=query') && u.includes('rvprop=content')) {
+        return {
+          ok: true,
+          status: 200,
+          headers: new Headers({ 'content-type': 'application/json' }),
+          text: async () => JSON.stringify({
+            query: {
+              pages: {
+                101: {
+                  pageid: 101,
+                  title: 'Echoes LP',
+                  revisions: [{
+                    slots: {
+                      main: {
+                        '*': 'Echoes LP is a studio album by The Echo Band. Jane Producer produced and mixed the track in London.'
+                      }
+                    }
+                  }]
+                }
+              }
+            }
+          })
+        };
+      }
+      if (u.includes('musicbrainz.org/ws/2/artist')) {
+        return {
+          ok: true,
+          status: 200,
+          headers: new Headers({ 'content-type': 'application/json' }),
+          text: async () => JSON.stringify({
+            artists: [{ id: '11111111-1111-4111-8111-111111111111', name: 'The Echo Band', score: 100 }]
+          })
+        };
+      }
+      if (u.includes('labs.api.listenbrainz.org/acr-lookup/')) {
+        return {
+          ok: true,
+          status: 200,
+          headers: new Headers({ 'content-type': 'application/json' }),
+          text: async () => JSON.stringify(lbReturnsData ? [{ recording_mbid: 'rec-echo', artist_mbids: ['11111111-1111-4111-8111-111111111111'] }] : [])
+        };
+      }
+      if (u.includes('labs.api.listenbrainz.org/similar-artists')) {
+        return {
+          ok: true,
+          status: 200,
+          headers: new Headers({ 'content-type': 'application/json' }),
+          text: async () => JSON.stringify(lbReturnsData ? [{ name: 'Blur', artist_mbid: 'art-blur', score: 900 }] : [])
+        };
+      }
+      if (u.includes('labs.api.listenbrainz.org/similar-recordings')) {
+        return {
+          ok: true,
+          status: 200,
+          headers: new Headers({ 'content-type': 'application/json' }),
+          text: async () => JSON.stringify(lbReturnsData ? [{ recording_mbid: 'rec-parklife', recording_name: 'Parklife', artist_credit_name: 'Blur', release_name: 'Parklife' }] : [])
+        };
+      }
+      if (u.includes('labs.api.listenbrainz.org/mlhd-similar-recordings')) {
+        return {
+          ok: true,
+          status: 200,
+          headers: new Headers({ 'content-type': 'application/json' }),
+          text: async () => JSON.stringify([])
+        };
+      }
+      if (u.includes('generativelanguage.googleapis.com')) {
+        const m = u.match(/models\/([^:]+):generateContent/);
+        const modelName = m ? decodeURIComponent(m[1]) : '';
+        const bodyObj = init && init.body ? JSON.parse(init.body) : {};
+        const prompt = bodyObj.contents[0].parts[0].text;
+        geminiCalls.push({
+          model: modelName,
+          thinkingConfig: bodyObj.generationConfig && bodyObj.generationConfig.thinkingConfig,
+          prompt
+        });
+        let text = '[]';
+        if (prompt.includes('Summarize the album')) {
+          text = 'Echoes LP is a 2020 studio album by The Echo Band recorded in London.';
+        } else if (prompt.includes('For each collaborator below')) {
+          text = JSON.stringify([{
+            name: 'Jane Producer',
+            summary: 'Also: Blur, Pulp',
+            whisperText: 'Jane Producer (Producer) has also produced acclaimed records for Blur and Pulp.'
+          }]);
+        } else if (prompt.includes('Extract ONLY explicitly stated music credits')) {
+          text = JSON.stringify({
+            songwriting: [],
+            performers: [],
+            production: [{ name: 'Jane Producer', roles: ['Producer'] }],
+            other: []
+          });
+        } else if (prompt.includes('knowledgeable music curator')) {
+          text = JSON.stringify({
+            artists: [{ name: 'Blur', reason: 'Shares British indie rock roots.' }],
+            tracks: [{ title: 'Parklife', artist: 'Blur', reason: 'Upbeat Britpop companion.' }]
+          });
+        } else if (prompt.includes('liner-notes editor')) {
+          text = JSON.stringify([{
+            title: 'London sessions',
+            category: 'Studio Craft',
+            body: 'The Echo Band recorded Echoes LP in London with producer Jane Producer.',
+            scope: 'track',
+            confidence: 'high',
+            sourceHint: 'Wikipedia'
+          }]);
+        }
+        return {
+          ok: true,
+          status: 200,
+          headers: new Headers({ 'content-type': 'application/json' }),
+          text: async () => JSON.stringify({
+            candidates: [{ content: { parts: [{ text }] } }]
+          })
+        };
+      }
+      return { ok: false, status: 404, headers: new Headers({ 'content-type': 'application/json' }), text: async () => '{}' };
+    }
+  });
+
+  const track = { title: 'Morning Signal', artist: 'The Echo Band', album: 'Echoes LP' };
+
+  await engine.fetchAlbumDeepDive(track);
+  assert.equal(geminiCalls.at(-1).model, 'gemini-3.5-flash-lite');
+
+  await engine.fetchCollaboratorCrossovers(track, {
+    credits: { production: [{ name: 'Jane Producer', roles: ['Producer'] }] }
+  });
+  assert.equal(geminiCalls.at(-1).model, 'gemini-3.5-flash-lite');
+
+  await engine.fetchCredits(track);
+  assert.equal(geminiCalls.at(-1).model, 'gemini-3.5-flash-lite');
+
+  await engine.fetchRelatedMusic(track);
+  assert.equal(geminiCalls.at(-1).model, 'gemini-3.5-flash-lite');
+
+  await engine.fetchAnecdotes(track);
+  assert.equal(geminiCalls.at(-1).model, 'gemini-4-hydrogen');
+
+  lbReturnsData = false;
+  await engine.fetchRelatedMusic({ title: 'Obscure Track', artist: 'The Echo Band', album: 'Echoes LP' });
+  assert.equal(geminiCalls.at(-1).model, 'gemini-4-hydrogen');
+
+  assert.ok(geminiCalls.length >= 6);
+  assert.ok(geminiCalls.every((c) => c.thinkingConfig && c.thinkingConfig.thinkingLevel === 'LOW'));
 });
 
 

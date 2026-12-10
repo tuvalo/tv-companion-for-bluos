@@ -28,6 +28,7 @@
   var toArray = U.toArray;
   var normalizeTrack = U.normalizeTrack;
   var extractApiSettings = U.extractApiSettings;
+  var resolveGeminiModelForTier = U.resolveGeminiModelForTier;
   var extractCacheTtlDays = U.extractCacheTtlDays;
   var parseJsonSafely = U.parseJsonSafely;
   var normalizeArtistComparisonKey = U.normalizeArtistComparisonKey;
@@ -2062,7 +2063,10 @@
       }
 
       var langVariant = isHeb ? 'he' : 'en';
-      var cacheVariant = langVariant + '|' + (apis.geminiModel || '');
+      var crossoverModel = typeof resolveGeminiModelForTier === 'function'
+        ? resolveGeminiModelForTier(apis.geminiModel, 'structured')
+        : (apis.geminiModel || '');
+      var cacheVariant = langVariant + '|' + crossoverModel;
       var baseAlbumName = stripEditionSuffix(norm.album) || norm.album;
       var albumContextKey = normalizeKeyPart(norm.artist) + '|' + normalizeKeyPart(baseAlbumName);
 
@@ -2120,6 +2124,7 @@
           geminiPromise = self._callGemini(prompt, {
             responseMimeType: 'application/json',
             temperature: 0.2,
+            tier: 'structured',
             signal: signal
           });
         }

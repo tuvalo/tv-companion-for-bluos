@@ -32,7 +32,7 @@
     },
     apis: {
       geminiApiKey: '',
-      geminiModel: 'gemini-3.8-flash',
+      geminiModel: 'gemini-4-hydrogen',
       listenbrainzToken: '',
       enableListenBrainzScrobble: false,
       theAudioDbApiKey: '123',

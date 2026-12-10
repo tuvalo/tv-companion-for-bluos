@@ -562,7 +562,7 @@
       setChecked('set-enable-related', enabledViews.related !== false);
 
       setVal('set-gemini-key', apis.geminiApiKey || '');
-      setVal('set-gemini-model', apis.geminiModel || 'gemini-3.8-flash');
+      setVal('set-gemini-model', apis.geminiModel || 'gemini-4-hydrogen');
       setVal('set-listenbrainz-token', apis.listenbrainzToken || '');
       setChecked('set-listenbrainz-scrobble', Boolean(apis.enableListenBrainzScrobble));
       setVal('set-audiodb-key', typeof apis.theAudioDbApiKey === 'string' ? apis.theAudioDbApiKey : '123');
@@ -704,7 +704,7 @@
         },
         apis: {
           geminiApiKey: getVal('set-gemini-key'),
-          geminiModel: getVal('set-gemini-model') || 'gemini-3.8-flash',
+          geminiModel: getVal('set-gemini-model') || 'gemini-4-hydrogen',
           listenbrainzToken: getVal('set-listenbrainz-token'),
           enableListenBrainzScrobble: getChecked('set-listenbrainz-scrobble'),
           theAudioDbApiKey: getVal('set-audiodb-key'),

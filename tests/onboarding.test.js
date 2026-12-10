@@ -164,7 +164,7 @@ async function withOnboardingDom(isWebDemo, fn) {
     byIdMap.set(id, createMockElement(tag, id));
   }
   byIdMap.get('set-bluos-port').value = '11000';
-  byIdMap.get('set-gemini-model').value = 'gemini-3.8-flash';
+  byIdMap.get('set-gemini-model').value = 'gemini-4-hydrogen';
 
   global.document = {
     body,
@@ -380,7 +380,7 @@ function decodeIsoQrMatrix(qr) {
 test('Config onboarding helpers distinguish fresh installs, existing upgraders, Settings banner, and Web Demo', () => {
   const storage = createMemoryStorage();
   const fresh = Config.loadSettings(storage);
-  assert.equal(fresh.apis.geminiModel, 'gemini-3.8-flash');
+  assert.equal(fresh.apis.geminiModel, 'gemini-4-hydrogen');
   assert.equal(fresh.onboarding.completed, false);
   assert.equal(fresh.onboarding.bannerDismissed, false);
 

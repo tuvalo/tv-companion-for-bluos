@@ -1407,7 +1407,7 @@
         var current = typeof self._handlers.getSettings === 'function'
           ? self._handlers.getSettings()
           : (Config && typeof Config.loadSettings === 'function' ? Config.loadSettings() : {});
-        var model = (current && current.apis && current.apis.geminiModel) || 'gemini-3.8-flash';
+        var model = (current && current.apis && current.apis.geminiModel) || 'gemini-4-hydrogen';
         var opts = provider === 'gemini' ? { model: model } : {};
 
         Promise.resolve(self._handlers.onValidateApiKey(provider, key, opts))

@@ -33,6 +33,7 @@
   var escapeLucenePhrase = U.escapeLucenePhrase;
   var normalizeTrack = U.normalizeTrack;
   var extractApiSettings = U.extractApiSettings;
+  var resolveGeminiModelForTier = U.resolveGeminiModelForTier;
   var extractCacheTtlDays = U.extractCacheTtlDays;
   var parseJsonSafely = U.parseJsonSafely;
   var stripWikiMarkup = U.stripWikiMarkup;
@@ -1652,6 +1653,7 @@
     return engine._callGemini(prompt, {
       responseMimeType: 'application/json',
       temperature: 0.2,
+      tier: 'structured',
       signal: signal
     }).then(function (geminiRes) {
       var parsed = geminiRes && geminiRes.ok ? parseJsonSafely(geminiRes.text) : null;
@@ -1886,7 +1888,10 @@
         var settings = self._safeGetSettings();
         var apis = extractApiSettings(settings);
         var ttls = extractCacheTtlDays(settings);
-        var cacheVariant = apis.geminiApiKey ? ('ai:' + apis.geminiModel) : 'standard';
+        var creditsAiModel = typeof resolveGeminiModelForTier === 'function'
+          ? resolveGeminiModelForTier(apis.geminiModel, 'structured')
+          : apis.geminiModel;
+        var cacheVariant = apis.geminiApiKey ? ('ai:' + creditsAiModel) : 'standard';
         var cacheKey = buildVersionedCacheKey('credits', cacheVariant, norm.artist, norm.album, norm.title);
 
         return self._cacheGet(cacheKey).then(function (cached) {

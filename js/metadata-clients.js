@@ -10,8 +10,9 @@
  * - Implements deduplicated Wikipedia REST summary, MediaWiki search fallback, and
  *   batched wikitext revision fetchers (`_fetchWikipediaSummary`, `_searchWikipediaSummary`,
  *   `_fetchWikipediaWikitext`), plus `_callGemini` (with 429 & 503 fallback chain
- *   `gemini-3.8-flash` -> `gemini-3.5-flash-lite` -> `gemini-3.1-flash-lite`,
- *   per-model 429 cooldowns, and `thinkingLevel: 'low'` for `gemini-3.8-flash`)
+ *   `gemini-4-hydrogen` -> `gemini-3.8-flash` -> `gemini-3.5-flash-lite` -> `gemini-3.1-flash-lite`,
+ *   `tier: 'structured'` routing to `gemini-3.5-flash-lite` -> `gemini-3.1-flash-lite`,
+ *   per-model 429 cooldowns, and `thinkingLevel: 'LOW'` on all Gemini requests)
  *   and `_getMockSection` (Demo Mode).
  *
  * Dependencies: `BluOSTV._MetadataUtils` (`js/metadata-utils.js`).
@@ -29,6 +30,7 @@
   var DEFAULT_GEMINI_MODEL = U.DEFAULT_GEMINI_MODEL;
   var getGemini503FallbackChain = U.getGemini503FallbackChain;
   var getGeminiThinkingConfig = U.getGeminiThinkingConfig;
+  var resolveGeminiModelForTier = U.resolveGeminiModelForTier;
   var DEFAULT_GEMINI_SETTLE_DELAY_MS = 1800;
   var DEFAULT_GEMINI_RPM_COOLDOWN_MS = 25000;
   var DEFAULT_GEMINI_RPD_COOLDOWN_MS = 15 * 60 * 1000;
@@ -1304,7 +1306,11 @@
     }
 
     var opts = options || {};
-    var model = trimStr(opts.model) || apis.geminiModel || DEFAULT_GEMINI_MODEL;
+    var configuredModel = apis.geminiModel || DEFAULT_GEMINI_MODEL;
+    var model = trimStr(opts.model) ||
+      (typeof resolveGeminiModelForTier === 'function'
+        ? resolveGeminiModelForTier(configuredModel, opts.tier)
+        : configuredModel);
     if (opts.signal && opts.signal.aborted) {
       return Promise.resolve({
         ok: false,

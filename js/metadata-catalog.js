@@ -35,6 +35,7 @@
   var toArray = U.toArray;
   var normalizeTrack = U.normalizeTrack;
   var extractApiSettings = U.extractApiSettings;
+  var resolveGeminiModelForTier = U.resolveGeminiModelForTier;
   var extractCacheTtlDays = U.extractCacheTtlDays;
   var resolveBluosBaseUrl = U.resolveBluosBaseUrl;
   var buildCoverArtArchiveImageUrl = U.buildCoverArtArchiveImageUrl;
@@ -1435,7 +1436,10 @@
         var settings = self._safeGetSettings();
         var apis = extractApiSettings(settings);
         var ttls = extractCacheTtlDays(settings);
-        var cacheVariant = apis.geminiApiKey ? ('ai:' + apis.geminiModel) : 'standard';
+        var albumAiModel = typeof resolveGeminiModelForTier === 'function'
+          ? resolveGeminiModelForTier(apis.geminiModel, 'structured')
+          : apis.geminiModel;
+        var cacheVariant = apis.geminiApiKey ? ('ai:' + albumAiModel) : 'standard';
         var cacheKey = buildVersionedCacheKey('album', cacheVariant, norm.artist, norm.album, '');
 
         return self._cacheGet(cacheKey).then(function (cached) {
@@ -1568,7 +1572,11 @@
                     wiki.extract.slice(0, 2500)
                   ].join('\n');
 
-                  return self._callGemini(prompt, { temperature: 0.4, signal: signal }).then(function (geminiRes) {
+                  return self._callGemini(prompt, {
+                    temperature: 0.4,
+                    tier: 'structured',
+                    signal: signal
+                  }).then(function (geminiRes) {
                     if (geminiRes.ok && geminiRes.text) {
                       var parsedMaybe = parseJsonSafely(geminiRes.text);
                       var summaryText = '';
@@ -2110,6 +2118,7 @@
             return self._callGemini(promptLines.filter(Boolean).join('\n'), {
               responseMimeType: 'application/json',
               temperature: 0.4,
+              tier: (hasLbArtists && hasLbTracks) ? 'structured' : 'rich',
               signal: signal
             }).then(function (geminiRes) {
               var parsed = geminiRes.ok ? parseJsonSafely(geminiRes.text) : null;
