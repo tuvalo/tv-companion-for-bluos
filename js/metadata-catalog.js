@@ -36,6 +36,7 @@
   var normalizeTrack = U.normalizeTrack;
   var extractApiSettings = U.extractApiSettings;
   var resolveGeminiModelForTier = U.resolveGeminiModelForTier;
+  var resolveRichGeminiCacheTtlDays = U.resolveRichGeminiCacheTtlDays;
   var extractCacheTtlDays = U.extractCacheTtlDays;
   var resolveBluosBaseUrl = U.resolveBluosBaseUrl;
   var buildCoverArtArchiveImageUrl = U.buildCoverArtArchiveImageUrl;
@@ -2115,10 +2116,11 @@
               });
             }
 
+            var relatedTier = (hasLbArtists && hasLbTracks) ? 'structured' : 'rich';
             return self._callGemini(promptLines.filter(Boolean).join('\n'), {
               responseMimeType: 'application/json',
               temperature: 0.4,
-              tier: (hasLbArtists && hasLbTracks) ? 'structured' : 'rich',
+              tier: relatedTier,
               signal: signal
             }).then(function (geminiRes) {
               var parsed = geminiRes.ok ? parseJsonSafely(geminiRes.text) : null;
@@ -2203,7 +2205,10 @@
                   showBlurbs: showBlurbs,
                   model: geminiRes.model || ''
                 });
-                return self._cacheSet(combinedCacheKey, combinedResult, ttls.standardTtlDays).then(function () {
+                var relatedTtlDays = (relatedTier === 'rich' && typeof resolveRichGeminiCacheTtlDays === 'function')
+                  ? resolveRichGeminiCacheTtlDays(geminiRes.model || apis.geminiModel, ttls.standardTtlDays)
+                  : ttls.standardTtlDays;
+                return self._cacheSet(combinedCacheKey, combinedResult, relatedTtlDays).then(function () {
                   return combinedResult;
                 });
               });

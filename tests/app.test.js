@@ -11952,6 +11952,172 @@ test('Gemini model tiering: routes structured tasks (album summary, crossovers, 
   assert.ok(geminiCalls.every((c) => c.thinkingConfig && c.thinkingConfig.thinkingLevel === 'LOW'));
 });
 
+test('Gemini cache TTL degradation: uses 7d TTL when rich tasks fall back to flash-lite, reserving full TTL for gemini-4-hydrogen and gemini-3.8-flash', async () => {
+  const { resolveRichGeminiCacheTtlDays } = require('../js/metadata-utils.js');
+
+  // 1. Direct helper checks
+  assert.equal(resolveRichGeminiCacheTtlDays('gemini-4-hydrogen', 90), 90);
+  assert.equal(resolveRichGeminiCacheTtlDays('gemini-3.8-flash', 90), 90);
+  assert.equal(resolveRichGeminiCacheTtlDays('gemini-3.5-flash-lite', 90), 7);
+  assert.equal(resolveRichGeminiCacheTtlDays('gemini-3.1-flash-lite', 90), 7);
+  assert.equal(resolveRichGeminiCacheTtlDays('gemini-3.5-flash-lite', 30), 7);
+  assert.equal(resolveRichGeminiCacheTtlDays('gemini-3.5-flash-lite', 3), 3);
+
+  const storage = createMemoryStorage();
+  Config.saveSettings({
+    demo: { enabled: false },
+    apis: {
+      geminiApiKey: 'test-key-ttl',
+      geminiModel: 'gemini-4-hydrogen',
+      listenbrainzToken: '',
+      theAudioDbApiKey: '',
+      enableRelatedBlurbs: true
+    },
+    cache: { standardTtlDays: 30, unsyncedLyricsTtlDays: 7, anecdotesTtlDays: 90 }
+  }, storage);
+
+  const cache = new TTLIndexedDBCache({ indexedDB: null });
+  await cache.init();
+  const recordedWrites = [];
+  const origSet = cache.set.bind(cache);
+  cache.set = (key, value, ttlDays) => {
+    recordedWrites.push({ key, value, ttlDays });
+    return origSet(key, value, ttlDays);
+  };
+
+  let richModelsRateLimited = false;
+  let lbHasData = false;
+
+  const engine = new MetadataEngine({
+    cache,
+    musicBrainzMinIntervalMs: 0,
+    getSettings: () => Config.loadSettings(storage),
+    fetchFn: async (url, init) => {
+      const u = String(url);
+      if (u.includes('en.wikipedia.org/api/rest_v1/page/summary/')) {
+        return {
+          ok: true,
+          status: 200,
+          headers: new Headers({ 'content-type': 'application/json' }),
+          text: async () => JSON.stringify({
+            title: 'Harbor Nights',
+            type: 'standard',
+            extract: 'Harbor Nights is a studio album recorded by The Harbor Quartet in Bristol.'
+          })
+        };
+      }
+      if (u.includes('labs.api.listenbrainz.org/acr-lookup/')) {
+        return {
+          ok: true,
+          status: 200,
+          headers: new Headers({ 'content-type': 'application/json' }),
+          text: async () => JSON.stringify(lbHasData ? [{ recording_mbid: 'rec-hq', artist_mbids: ['art-hq'] }] : [])
+        };
+      }
+      if (u.includes('labs.api.listenbrainz.org/similar-artists/')) {
+        return {
+          ok: true,
+          status: 200,
+          headers: new Headers({ 'content-type': 'application/json' }),
+          text: async () => JSON.stringify(lbHasData ? [{ name: 'Portishead', artist_mbid: 'art-p', score: 900 }] : [])
+        };
+      }
+      if (u.includes('labs.api.listenbrainz.org/similar-recordings/')) {
+        return {
+          ok: true,
+          status: 200,
+          headers: new Headers({ 'content-type': 'application/json' }),
+          text: async () => JSON.stringify(lbHasData ? [{ recording_mbid: 'rec-p', recording_name: 'Roads', artist_credit_name: 'Portishead', release_name: 'Dummy' }] : [])
+        };
+      }
+      if (u.includes('labs.api.listenbrainz.org/mlhd-similar-recordings/')) {
+        return { ok: true, status: 200, headers: new Headers({ 'content-type': 'application/json' }), text: async () => '[]' };
+      }
+      if (u.includes('generativelanguage.googleapis.com')) {
+        const m = u.match(/models\/([^:]+):generateContent/);
+        const modelName = m ? decodeURIComponent(m[1]) : '';
+        if (richModelsRateLimited && (modelName === 'gemini-4-hydrogen' || modelName === 'gemini-3.8-flash')) {
+          return {
+            ok: false,
+            status: 429,
+            headers: new Headers({ 'content-type': 'application/json' }),
+            text: async () => JSON.stringify({ error: { code: 429, message: 'Quota exceeded' } })
+          };
+        }
+        const bodyObj = init && init.body ? JSON.parse(init.body) : {};
+        const prompt = bodyObj.contents[0].parts[0].text;
+        let text = '[]';
+        if (prompt.includes('ambient screen whispers')) {
+          text = JSON.stringify([
+            {
+              text: 'The Harbor Quartet tracked Harbor Nights live to two-inch tape in a converted Bristol warehouse.',
+              scope: prompt.includes('specifically about the song') ? 'track' : 'album',
+              confidence: 'high',
+              sourceHint: 'Wikipedia'
+            }
+          ]);
+        } else if (prompt.includes('liner-notes editor')) {
+          text = JSON.stringify([
+            {
+              title: 'Bristol warehouse acoustics',
+              category: 'Studio Craft',
+              body: 'The Harbor Quartet captured the room resonance on Harbor Nights using vintage ribbon microphones.',
+              scope: prompt.includes('Parent Album') || prompt.includes('about the album') ? 'album' : 'track',
+              confidence: 'high',
+              sourceHint: 'Wikipedia'
+            }
+          ]);
+        } else if (prompt.includes('knowledgeable music curator')) {
+          text = JSON.stringify({
+            artists: [{ name: 'Portishead', reason: 'Shares moody Bristol trip-hop textures.' }],
+            tracks: [{ title: 'Roads', artist: 'Portishead', reason: 'Atmospheric slow-burn arrangement.' }]
+          });
+        }
+        return {
+          ok: true,
+          status: 200,
+          headers: new Headers({ 'content-type': 'application/json' }),
+          text: async () => JSON.stringify({ candidates: [{ content: { parts: [{ text }] } }] })
+        };
+      }
+      return { ok: false, status: 404, headers: new Headers({ 'content-type': 'application/json' }), text: async () => '{}' };
+    }
+  });
+
+  // 2. Full TTL (90d stories/whispers, 30d LB-empty related) when served by gemini-4-hydrogen
+  const trackRich = { title: 'Foghorn', artist: 'The Harbor Quartet', album: 'Harbor Nights' };
+  await engine.fetchAnecdotes(trackRich);
+  await engine.fetchShowcaseWhispers(trackRich, {});
+  await engine.fetchRelatedMusic(trackRich);
+
+  const richWrites = recordedWrites.splice(0, recordedWrites.length);
+  assert.equal(richWrites.find((w) => w.key.startsWith('anecdotes:album:')).ttlDays, 90);
+  assert.equal(richWrites.find((w) => w.key.startsWith('anecdotes:ai:')).ttlDays, 90);
+  assert.equal(richWrites.find((w) => w.key.startsWith('whispers:album:')).ttlDays, 90);
+  assert.equal(richWrites.find((w) => w.key.startsWith('whispers:track:')).ttlDays, 90);
+  assert.equal(richWrites.find((w) => w.key.startsWith('related:v')).ttlDays, 30);
+
+  // 3. Degraded 7d TTL when rich models hit 429 and fall back to gemini-3.5-flash-lite
+  richModelsRateLimited = true;
+  const trackFallback = { title: 'Breakwater', artist: 'The Harbor Quartet', album: 'Harbor Nights Two' };
+  await engine.fetchAnecdotes(trackFallback);
+  await engine.fetchShowcaseWhispers(trackFallback, {});
+  await engine.fetchRelatedMusic(trackFallback);
+
+  const fallbackWrites = recordedWrites.splice(0, recordedWrites.length);
+  assert.equal(fallbackWrites.find((w) => w.key.startsWith('anecdotes:album:')).ttlDays, 7);
+  assert.equal(fallbackWrites.find((w) => w.key.startsWith('anecdotes:ai:')).ttlDays, 7);
+  assert.equal(fallbackWrites.find((w) => w.key.startsWith('whispers:album:')).ttlDays, 7);
+  assert.equal(fallbackWrites.find((w) => w.key.startsWith('whispers:track:')).ttlDays, 7);
+  assert.equal(fallbackWrites.find((w) => w.key.startsWith('related:v')).ttlDays, 7);
+
+  // 4. Structured-tier ListenBrainz-backed Related Music keeps full 30d TTL on flash-lite
+  lbHasData = true;
+  await engine.fetchRelatedMusic({ title: 'Tidepool', artist: 'The Harbor Quartet', album: 'Harbor Nights Two' });
+  const lbStructuredWrites = recordedWrites.splice(0, recordedWrites.length);
+  assert.equal(lbStructuredWrites.find((w) => w.key.startsWith('related:v')).ttlDays, 30);
+});
+
 
 
 

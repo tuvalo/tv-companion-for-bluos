@@ -49,7 +49,7 @@ Before generating track or album anecdotes, `MetadataEngine` gathers verifiable 
 | **Low Thinking Level** | `getGeminiThinkingConfig` (`thinkingConfig: { thinkingLevel: 'LOW' }` across all Gemini requests) | Caps internal reasoning overhead on every model (`gemini-4-hydrogen`, `3.8-flash`, and `flash-lite`) to lower TV latency and output/thinking token cost. |
 | **Structured-Tier Routing** | `resolveGeminiModelForTier` (`tier: 'structured'`) | Routes structured extraction/summarization tasks (album summary, collaborator crossovers, Wikipedia credits fallback, producer discography, ListenBrainz-backed Related blurbs) directly to `gemini-3.5-flash-lite` → `gemini-3.1-flash-lite`, reserving rich models for Stories, Showcase Whispers, and ListenBrainz-empty Related Music. |
 | **Per-Request Timeout** | `DEFAULT_GEMINI_TIMEOUT_MS = 20000` ms | Prevents hung TV browser fetches from stalling progressive stage updates. |
-| **Versioned IndexedDB Cache** | 20 section keys in `CACHE_VERSIONS` (`90d` anecdotes, `30d` standard, `7d` unsynced lyrics) | Eliminates repeat LLM calls across plays; bumping a version automatically prunes obsolete entries on startup. |
+| **Versioned IndexedDB Cache** | 20 section keys in `CACHE_VERSIONS` (`90d` anecdotes/whispers, `30d` standard, `7d` unsynced lyrics & `flash-lite` fallbacks) | Eliminates repeat LLM calls across plays; rich tasks that fall back to `flash-lite` cache for only `7d` (full `90d`/`30d` reserved for `gemini-4-hydrogen` and `gemini-3.8-flash`), and bumping a version prunes obsolete entries on startup. |
 
 ---
 
