@@ -1938,6 +1938,29 @@
     }
   };
 
+  UIManager.prototype.setStageLoadingState = function (isLoading, viewLabel) {
+    var loadingEl = byId('stage-pinned-loading');
+    var textEl = byId('stage-pinned-loading-text');
+    if (!loadingEl) {
+      return;
+    }
+    if (isLoading) {
+      var clean = typeof viewLabel === 'string' ? viewLabel.trim() : '';
+      var msg = clean ? ('Loading ' + clean + '\u2026') : 'Loading view\u2026';
+      if (textEl) {
+        textEl.textContent = msg;
+      } else {
+        loadingEl.textContent = msg;
+      }
+      loadingEl.hidden = false;
+    } else {
+      loadingEl.hidden = true;
+      if (textEl) {
+        textEl.textContent = '';
+      }
+    }
+  };
+
   UIManager.prototype.clearStageViews = function (options) {
     var opts = options || {};
     var preserveList = Array.isArray(opts.preserveViews) ? opts.preserveViews : [];
@@ -1947,6 +1970,8 @@
         preserveMap[String(preserveList[pi])] = true;
       }
     }
+
+    this.setStageLoadingState(false);
 
     var keepActive = Boolean(this._activeViewId && preserveMap[this._activeViewId]);
     if (!keepActive) {
@@ -3404,6 +3429,9 @@
     var opts = options || {};
     var prevId = this._activeViewId;
     this._activeViewId = viewId || '';
+    if (viewId) {
+      this.setStageLoadingState(false);
+    }
     this._transitionCounter += 1;
     var txId = this._transitionCounter;
 

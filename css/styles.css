@@ -1343,6 +1343,45 @@ body.oled-mirrored .stage-header {
   }
 }
 
+.stage-pinned-loading {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  padding: 1.25rem 0.25rem;
+  color: var(--text-muted);
+  font-size: 1.05rem;
+  letter-spacing: 0.01em;
+}
+
+.stage-pinned-loading[hidden],
+body.is-exploring .stage-pinned-loading {
+  display: none;
+}
+
+.stage-pinned-loading-dot {
+  width: 0.55rem;
+  height: 0.55rem;
+  border-radius: 999px;
+  background: var(--accent-primary);
+  opacity: 0.75;
+  flex: 0 0 auto;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .stage-pinned-loading-dot {
+    animation: stage-loading-pulse 1.8s ease-in-out infinite alternate;
+  }
+}
+
+@keyframes stage-loading-pulse {
+  from {
+    opacity: 0.3;
+  }
+  to {
+    opacity: 0.9;
+  }
+}
+
 .stage-footer {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;

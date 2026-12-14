@@ -51,6 +51,18 @@
   var STATIC_ALBUM_VIEW_IDS = { artist: true, album: true, 'artist-album': true, related: true };
   var EXPLORE_MAX_DEPTH = 3;
   var EXPLORE_IDLE_TIMEOUT_MS = 3 * 60 * 1000;
+  var PINNED_VIEW_HOLD_TIMEOUT_MS = 3000;
+  var VIEW_DISPLAY_LABELS = {
+    lyrics: 'Lyrics',
+    credits: 'Credits',
+    anecdotes: 'Stories',
+    album: 'Album',
+    tracklist: 'Tracklist',
+    artist: 'Artist',
+    gallery: 'Gallery',
+    related: 'Related',
+    'artist-album': 'Artist & Album'
+  };
 
   function resolveAlbumSessionCtor() {
     if (root.BluOSTV && root.BluOSTV.AlbumSession && root.BluOSTV.AlbumSession.AlbumSessionTracker) {
@@ -156,6 +168,10 @@
       userLockedShowcase: false,
       autoFallbackShowcase: false,
       cycleUserPaused: false,
+      pinnedViewId: '',
+      settledMetadataSections: Object.create(null),
+      pinnedHoldActive: false,
+      pinnedHoldExpired: false,
       manualOverrideUntil: 0,
       lastViewSwitchAt: Date.now(),
       lastAnecdoteSwitchAt: Date.now(),
@@ -218,6 +234,8 @@
     this.bluosController = null;
     this.renewalHandle = null;
     this._tickTimer = null;
+    this._pinnedHoldTimer = null;
+    this._pinnedHoldTimeoutMs = PINNED_VIEW_HOLD_TIMEOUT_MS;
     this._startupPruneTimer = null;
     this._metadataAbortController = null;
     this._exploreAbortController = null;
@@ -644,6 +662,7 @@
         this._metadataAbortController.abort();
         this._metadataAbortController = null;
       }
+      this._endPinnedViewHold(false);
       if (this.albumSessionTracker) {
         this.albumSessionTracker.reset('connection_changed');
         this._syncAlbumSessionUI();
@@ -672,6 +691,10 @@
       if ((prevApis.geminiApiKey !== nextApis.geminiApiKey || prevApis.geminiModel !== nextApis.geminiModel) &&
           this.metadataEngine && typeof this.metadataEngine.resetGeminiCooldown === 'function') {
         this.metadataEngine.resetGeminiCooldown();
+      }
+      if (this.state.pinnedViewId && !this._isPinnedViewEnabled(this.state.pinnedViewId)) {
+        this.state.pinnedViewId = '';
+        this._endPinnedViewHold(true);
       }
       if ((apisChanged || anyViewNewlyEnabled) && this.state.currentTrackKey && this.state.lastStatus) {
         this._onTrackChanged(this.state.currentTrackKey, this.state.lastStatus);
@@ -750,6 +773,9 @@
     }
     this.state.settings = Config.resetSettings();
     this.state.userLockedShowcase = false;
+    this.state.cycleUserPaused = false;
+    this.state.pinnedViewId = '';
+    this._endPinnedViewHold(false);
     this.state.lastStatus = null;
     this.state.currentTrackKey = '';
     this.state.trackFetchId += 1;
@@ -797,6 +823,7 @@
         userLockedShowcase: this.state.userLockedShowcase,
         autoFallbackShowcase: this.state.autoFallbackShowcase,
         cycleUserPaused: this.state.cycleUserPaused,
+        pinnedViewId: this.state.pinnedViewId,
         oledMirrored: this.state.oledMirrored,
         isScreensaverActive: this.state.isScreensaverActive,
         currentViewId: this.state.currentViewId,
@@ -997,6 +1024,9 @@
       return;
     }
     this.state.userLockedShowcase = !this.state.userLockedShowcase;
+    if (this.state.userLockedShowcase) {
+      this._endPinnedViewHold(false);
+    }
     if (this.state.userLockedShowcase && this.state.exploreTrail && this.state.exploreTrail.length > 0) {
       this.exitExploreToLive({ skipUi: false });
     }
@@ -1007,6 +1037,16 @@
     });
     this.state.lastViewSwitchAt = Date.now();
     this._updateEffectiveMode();
+    if (!this.state.userLockedShowcase && this.state.cycleUserPaused && this.state.pinnedViewId && !this.state.currentViewId) {
+      if (Array.isArray(this.state.availableViews) && this.state.availableViews.length > 0) {
+        this._syncAvailableViews(
+          this.state.availableViews,
+          Boolean(this.state.settledMetadataSections && this.state.settledMetadataSections._final)
+        );
+      } else if (this._isPinnedViewEnabled(this.state.pinnedViewId) && !this._isPinnedViewSettled(this.state.pinnedViewId)) {
+        this._startPinnedViewHold(this.state.trackFetchId);
+      }
+    }
   };
 
   AppController.prototype._abortExploreFetch = function () {
@@ -1160,6 +1200,10 @@
       return Promise.resolve(null);
     }
 
+    if (this.state.pinnedHoldActive) {
+      this._endPinnedViewHold(false);
+    }
+
     if (this.state.userLockedShowcase) {
       this.state.userLockedShowcase = false;
       this._persistSettingsPatch({ ui: { viewMode: 'cycling' } });
@@ -1254,11 +1298,178 @@
     this._refreshCycleStatusUI();
   };
 
+  AppController.prototype._getPinnedViewLabel = function (viewId) {
+    return VIEW_DISPLAY_LABELS[viewId] || '';
+  };
+
+  AppController.prototype._isPinnedViewEnabled = function (viewId) {
+    if (!viewId) {
+      return false;
+    }
+    var enabled = (this.state.settings && this.state.settings.ui && this.state.settings.ui.enabledViews) || {};
+    if (viewId === 'artist-album') {
+      return Boolean(enabled.artist !== false || enabled.album !== false);
+    }
+    return Boolean(enabled[viewId] !== false);
+  };
+
+  AppController.prototype._isPinnedViewSettled = function (viewId) {
+    if (!viewId || !this._isPinnedViewEnabled(viewId)) {
+      return true;
+    }
+    var settled = this.state.settledMetadataSections || {};
+    if (settled._final) {
+      return true;
+    }
+    if (viewId === 'lyrics') {
+      return Boolean(settled.lyrics);
+    }
+    if (viewId === 'credits') {
+      return Boolean(settled.credits);
+    }
+    if (viewId === 'anecdotes') {
+      return Boolean(settled.anecdotes);
+    }
+    if (viewId === 'artist') {
+      return Boolean(settled.artist);
+    }
+    if (viewId === 'album') {
+      return Boolean(settled.album);
+    }
+    if (viewId === 'artist-album') {
+      return Boolean(settled.artist && settled.album);
+    }
+    if (viewId === 'gallery') {
+      return Boolean(settled.gallery);
+    }
+    if (viewId === 'tracklist') {
+      return Boolean(settled.mbTracklist && settled.playlistQueue);
+    }
+    if (viewId === 'related') {
+      return Boolean(
+        settled.related &&
+        (settled.crossovers || (settled.credits && !(this.state.currentMetadata && this.state.currentMetadata.credits)))
+      );
+    }
+    return true;
+  };
+
+  AppController.prototype._findPinnedViewMatch = function (views, pinnedId, isFinal) {
+    if (!pinnedId || !Array.isArray(views) || views.length === 0) {
+      return '';
+    }
+    var hasArtistAlbum = false;
+    var hasArtist = false;
+    var hasAlbum = false;
+    for (var i = 0; i < views.length; i += 1) {
+      var id = views[i] && views[i].id;
+      if (id === pinnedId) {
+        return pinnedId;
+      }
+      if (id === 'artist-album') {
+        hasArtistAlbum = true;
+      } else if (id === 'artist') {
+        hasArtist = true;
+      } else if (id === 'album') {
+        hasAlbum = true;
+      }
+    }
+    if ((pinnedId === 'artist' || pinnedId === 'album') && hasArtistAlbum) {
+      return 'artist-album';
+    }
+    if (pinnedId === 'artist-album') {
+      var settled = this.state.settledMetadataSections || {};
+      if (isFinal || (settled.artist && settled.album)) {
+        if (hasAlbum) {
+          return 'album';
+        }
+        if (hasArtist) {
+          return 'artist';
+        }
+      }
+    }
+    return '';
+  };
+
+  AppController.prototype._clearPinnedHoldTimer = function () {
+    if (this._pinnedHoldTimer !== null) {
+      clearTimeout(this._pinnedHoldTimer);
+      this._pinnedHoldTimer = null;
+    }
+  };
+
+  AppController.prototype._endPinnedViewHold = function (markExpired) {
+    this._clearPinnedHoldTimer();
+    this.state.pinnedHoldActive = false;
+    if (markExpired) {
+      this.state.pinnedHoldExpired = true;
+    }
+    if (root.BluOSTV.UI && typeof root.BluOSTV.UI.setStageLoadingState === 'function') {
+      root.BluOSTV.UI.setStageLoadingState(false);
+    }
+  };
+
+  AppController.prototype._startPinnedViewHold = function (fetchId) {
+    if (
+      !this.state.cycleUserPaused ||
+      !this.state.pinnedViewId ||
+      !this._isPinnedViewEnabled(this.state.pinnedViewId) ||
+      this._isEffectiveShowcase()
+    ) {
+      return;
+    }
+    this._clearPinnedHoldTimer();
+    this.state.pinnedHoldActive = true;
+    this.state.pinnedHoldExpired = false;
+    if (root.BluOSTV.UI && typeof root.BluOSTV.UI.setStageLoadingState === 'function') {
+      root.BluOSTV.UI.setStageLoadingState(true, this._getPinnedViewLabel(this.state.pinnedViewId));
+    }
+    var holdMs = (typeof this._pinnedHoldTimeoutMs === 'number' && Number.isFinite(this._pinnedHoldTimeoutMs) && this._pinnedHoldTimeoutMs >= 0)
+      ? this._pinnedHoldTimeoutMs
+      : PINNED_VIEW_HOLD_TIMEOUT_MS;
+    var self = this;
+    this._pinnedHoldTimer = setTimeout(function () {
+      self._pinnedHoldTimer = null;
+      if (fetchId !== self.state.trackFetchId || !self.state.pinnedHoldActive) {
+        return;
+      }
+      self._endPinnedViewHold(true);
+      if (root.BluOSTV.DebugLogger && typeof root.BluOSTV.DebugLogger.logDecision === 'function') {
+        root.BluOSTV.DebugLogger.logDecision('views.pinned_hold', 'timeout_fallback', {
+          pinnedViewId: self.state.pinnedViewId,
+          availableViewIds: Array.isArray(self.state.availableViews)
+            ? self.state.availableViews.map(function (v) { return v.id; })
+            : []
+        });
+      }
+      if (Array.isArray(self.state.availableViews) && self.state.availableViews.length > 0) {
+        self._syncAvailableViews(
+          self.state.availableViews,
+          Boolean(self.state.settledMetadataSections && self.state.settledMetadataSections._final)
+        );
+      }
+    }, holdMs);
+    if (this._pinnedHoldTimer && typeof this._pinnedHoldTimer.unref === 'function') {
+      this._pinnedHoldTimer.unref();
+    }
+  };
+
   AppController.prototype.toggleUserCyclePause = function () {
     this.state.cycleUserPaused = !this.state.cycleUserPaused;
-    if (!this.state.cycleUserPaused) {
+    if (this.state.cycleUserPaused) {
+      this.state.pinnedViewId = this.state.currentViewId || '';
+    } else {
+      var wasHolding = Boolean(this.state.pinnedHoldActive);
+      this.state.pinnedViewId = '';
+      this._endPinnedViewHold(true);
       this.state.manualOverrideUntil = 0;
       this.state.lastViewSwitchAt = Date.now();
+      if (wasHolding && !this.state.currentViewId && Array.isArray(this.state.availableViews) && this.state.availableViews.length > 0) {
+        this._syncAvailableViews(
+          this.state.availableViews,
+          Boolean(this.state.settledMetadataSections && this.state.settledMetadataSections._final)
+        );
+      }
     }
     this._refreshCycleStatusUI();
   };
@@ -1301,6 +1512,12 @@
     }
 
     if (opts.manual) {
+      if (this.state.cycleUserPaused) {
+        this.state.pinnedViewId = found.id;
+        this._endPinnedViewHold(true);
+      } else if (this.state.pinnedHoldActive) {
+        this._endPinnedViewHold(true);
+      }
       var uiCfg = (this.state.settings && this.state.settings.ui) || {};
       var overrideSec = Number(uiCfg.manualOverrideResumeSeconds);
       if (!Number.isFinite(overrideSec) || overrideSec < 0) {
@@ -2035,6 +2252,10 @@
   /** Resets per-track cycle/whisper state, preserving album-level batches when staying on the same album. */
   AppController.prototype._resetTrackSessionState = function (trackKey, prev, nextAlbumActive, nextAlbumKey, continuingSameAlbumSession) {
     var DebugLogger = root.BluOSTV.DebugLogger;
+    this._clearPinnedHoldTimer();
+    this.state.settledMetadataSections = Object.create(null);
+    this.state.pinnedHoldActive = false;
+    this.state.pinnedHoldExpired = false;
     this.state.currentTrackKey = trackKey;
     this.state.trackFetchId += 1;
     var fetchId = this.state.trackFetchId;
@@ -2090,16 +2311,28 @@
     if (fetchId !== this.state.trackFetchId || !this.albumSessionTracker) {
       return;
     }
+    this.state.settledMetadataSections.playlistQueue = true;
     this.state.lastPlaylistQueue = playlist || null;
     this.albumSessionTracker.applyPlaylistQueue(playlist, status);
     this._syncAlbumSessionUI();
     this._ensureShowcaseWhispers();
     var creditsTitleChanged = this._syncCreditsDeltaPresentation(null, false);
     var tracklistAfterQueue = this._recomputeTracklistView(true);
+    var syncedInQueue = Boolean(tracklistAfterQueue);
     if (creditsTitleChanged && !tracklistAfterQueue && root.BluOSTV.Metadata && this.state.currentMetadata) {
       var qEnabledViews = this.state.settings && this.state.settings.ui && this.state.settings.ui.enabledViews;
       var qBuilt = root.BluOSTV.Metadata.buildAvailableViews(this.state.currentMetadata, qEnabledViews);
       this._syncAvailableViews(qBuilt.views, false);
+      syncedInQueue = true;
+    }
+    if (!syncedInQueue && this.state.pinnedHoldActive && this._isPinnedViewSettled(this.state.pinnedViewId)) {
+      this._endPinnedViewHold(true);
+      if (Array.isArray(this.state.availableViews) && this.state.availableViews.length > 0) {
+        this._syncAvailableViews(
+          this.state.availableViews,
+          Boolean(this.state.settledMetadataSections && this.state.settledMetadataSections._final)
+        );
+      }
     }
 
     var tracklistEnabledNow = !(this.state.settings && this.state.settings.ui && this.state.settings.ui.enabledViews && this.state.settings.ui.enabledViews.tracklist === false);
@@ -2287,8 +2520,22 @@
             wasActiveView: prev.prevViewId === 'gallery'
           });
         }
-        if ((prev.prevViewId === 'gallery' && hasPreservedGalleryView) || (prev.prevViewId === 'tracklist' && hasPreservedTracklistView)) {
-          this.state.currentViewId = prev.prevViewId;
+        var preserveGallery = Boolean(
+          hasPreservedGalleryView &&
+          (
+            (this.state.cycleUserPaused && this.state.pinnedViewId === 'gallery') ||
+            ((!this.state.cycleUserPaused || !this.state.pinnedViewId) && prev.prevViewId === 'gallery')
+          )
+        );
+        var preserveTracklist = Boolean(
+          hasPreservedTracklistView &&
+          (
+            (this.state.cycleUserPaused && this.state.pinnedViewId === 'tracklist') ||
+            ((!this.state.cycleUserPaused || !this.state.pinnedViewId) && prev.prevViewId === 'tracklist')
+          )
+        );
+        if (preserveGallery || preserveTracklist) {
+          this.state.currentViewId = preserveGallery ? 'gallery' : 'tracklist';
           this._syncAvailableViews(initialBuilt.views, false);
         } else {
           this.state.availableViews = initialBuilt.views;
@@ -2304,6 +2551,7 @@
     }
 
     if (!trackKey || !this.metadataEngine || !Metadata) {
+      this._endPinnedViewHold(false);
       this.state.autoFallbackShowcase = true;
       this._updateEffectiveMode();
       this._syncAdaptiveAccentColor();
@@ -2312,6 +2560,9 @@
 
     var isNonTrack = this._isNonTrackInputStatus(status);
     this.state.autoFallbackShowcase = isNonTrack;
+    if (isNonTrack) {
+      this._endPinnedViewHold(false);
+    }
     if (this.state.exploreTrail && this.state.exploreTrail.length > 0) {
       if (!trackKey || isNonTrack) {
         this.exitExploreToLive();
@@ -2334,7 +2585,35 @@
         signal: abortSignal
       })).then(function (playlist) {
         self._handlePlaylistQueueLoaded(playlist, status, fetchId, abortSignal);
-      }).catch(function () {});
+      }).catch(function () {
+        if (fetchId !== self.state.trackFetchId) {
+          return;
+        }
+        self.state.settledMetadataSections.playlistQueue = true;
+        if (self.state.pinnedHoldActive && self._isPinnedViewSettled(self.state.pinnedViewId)) {
+          self._endPinnedViewHold(true);
+          if (Array.isArray(self.state.availableViews) && self.state.availableViews.length > 0) {
+            self._syncAvailableViews(
+              self.state.availableViews,
+              Boolean(self.state.settledMetadataSections && self.state.settledMetadataSections._final)
+            );
+          }
+        }
+      });
+    } else {
+      this.state.settledMetadataSections.playlistQueue = true;
+    }
+
+    if (
+      !isNonTrack &&
+      this.state.cycleUserPaused &&
+      this.state.pinnedViewId &&
+      this._isPinnedViewEnabled(this.state.pinnedViewId) &&
+      !this._isEffectiveShowcase() &&
+      !this._findPinnedViewMatch(this.state.availableViews, this.state.pinnedViewId, false) &&
+      !this._isPinnedViewSettled(this.state.pinnedViewId)
+    ) {
+      this._startPinnedViewHold(fetchId);
     }
 
     this.metadataEngine.fetchAll(status, {
@@ -2366,12 +2645,16 @@
       if (fetchId !== self.state.trackFetchId) {
         return;
       }
+      self.state.settledMetadataSections._final = true;
+      self._endPinnedViewHold(true);
       if (DebugLogger && typeof DebugLogger.logError === 'function') {
         DebugLogger.logError('metadata.fetchAll', err);
       }
       if (self.state.availableViews.length === 0) {
         self.state.autoFallbackShowcase = true;
         self._updateEffectiveMode();
+      } else if (!self.state.currentViewId) {
+        self._syncAvailableViews(self.state.availableViews, true);
       }
     });
   };
@@ -2485,6 +2768,7 @@
       return;
     }
 
+    this.state.settledMetadataSections[sectionName] = true;
     this.state.currentMetadata[sectionName] = sectionValue;
     var activeSignal = this._metadataAbortController ? this._metadataAbortController.signal : null;
 
@@ -2549,6 +2833,7 @@
   AppController.prototype._applyFullMetadata = function (fullMetadata) {
     var UI = root.BluOSTV.UI;
     var Metadata = root.BluOSTV.Metadata;
+    this.state.settledMetadataSections._final = true;
     this.state.currentMetadata = fullMetadata;
     this.state.mbTracklistSettled = true;
 
@@ -2971,14 +3256,40 @@
       this.state.currentViewId = '';
       UI.renderStageNavigation([], '');
       if (isFinal) {
+        this._endPinnedViewHold(true);
         this.state.autoFallbackShowcase = true;
         this._updateEffectiveMode();
+      } else if (this.state.pinnedHoldActive && this._isPinnedViewSettled(this.state.pinnedViewId)) {
+        this._endPinnedViewHold(true);
       }
       return;
     }
 
     this.state.autoFallbackShowcase = false;
     this._updateEffectiveMode();
+
+    var hasPinned = Boolean(
+      this.state.cycleUserPaused &&
+      this.state.pinnedViewId &&
+      this._isPinnedViewEnabled(this.state.pinnedViewId)
+    );
+    var pinnedMatchId = hasPinned
+      ? this._findPinnedViewMatch(list, this.state.pinnedViewId, Boolean(isFinal))
+      : '';
+
+    if (hasPinned && !pinnedMatchId) {
+      var pinnedSettled = Boolean(isFinal || this._isPinnedViewSettled(this.state.pinnedViewId));
+      if (!pinnedSettled && !this.state.pinnedHoldExpired && !this.state.currentViewId && !this._isEffectiveShowcase()) {
+        if (!this.state.pinnedHoldActive) {
+          this._startPinnedViewHold(this.state.trackFetchId);
+        }
+        UI.renderStageNavigation(list, '');
+        return;
+      }
+      if (this.state.pinnedHoldActive) {
+        this._endPinnedViewHold(true);
+      }
+    }
 
     var keepCurrent = false;
     var hasConsolidated = false;
@@ -2993,43 +3304,69 @@
 
     var targetId = list[0].id;
     var promotedTrackUnique = false;
-    if (keepCurrent) {
-      targetId = this.state.currentViewId;
-    } else if (hasConsolidated && (this.state.currentViewId === 'artist' || this.state.currentViewId === 'album')) {
-      targetId = 'artist-album';
-    }
+    var pinnedRestored = false;
 
-    if (
-      this._isAlbumFollowupCycle() &&
-      !this.state.albumLandedOnTrackUnique &&
-      !this.state.manualOverrideUntil &&
-      (!this.state.currentViewId || STATIC_ALBUM_VIEW_IDS[targetId])
-    ) {
-      for (var ti = 0; ti < list.length; ti += 1) {
-        if (TRACK_UNIQUE_VIEW_IDS[list[ti].id]) {
-          if (targetId !== list[ti].id) {
-            promotedTrackUnique = true;
-          }
-          targetId = list[ti].id;
-          this.state.albumLandedOnTrackUnique = true;
-          if (root.BluOSTV.DebugLogger) {
-            root.BluOSTV.DebugLogger.logDecision('views.cycle', 'album_session_initial_view', {
-              targetId: targetId,
-              replacedViewId: this.state.currentViewId || '',
-              trackIndexInSession: this.albumSessionTracker.trackIndexInSession
-            });
-          }
-          break;
+    if (pinnedMatchId) {
+      if (this.state.pinnedHoldActive) {
+        this._endPinnedViewHold(false);
+      }
+      targetId = pinnedMatchId;
+      if (this.state.currentViewId !== pinnedMatchId) {
+        pinnedRestored = true;
+        if (root.BluOSTV.DebugLogger && typeof root.BluOSTV.DebugLogger.logDecision === 'function') {
+          root.BluOSTV.DebugLogger.logDecision('views.pinned', 'restored', {
+            pinnedViewId: this.state.pinnedViewId,
+            matchedViewId: pinnedMatchId,
+            replacedViewId: this.state.currentViewId || ''
+          });
         }
       }
-    } else if (TRACK_UNIQUE_VIEW_IDS[targetId]) {
-      this.state.albumLandedOnTrackUnique = true;
+      if (TRACK_UNIQUE_VIEW_IDS[targetId]) {
+        this.state.albumLandedOnTrackUnique = true;
+      }
+    } else {
+      if (keepCurrent) {
+        targetId = this.state.currentViewId;
+      } else if (hasConsolidated && (this.state.currentViewId === 'artist' || this.state.currentViewId === 'album')) {
+        targetId = 'artist-album';
+      }
+
+      if (
+        this._isAlbumFollowupCycle() &&
+        !this.state.albumLandedOnTrackUnique &&
+        !this.state.manualOverrideUntil &&
+        (!this.state.currentViewId || STATIC_ALBUM_VIEW_IDS[targetId])
+      ) {
+        for (var ti = 0; ti < list.length; ti += 1) {
+          if (TRACK_UNIQUE_VIEW_IDS[list[ti].id]) {
+            if (targetId !== list[ti].id) {
+              promotedTrackUnique = true;
+            }
+            targetId = list[ti].id;
+            this.state.albumLandedOnTrackUnique = true;
+            if (root.BluOSTV.DebugLogger) {
+              root.BluOSTV.DebugLogger.logDecision('views.cycle', 'album_session_initial_view', {
+                targetId: targetId,
+                replacedViewId: this.state.currentViewId || '',
+                trackIndexInSession: this.albumSessionTracker.trackIndexInSession
+              });
+            }
+            break;
+          }
+        }
+      } else if (TRACK_UNIQUE_VIEW_IDS[targetId]) {
+        this.state.albumLandedOnTrackUnique = true;
+      }
+    }
+
+    if (this.state.cycleUserPaused && !this.state.pinnedViewId && targetId) {
+      this.state.pinnedViewId = targetId;
     }
 
     UI.renderStageNavigation(list, targetId);
 
     var self = this;
-    if (!keepCurrent || !this.state.currentViewId || promotedTrackUnique) {
+    if (!keepCurrent || !this.state.currentViewId || promotedTrackUnique || pinnedRestored) {
       this.state.currentViewId = targetId;
       this.state.lastViewSwitchAt = Date.now();
       UI.switchStageView(targetId, {
@@ -3891,7 +4228,8 @@
       SHOWCASE_WINGS_PHOTO_COOLDOWN_MS: SHOWCASE_WINGS_PHOTO_COOLDOWN_MS,
       SHOWCASE_WHISPER_INITIAL_DELAY_MS: SHOWCASE_WHISPER_INITIAL_DELAY_MS,
       SHOWCASE_WHISPER_CYCLE_MS: SHOWCASE_WHISPER_CYCLE_MS,
-      SHOWCASE_WHISPER_VISIBLE_MS: SHOWCASE_WHISPER_VISIBLE_MS
+      SHOWCASE_WHISPER_VISIBLE_MS: SHOWCASE_WHISPER_VISIBLE_MS,
+      PINNED_VIEW_HOLD_TIMEOUT_MS: PINNED_VIEW_HOLD_TIMEOUT_MS
     };
   }
 })(typeof window !== 'undefined' ? window : globalThis);

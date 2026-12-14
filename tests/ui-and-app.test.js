@@ -389,7 +389,9 @@ test('UIManager: updates active/near lyric classes, clamps progress & ARIA, rend
     'btn-play-pause': createMockElement('button', 'btn-play-pause'),
     'play-pause-glyph': createMockElement('span', 'play-pause-glyph'),
     'volume-controls': createMockElement('div', 'volume-controls'),
-    'volume-value': createMockElement('span', 'volume-value')
+    'volume-value': createMockElement('span', 'volume-value'),
+    'stage-pinned-loading': createMockElement('div', 'stage-pinned-loading'),
+    'stage-pinned-loading-text': createMockElement('span', 'stage-pinned-loading-text')
   };
 
   await withMockDocument(elements, async () => {
@@ -514,6 +516,24 @@ test('UIManager: updates active/near lyric classes, clamps progress & ARIA, rend
     assert.equal(document.documentElement.classList.contains('is-showcase-dimmed'), false);
     uiMgr.switchStageView('credits', { immediate: false });
     assert.equal(viewTransitionCalls, 2);
+
+    // 6. Pinned loading hold indicator toggles visibility & text and clears on switchStageView/clearStageViews
+    elements['stage-pinned-loading'].hidden = true;
+    uiMgr.setStageLoadingState(true, 'Credits');
+    assert.equal(elements['stage-pinned-loading'].hidden, false);
+    assert.equal(elements['stage-pinned-loading-text'].textContent, 'Loading Credits\u2026');
+
+    uiMgr.switchStageView('credits', { immediate: true });
+    assert.equal(elements['stage-pinned-loading'].hidden, true);
+    assert.equal(elements['stage-pinned-loading-text'].textContent, '');
+
+    uiMgr.setStageLoadingState(true, '');
+    assert.equal(elements['stage-pinned-loading'].hidden, false);
+    assert.equal(elements['stage-pinned-loading-text'].textContent, 'Loading view\u2026');
+
+    uiMgr.clearStageViews();
+    assert.equal(elements['stage-pinned-loading'].hidden, true);
+    assert.equal(elements['stage-pinned-loading-text'].textContent, '');
   });
 });
 

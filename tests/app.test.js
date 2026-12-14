@@ -12118,6 +12118,488 @@ test('Gemini cache TTL degradation: uses 7d TTL when rich tasks fall back to fla
   assert.equal(lbStructuredWrites.find((w) => w.key.startsWith('related:v')).ttlDays, 30);
 });
 
+function createPinnedViewHarness() {
+  const { AppController } = require('../js/app.js');
+  const prevUI = globalThis.BluOSTV && globalThis.BluOSTV.UI;
+  const prevConfig = globalThis.BluOSTV && globalThis.BluOSTV.Config;
+  const prevMeta = globalThis.BluOSTV && globalThis.BluOSTV.Metadata;
+
+  const events = {
+    switchTo: [],
+    navRenders: [],
+    loadingStates: [],
+    cyclePausedCalls: []
+  };
+
+  globalThis.BluOSTV = globalThis.BluOSTV || {};
+  globalThis.BluOSTV.Config = Object.assign({}, Config, {
+    saveSettings: (patch) => Config.saveSettings(patch, createMemoryStorage())
+  });
+  globalThis.BluOSTV.Metadata = { buildAvailableViews };
+  globalThis.BluOSTV.UI = {
+    clearStageViews: () => { events.loadingStates.push({ loading: false, label: '', via: 'clear' }); },
+    clearShowcaseWings: () => {},
+    hideShowcaseWingWhisper: () => {},
+    renderNowPlaying: () => {},
+    renderAllViews: () => {},
+    renderStageNavigation: (views, activeId) => {
+      events.navRenders.push({
+        viewIds: Array.isArray(views) ? views.map((v) => v.id) : [],
+        activeId
+      });
+    },
+    switchStageView: (id, opts) => {
+      events.switchTo.push(id);
+      events.loadingStates.push({ loading: false, label: '', via: 'switch' });
+      if (opts && typeof opts.onAfterDomUpdate === 'function') {
+        opts.onAfterDomUpdate();
+      }
+    },
+    setStageLoadingState: (loading, label) => {
+      events.loadingStates.push({ loading: Boolean(loading), label: label || '', via: 'direct' });
+    },
+    setCyclePausedState: (paused) => {
+      events.cyclePausedCalls.push(Boolean(paused));
+    },
+    setShowcaseMode: () => {},
+    syncNowPlayingLayout: () => {},
+    setProgressPlayheadDot: () => {},
+    setAdaptiveAccentPalette: () => {},
+    updateProgress: () => {},
+    recenterActiveLyric: () => {},
+    updateActiveLyric: () => {},
+    renderAlbumSessionBadge: () => {}
+  };
+
+  const ctrl = new AppController();
+  ctrl.state.settings = Config.loadSettings(createMemoryStorage());
+
+  const restore = () => {
+    ctrl._clearPinnedHoldTimer();
+    globalThis.BluOSTV.UI = prevUI;
+    globalThis.BluOSTV.Config = prevConfig;
+    globalThis.BluOSTV.Metadata = prevMeta;
+  };
+
+  return { ctrl, events, restore };
+}
+
+test('AppController pinned view: pause captures view, manual switch updates pin, unpause clears pin, and pause label stays boolean', () => {
+  const { ctrl, events, restore } = createPinnedViewHarness();
+  try {
+    ctrl.state.availableViews = [
+      { id: 'lyrics', title: 'Lyrics', tabLabel: 'Lyrics', type: 'lyrics', data: {} },
+      { id: 'credits', title: 'Credits', tabLabel: 'Credits', type: 'credits', data: {} },
+      { id: 'artist', title: 'Artist', tabLabel: 'Artist', type: 'artist', data: {} }
+    ];
+    ctrl.state.currentViewId = 'lyrics';
+
+    // Pause captures currentViewId as pinnedViewId and keeps boolean pause indicator
+    ctrl.toggleUserCyclePause();
+    assert.equal(ctrl.state.cycleUserPaused, true);
+    assert.equal(ctrl.state.pinnedViewId, 'lyrics');
+    assert.deepEqual(events.cyclePausedCalls, [true]);
+
+    // Manual tab click while paused updates pinnedViewId
+    ctrl.selectViewById('credits', { manual: true });
+    assert.equal(ctrl.state.currentViewId, 'credits');
+    assert.equal(ctrl.state.pinnedViewId, 'credits');
+
+    // Manual remote stepView while paused also updates pinnedViewId
+    ctrl.stepView(1, { manual: true });
+    assert.equal(ctrl.state.currentViewId, 'artist');
+    assert.equal(ctrl.state.pinnedViewId, 'artist');
+
+    // Unpause clears pinnedViewId
+    ctrl.toggleUserCyclePause();
+    assert.equal(ctrl.state.cycleUserPaused, false);
+    assert.equal(ctrl.state.pinnedViewId, '');
+    assert.deepEqual(events.cyclePausedCalls.slice(-1), [false]);
+  } finally {
+    restore();
+  }
+});
+
+test('AppController pinned view: brief loading hold prevents flashing faster views when lyrics or credits load later', async () => {
+  const { ctrl, events, restore } = createPinnedViewHarness();
+  try {
+    const artistData = { name: 'The Harbor Quartet', bio: 'A detailed biography exceeding four hundred characters. '.repeat(12) };
+    const lyricsData = { synced: false, plainLyrics: 'Line one\nLine two', source: 'lrclib' };
+    const creditsData = { songwriting: [{ name: 'Alice', roles: ['Writer'] }], performers: [], production: [], other: [] };
+
+    // Track 1: paused on lyrics
+    ctrl.state.availableViews = [
+      { id: 'lyrics', title: 'Lyrics', tabLabel: 'Lyrics', type: 'lyrics', data: lyricsData },
+      { id: 'artist', title: 'Artist', tabLabel: 'Artist', type: 'artist', data: artistData }
+    ];
+    ctrl.state.currentViewId = 'lyrics';
+    ctrl.toggleUserCyclePause();
+    assert.equal(ctrl.state.pinnedViewId, 'lyrics');
+
+    let finishTrack2 = null;
+    let emitTrack2Section = null;
+    ctrl.metadataEngine = {
+      fetchAll: (_st, opts) => new Promise((resolve) => {
+        emitTrack2Section = opts.onSection;
+        finishTrack2 = resolve;
+      })
+    };
+
+    events.switchTo.length = 0;
+    events.loadingStates.length = 0;
+    events.navRenders.length = 0;
+
+    ctrl._onTrackChanged('track two::the harbor quartet::harbor nights', {
+      title: 'Track Two',
+      artist: 'The Harbor Quartet',
+      album: 'Harbor Nights'
+    });
+
+    assert.equal(ctrl.state.pinnedHoldActive, true);
+    assert.ok(events.loadingStates.some((s) => s.loading === true && s.label === 'Lyrics'));
+
+    // Faster artist section arrives first -> stage must stay in loading hold (no switch to artist)
+    emitTrack2Section('artist', artistData);
+    assert.equal(ctrl.state.currentViewId, '');
+    assert.deepEqual(events.switchTo, []);
+    assert.deepEqual(events.navRenders.slice(-1)[0], { viewIds: ['artist'], activeId: '' });
+
+    // Lyrics arrives -> hold ends and stage switches directly to lyrics
+    emitTrack2Section('lyrics', lyricsData);
+    assert.equal(ctrl.state.pinnedHoldActive, false);
+    assert.equal(ctrl.state.currentViewId, 'lyrics');
+    assert.deepEqual(events.switchTo, ['lyrics']);
+
+    finishTrack2({
+      track: { title: 'Track Two', artist: 'The Harbor Quartet', album: 'Harbor Nights' },
+      coverArt: { url: '', source: 'none' },
+      artist: artistData,
+      lyrics: lyricsData,
+      views: [
+        { id: 'lyrics', title: 'Lyrics', tabLabel: 'Lyrics', type: 'lyrics', data: lyricsData },
+        { id: 'artist', title: 'Artist', tabLabel: 'Artist', type: 'artist', data: artistData }
+      ],
+      shouldFallbackToShowcase: false
+    });
+    await new Promise((r) => setTimeout(r, 5));
+    assert.deepEqual(events.switchTo, ['lyrics']);
+
+    // Now test pinning a non-lyrics view (credits) across Track 3
+    emitTrack2Section('credits', creditsData);
+    ctrl.selectViewById('credits', { manual: true });
+    assert.equal(ctrl.state.pinnedViewId, 'credits');
+    events.switchTo.length = 0;
+    events.loadingStates.length = 0;
+
+    let finishTrack3 = null;
+    let emitTrack3Section = null;
+    ctrl.metadataEngine = {
+      fetchAll: (_st, opts) => new Promise((resolve) => {
+        emitTrack3Section = opts.onSection;
+        finishTrack3 = resolve;
+      })
+    };
+
+    ctrl._onTrackChanged('track three::the harbor quartet::harbor nights', {
+      title: 'Track Three',
+      artist: 'The Harbor Quartet',
+      album: 'Harbor Nights'
+    });
+    assert.ok(events.loadingStates.some((s) => s.loading === true && s.label === 'Credits'));
+
+    emitTrack3Section('artist', artistData);
+    assert.deepEqual(events.switchTo, [], 'must not flash artist while waiting for pinned credits');
+
+    emitTrack3Section('credits', creditsData);
+    assert.equal(ctrl.state.currentViewId, 'credits');
+    assert.deepEqual(events.switchTo, ['credits']);
+
+    finishTrack3({
+      track: { title: 'Track Three', artist: 'The Harbor Quartet', album: 'Harbor Nights' },
+      coverArt: { url: '', source: 'none' },
+      artist: artistData,
+      credits: creditsData,
+      views: [
+        { id: 'credits', title: 'Credits', tabLabel: 'Credits', type: 'credits', data: creditsData },
+        { id: 'artist', title: 'Artist', tabLabel: 'Artist', type: 'artist', data: artistData }
+      ],
+      shouldFallbackToShowcase: false
+    });
+    await new Promise((r) => setTimeout(r, 5));
+  } finally {
+    restore();
+  }
+});
+
+test('AppController pinned view: empty settlement falls back cleanly without losing pin and recovers on next track', async () => {
+  const { ctrl, events, restore } = createPinnedViewHarness();
+  try {
+    const artistData = { name: 'The Harbor Quartet', bio: 'A detailed biography exceeding four hundred characters. '.repeat(12) };
+    const lyricsData = { synced: false, plainLyrics: 'Verse one', source: 'lrclib' };
+
+    ctrl.state.availableViews = [
+      { id: 'lyrics', title: 'Lyrics', tabLabel: 'Lyrics', type: 'lyrics', data: lyricsData }
+    ];
+    ctrl.state.currentViewId = 'lyrics';
+    ctrl.toggleUserCyclePause();
+
+    let emitInstrumental = null;
+    let finishInstrumental = null;
+    ctrl.metadataEngine = {
+      fetchAll: (_st, opts) => new Promise((resolve) => {
+        emitInstrumental = opts.onSection;
+        finishInstrumental = resolve;
+      })
+    };
+
+    events.switchTo.length = 0;
+    ctrl._onTrackChanged('instrumental::the harbor quartet::harbor nights', {
+      title: 'Instrumental',
+      artist: 'The Harbor Quartet',
+      album: 'Harbor Nights'
+    });
+
+    // Artist arrives first -> still holding
+    emitInstrumental('artist', artistData);
+    assert.equal(ctrl.state.pinnedHoldActive, true);
+    assert.deepEqual(events.switchTo, []);
+
+    // Lyrics settles empty -> hold releases immediately and falls back to artist, keeping pinnedViewId === 'lyrics'
+    emitInstrumental('lyrics', { synced: false, lines: [], plainLyrics: '', source: 'none' });
+    assert.equal(ctrl.state.pinnedHoldActive, false);
+    assert.equal(ctrl.state.currentViewId, 'artist');
+    assert.equal(ctrl.state.pinnedViewId, 'lyrics', 'automatic fallback must preserve pinnedViewId');
+    assert.deepEqual(events.switchTo, ['artist']);
+
+    finishInstrumental({
+      track: { title: 'Instrumental', artist: 'The Harbor Quartet', album: 'Harbor Nights' },
+      coverArt: { url: '', source: 'none' },
+      artist: artistData,
+      lyrics: { synced: false, lines: [], plainLyrics: '', source: 'none' },
+      views: [{ id: 'artist', title: 'Artist', tabLabel: 'Artist', type: 'artist', data: artistData }],
+      shouldFallbackToShowcase: false
+    });
+    await new Promise((r) => setTimeout(r, 5));
+
+    // Track 3 has lyrics -> automatically recovers to lyrics
+    let emitTrack3 = null;
+    let finishTrack3 = null;
+    ctrl.metadataEngine = {
+      fetchAll: (_st, opts) => new Promise((resolve) => {
+        emitTrack3 = opts.onSection;
+        finishTrack3 = resolve;
+      })
+    };
+
+    events.switchTo.length = 0;
+    ctrl._onTrackChanged('vocal return::the harbor quartet::harbor nights', {
+      title: 'Vocal Return',
+      artist: 'The Harbor Quartet',
+      album: 'Harbor Nights'
+    });
+    emitTrack3('artist', artistData);
+    assert.deepEqual(events.switchTo, []);
+    emitTrack3('lyrics', lyricsData);
+    assert.equal(ctrl.state.currentViewId, 'lyrics');
+    assert.deepEqual(events.switchTo, ['lyrics']);
+
+    finishTrack3({
+      track: { title: 'Vocal Return', artist: 'The Harbor Quartet', album: 'Harbor Nights' },
+      coverArt: { url: '', source: 'none' },
+      artist: artistData,
+      lyrics: lyricsData,
+      views: [
+        { id: 'lyrics', title: 'Lyrics', tabLabel: 'Lyrics', type: 'lyrics', data: lyricsData },
+        { id: 'artist', title: 'Artist', tabLabel: 'Artist', type: 'artist', data: artistData }
+      ],
+      shouldFallbackToShowcase: false
+    });
+    await new Promise((r) => setTimeout(r, 5));
+  } finally {
+    restore();
+  }
+});
+
+test('AppController pinned view: grace timeout falls back, late arrival snaps back unless user manually overrode', async () => {
+  const { ctrl, events, restore } = createPinnedViewHarness();
+  try {
+    ctrl._pinnedHoldTimeoutMs = 25;
+    const artistData = { name: 'The Harbor Quartet', bio: 'A detailed biography exceeding four hundred characters. '.repeat(12) };
+    const lyricsData = { synced: false, plainLyrics: 'Late lyrics line', source: 'lrclib' };
+
+    ctrl.state.availableViews = [
+      { id: 'lyrics', title: 'Lyrics', tabLabel: 'Lyrics', type: 'lyrics', data: lyricsData }
+    ];
+    ctrl.state.currentViewId = 'lyrics';
+    ctrl.toggleUserCyclePause();
+
+    let emitTrackA = null;
+    let finishTrackA = null;
+    ctrl.metadataEngine = {
+      fetchAll: (_st, opts) => new Promise((resolve) => {
+        emitTrackA = opts.onSection;
+        finishTrackA = resolve;
+      })
+    };
+
+    events.switchTo.length = 0;
+    ctrl._onTrackChanged('slow lyrics::the harbor quartet::harbor nights', {
+      title: 'Slow Lyrics',
+      artist: 'The Harbor Quartet',
+      album: 'Harbor Nights'
+    });
+    emitTrackA('artist', artistData);
+    assert.equal(ctrl.state.pinnedHoldActive, true);
+    assert.deepEqual(events.switchTo, []);
+
+    // Wait for 25ms grace timeout to expire -> falls back to artist
+    await new Promise((r) => setTimeout(r, 55));
+    assert.equal(ctrl.state.pinnedHoldActive, false);
+    assert.equal(ctrl.state.pinnedHoldExpired, true);
+    assert.equal(ctrl.state.currentViewId, 'artist');
+    assert.equal(ctrl.state.pinnedViewId, 'lyrics');
+    assert.deepEqual(events.switchTo, ['artist']);
+
+    // Late lyrics arrives -> snaps back to lyrics automatically
+    emitTrackA('lyrics', lyricsData);
+    assert.equal(ctrl.state.currentViewId, 'lyrics');
+    assert.deepEqual(events.switchTo, ['artist', 'lyrics']);
+    finishTrackA({
+      track: { title: 'Slow Lyrics', artist: 'The Harbor Quartet', album: 'Harbor Nights' },
+      coverArt: { url: '', source: 'none' },
+      artist: artistData,
+      lyrics: lyricsData,
+      views: [
+        { id: 'lyrics', title: 'Lyrics', tabLabel: 'Lyrics', type: 'lyrics', data: lyricsData },
+        { id: 'artist', title: 'Artist', tabLabel: 'Artist', type: 'artist', data: artistData }
+      ],
+      shouldFallbackToShowcase: false
+    });
+    await new Promise((r) => setTimeout(r, 5));
+
+    // Now verify manual override during hold updates pin and prevents late arrival from yanking user away
+    let emitTrackB = null;
+    let finishTrackB = null;
+    ctrl.metadataEngine = {
+      fetchAll: (_st, opts) => new Promise((resolve) => {
+        emitTrackB = opts.onSection;
+        finishTrackB = resolve;
+      })
+    };
+    events.switchTo.length = 0;
+    ctrl._onTrackChanged('manual override::the harbor quartet::harbor nights', {
+      title: 'Manual Override',
+      artist: 'The Harbor Quartet',
+      album: 'Harbor Nights'
+    });
+    emitTrackB('artist', artistData);
+    assert.equal(ctrl.state.pinnedHoldActive, true);
+
+    // User clicks artist tab while holding
+    ctrl.selectViewById('artist', { manual: true });
+    assert.equal(ctrl.state.pinnedHoldActive, false);
+    assert.equal(ctrl.state.currentViewId, 'artist');
+    assert.equal(ctrl.state.pinnedViewId, 'artist');
+
+    // Late lyrics arrives -> must NOT yank away from artist
+    emitTrackB('lyrics', lyricsData);
+    assert.equal(ctrl.state.currentViewId, 'artist');
+    assert.deepEqual(events.switchTo, ['artist']);
+    finishTrackB({
+      track: { title: 'Manual Override', artist: 'The Harbor Quartet', album: 'Harbor Nights' },
+      coverArt: { url: '', source: 'none' },
+      artist: artistData,
+      lyrics: lyricsData,
+      views: [
+        { id: 'lyrics', title: 'Lyrics', tabLabel: 'Lyrics', type: 'lyrics', data: lyricsData },
+        { id: 'artist', title: 'Artist', tabLabel: 'Artist', type: 'artist', data: artistData }
+      ],
+      shouldFallbackToShowcase: false
+    });
+    await new Promise((r) => setTimeout(r, 5));
+  } finally {
+    restore();
+  }
+});
+
+test('AppController pinned view: handles artist-album consolidation and Album Mode track 2+ static pin', async () => {
+  const { ctrl, events, restore } = createPinnedViewHarness();
+  try {
+    const shortArtist = { name: 'Short Artist', bio: 'Brief bio.' };
+    const shortAlbum = { title: 'Short LP', description: 'Brief review.' };
+    const longArtist = { name: 'Long Artist', bio: 'Extended biography text. '.repeat(25) };
+    const lyricsData = { synced: false, plainLyrics: 'Some lyrics', source: 'lrclib' };
+
+    // Simulate active Album Mode on track 2+ where albumLandedOnTrackUnique normally promotes lyrics
+    ctrl.albumSessionTracker = {
+      active: true,
+      albumKey: 'short artist::short lp',
+      trackIndexInSession: 2,
+      onTrackChanged: () => {},
+      getSnapshot: () => ({ active: true, trackIndexInSession: 2 }),
+      getPromptContext: () => ({ active: true, trackIndexInSession: 2 }),
+      applyPlaylistQueue: () => {},
+      applyReleaseMetadata: () => {}
+    };
+
+    ctrl.state.availableViews = [
+      { id: 'lyrics', title: 'Lyrics', tabLabel: 'Lyrics', type: 'lyrics', data: lyricsData },
+      { id: 'artist', title: 'Artist', tabLabel: 'Artist', type: 'artist', data: longArtist }
+    ];
+    ctrl.state.currentViewId = 'artist';
+    ctrl.toggleUserCyclePause();
+    assert.equal(ctrl.state.pinnedViewId, 'artist');
+
+    let emitTrack2 = null;
+    let finishTrack2 = null;
+    ctrl.metadataEngine = {
+      fetchAll: (_st, opts) => new Promise((resolve) => {
+        emitTrack2 = opts.onSection;
+        finishTrack2 = resolve;
+      })
+    };
+
+    events.switchTo.length = 0;
+    ctrl._onTrackChanged('track 2::short artist::short lp', {
+      title: 'Track 2',
+      artist: 'Short Artist',
+      album: 'Short LP'
+    });
+
+    // Lyrics arrives first -> must hold for pinned artist, NOT promote lyrics via albumLandedOnTrackUnique
+    emitTrack2('lyrics', lyricsData);
+    assert.equal(ctrl.state.pinnedHoldActive, true);
+    assert.deepEqual(events.switchTo, []);
+
+    // Short album arrives first -> still holds for pinned 'artist'; then artist arrives -> consolidates into artist-album
+    emitTrack2('album', shortAlbum);
+    assert.equal(ctrl.state.pinnedHoldActive, true);
+    assert.deepEqual(events.switchTo, []);
+    emitTrack2('artist', shortArtist);
+    assert.equal(ctrl.state.pinnedHoldActive, false);
+    assert.equal(ctrl.state.currentViewId, 'artist-album');
+    assert.deepEqual(events.switchTo, ['artist-album']);
+
+    finishTrack2({
+      track: { title: 'Track 2', artist: 'Short Artist', album: 'Short LP' },
+      coverArt: { url: '', source: 'none' },
+      artist: shortArtist,
+      album: shortAlbum,
+      lyrics: lyricsData,
+      views: [
+        { id: 'lyrics', title: 'Lyrics', tabLabel: 'Lyrics', type: 'lyrics', data: lyricsData },
+        { id: 'artist-album', title: 'Overview', tabLabel: 'Artist & Album', type: 'consolidated', data: { artist: shortArtist, album: shortAlbum } }
+      ],
+      shouldFallbackToShowcase: false
+    });
+    await new Promise((r) => setTimeout(r, 5));
+    assert.equal(ctrl.state.currentViewId, 'artist-album');
+  } finally {
+    restore();
+  }
+});
+
+
 
 
 
