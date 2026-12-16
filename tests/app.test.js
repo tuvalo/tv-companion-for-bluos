@@ -12599,6 +12599,240 @@ test('AppController pinned view: handles artist-album consolidation and Album Mo
   }
 });
 
+test('Credits Delta Option 1 & Hybrid Filtering: filters business/marketing/distribution, keeps artwork calm, parses Hebrew tracklists/roles, and enforces structural baseline guards', () => {
+  const Metadata = require('../js/metadata.js');
+  const AlbumSession = require('../js/album-session.js');
+  const { CACHE_VERSIONS, isObsoleteCacheKey } = require('../js/metadata-utils.js');
+
+  // 1. Cache versions bumped so stale v7 credits and v1 baselines are pruned
+  assert.ok(CACHE_VERSIONS.credits >= 8);
+  assert.ok(CACHE_VERSIONS.albumCreditsBaseline >= 2);
+  assert.equal(isObsoleteCacheKey('credits:v7:ai:gemini-3.5-flash-lite::a::b::c'), true);
+  assert.equal(isObsoleteCacheKey('album:credits:baseline:v1::a::b::'), true);
+  assert.equal(isObsoleteCacheKey('credits:v8:ai:gemini-3.5-flash-lite::a::b::c'), false);
+  assert.equal(isObsoleteCacheKey('album:credits:baseline:v2::a::b::'), false);
+
+  // 2. Hybrid filtering + Hebrew infobox shorthand & vav-conjunction cleanup
+  const hebrewTrackWikitext = [
+    '{{סינגל',
+    '| מאת = [[אביתר בנאי]]',
+    '| אלבום = [[שיחות שלום]]',
+    '| כותב = [[אביתר בנאי]]',
+    '| מלחין = בנאי',
+    '| מפיק = [[תמיר מוסקט]]',
+    '| עיבוד = בנאי, מוסקט, [[איתמר ציגלר]], [[יוגב גלוסמן]] ו[[רועי חרמון]]',
+    '}}',
+    '== קרדיטים ==',
+    '* [[אביתר בנאי]] – מילים, לחן, שירה, קולות וגיטרה',
+    '* [[תמיר מוסקט]] – הפקה מוזיקלית, עיבוד, תופים, תכנותים, קלידים, סאמפלים, הקלטה ומיקס',
+    '* [[איתמר ציגלר]] – עיבוד, בס וקולות',
+    '* [[יוגב גלוסמן]] – עיבוד, עיבוד מיתרים, גיטרה חשמלית, כלי קשת וקולות',
+    '* רועי חרמון – עיבוד, וורליצר, סינתיסייזרים וקולות',
+    '* ליהו מלמד – טכנאי הקלטה',
+    '* ארן לביא – מאסטרינג',
+    '* מירה נאור – הפקה בפועל',
+    '* ערן שמואלי – איור',
+    '* סטודיו לי ותמר – עיצוב גרפי',
+    '* אורטל לביא – שיווק דיגיטלי',
+    '* [[נענע דיסק]] – הפצה דיגיטלית'
+  ].join('\n');
+
+  const parsedTrack = Metadata.parseWikipediaCredits(hebrewTrackWikitext, {
+    trackTitle: 'מעונה לעונה',
+    artistName: 'אביתר בנאי'
+  });
+  const trackCredits = parsedTrack.collector.toResult({ source: 'wikipedia', trackTitle: 'מעונה לעונה' });
+
+  // Shorthands & vav-conjunction split cleanly; no standalone בנאי / מוסקט / combined card
+  assert.deepEqual(trackCredits.songwriting.map((x) => x.name), ['אביתר בנאי']);
+  assert.equal(trackCredits.production.some((x) => x.name === 'בנאי' || x.name === 'מוסקט' || x.name.includes('גלוסמן ורועי')), false);
+  assert.equal(trackCredits.production.some((x) => x.name === 'יוגב גלוסמן'), true);
+  assert.equal(trackCredits.production.some((x) => x.name === 'רועי חרמון'), true);
+
+  // Distribution, marketing, executive producer filtered out completely; artwork stays in `other`
+  const allParsedNames = [].concat(
+    trackCredits.songwriting,
+    trackCredits.performers,
+    trackCredits.production,
+    trackCredits.other
+  ).map((x) => x.name);
+  assert.equal(allParsedNames.includes('מירה נאור'), false);
+  assert.equal(allParsedNames.includes('אורטל לביא'), false);
+  assert.equal(allParsedNames.includes('נענע דיסק'), false);
+  assert.deepEqual(trackCredits.other.map((x) => x.name), ['ערן שמואלי', 'סטודיו לי ותמר']);
+
+  // 3. Hebrew {{רשימת השמעה}} parses tracklist songwriters, while 1-person infobox-only album baseline is rejected
+  const hebrewAlbumWikitext = [
+    '{{אלבום',
+    '| שם = שיחות שלום',
+    '| מאת = [[אביתר בנאי]]',
+    '| הפקה = [[תמיר מוסקט]]',
+    '}}',
+    '==רשימת שירים==',
+    '{{רשימת השמעה',
+    '| שם1 = [[מעונה לעונה]]',
+    '| שם2 = חלל',
+    '| שם3 = הדרך',
+    '| מילים3 = [[אורי זוהר]]',
+    '| הכל נכתב = [[אביתר בנאי]]',
+    '}}'
+  ].join('\n');
+
+  const songFromList = Metadata.parseWikipediaCredits(hebrewAlbumWikitext, {
+    trackTitle: 'הדרך',
+    artistName: 'אביתר בנאי'
+  }).collector.toResult();
+  assert.deepEqual(songFromList.songwriting, [{ name: 'אורי זוהר', roles: ['Lyricist'] }]);
+  assert.equal(
+    Metadata.buildAlbumBaselineFromWikiPage(
+      { title: 'שיחות שלום', wikitext: hebrewAlbumWikitext },
+      ['מעונה לעונה', 'חלל', 'הדרך'],
+      { artist: 'אביתר בנאי', album: 'שיחות שלום' }
+    ),
+    null
+  );
+
+  // 4. Option 1 structural guard: 0-performer baseline triggers performerCoverageMismatch & keeps artwork calm
+  const mbZeroPerfBaseline = {
+    sourceType: 'musicbrainz_release',
+    perTrackSummary: ['חלל', 'הדרך', 'סוף'].map((t) => ({
+      trackTitle: t,
+      normTitle: t,
+      hasPerformers: false,
+      writerKeys: ['אביתר בנאי'],
+      nonWriterEntries: ['תמיר מוסקט', 'יוגב גלוסמן', 'רועי חרמון', 'איתמר ציגלר'].map((n) => ({
+        personKey: n,
+        roleKeys: ['arranger'],
+        families: ['arranger'],
+        trackScopedKeys: []
+      }))
+    }))
+  };
+  const tracker1 = new AlbumSession.AlbumSessionTracker();
+  tracker1.onTrackChanged({ title: 'מעונה לעונה', artist: 'אביתר בנאי', album: 'שיחות שלום', totlen: 214 }, 1000);
+  tracker1.applyAlbumCreditsBaseline({ artist: 'אביתר בנאי', album: 'שיחות שלום', bySource: { musicbrainz_release: mbZeroPerfBaseline } });
+  const mismatchDelta = tracker1.computeCreditsDelta('מעונה לעונה::אביתר בנאי::שיחות שלום', trackCredits);
+  assert.equal(mismatchDelta.performerCoverageMismatch, true);
+  assert.deepEqual(mismatchDelta.thisTrack, []);
+  assert.equal(mismatchDelta.coreLineup.some((x) => x.name === 'ערן שמואלי'), true);
+
+  // 5. Hebrew role-family matching + artwork calm even against a rich performer baseline
+  const richHebrewBaseline = {
+    sourceType: 'wikipedia_album',
+    perTrackSummary: ['חלל', 'הדרך', 'סוף'].map((t) => ({
+      trackTitle: t,
+      normTitle: t,
+      hasPerformers: true,
+      writerKeys: ['אביתר בנאי'],
+      nonWriterEntries: [
+        { personKey: 'אביתר בנאי', roleKeys: ['vocals', 'guitar'], families: ['vocals', 'guitar'], trackScopedKeys: [] },
+        { personKey: 'תמיר מוסקט', roleKeys: ['producer', 'drums', 'keyboards'], families: ['producer', 'drums', 'keyboards'], trackScopedKeys: [] },
+        { personKey: 'איתמר ציגלר', roleKeys: ['bass', 'vocals'], families: ['bass', 'vocals'], trackScopedKeys: [] }
+      ]
+    }))
+  };
+  const tracker2 = new AlbumSession.AlbumSessionTracker();
+  tracker2.onTrackChanged({ title: 'מעונה לעונה', artist: 'אביתר בנאי', album: 'שיחות שלום', totlen: 214 }, 1000);
+  tracker2.applyAlbumCreditsBaseline({ artist: 'אביתר בנאי', album: 'שיחות שלום', bySource: { wikipedia_album: richHebrewBaseline } });
+  const hebrewRoleDelta = tracker2.computeCreditsDelta('מעונה לעונה::אביתר בנאי::שיחות שלום', {
+    source: 'wikipedia',
+    trackTitle: 'מעונה לעונה',
+    songwriting: [{ name: 'אביתר בנאי', roles: ['מילים', 'לחן'] }],
+    performers: [
+      { name: 'אביתר בנאי', roles: ['שירה', 'קולות וגיטרה'] },
+      { name: 'תמיר מוסקט', roles: ['תופים', 'קלידים'] },
+      { name: 'איתמר ציגלר', roles: ['בס וקולות'] },
+      { name: 'אורח מיוחד', roles: ['צ\'לו'] }
+    ],
+    production: [{ name: 'תמיר מוסקט', roles: ['הפקה מוזיקלית', 'הקלטה ומיקס'] }],
+    other: [{ name: 'ערן שמואלי', roles: ['איור'] }]
+  });
+  assert.equal(hebrewRoleDelta.performerCoverageMismatch, false);
+  assert.deepEqual(hebrewRoleDelta.thisTrack.map((x) => x.name), ['אורח מיוחד']);
+  assert.equal(hebrewRoleDelta.coreLineup.some((x) => x.name === 'ערן שמואלי'), true);
+  assert.equal(hebrewRoleDelta.coreLineup.some((x) => x.name === 'איתמר ציגלר'), true);
+
+  // 6. Option 1 preserves real large guest/orchestral tracks when core >= 2 (e.g. A Thousand Shades / Isn't It A Pity),
+  //    while collapsing degenerate core <= 1 with > 6 un-matched cards
+  const richCoreBaseline = {
+    sourceType: 'musicbrainz_release',
+    perTrackSummary: ['Track 2', 'Track 3', 'Track 4'].map((t) => ({
+      trackTitle: t,
+      normTitle: t,
+      hasPerformers: true,
+      writerKeys: ['ozzy'],
+      nonWriterEntries: [
+        { personKey: 'core drums', roleKeys: ['drums'], families: ['drums'], trackScopedKeys: [] },
+        { personKey: 'core bass', roleKeys: ['bass'], families: ['bass'], trackScopedKeys: [] },
+        { personKey: 'core guitar', roleKeys: ['guitar'], families: ['guitar'], trackScopedKeys: [] },
+        { personKey: 'core prod', roleKeys: ['producer'], families: ['producer'], trackScopedKeys: [] }
+      ]
+    }))
+  };
+  const tracker3 = new AlbumSession.AlbumSessionTracker();
+  tracker3.onTrackChanged({ title: 'Big Orchestral (feat. Guest Hero)', artist: 'Ozzy', album: 'LP', totlen: 260 }, 1000);
+  tracker3.applyAlbumCreditsBaseline({ artist: 'Ozzy', album: 'LP', bySource: { musicbrainz_release: richCoreBaseline } });
+  const largeValidDelta = tracker3.computeCreditsDelta('big orchestral (feat. guest hero)::ozzy::lp', {
+    source: 'musicbrainz',
+    trackTitle: 'Big Orchestral (feat. Guest Hero)',
+    songwriting: [{ name: 'Ozzy', roles: ['Writer'] }],
+    performers: [
+      { name: 'Core Drums', roles: ['Drums'] },
+      { name: 'Core Bass', roles: ['Bass'] },
+      { name: 'Core Guitar', roles: ['Guitar'] },
+      { name: 'Guest Hero', roles: ['Guitar'] },
+      { name: 'Violin 1', roles: ['Violin'] },
+      { name: 'Violin 2', roles: ['Violin'] },
+      { name: 'Violin 3', roles: ['Violin'] },
+      { name: 'Viola 1', roles: ['Viola'] },
+      { name: 'Cello 1', roles: ['Cello'] },
+      { name: 'Cello 2', roles: ['Cello'] },
+      { name: 'Cello 3', roles: ['Cello'] }
+    ],
+    production: [{ name: 'Core Prod', roles: ['Producer'] }],
+    other: []
+  });
+  assert.equal(largeValidDelta.coreLineup.length, 4);
+  assert.equal(largeValidDelta.thisTrack.length, 8);
+  assert.equal(largeValidDelta.thisTrack.some((x) => x.name === 'Guest Hero' && x.isFeaturedInTitle), true);
+
+  // Degenerate core === 1 with > 6 non-core cards collapses to calm coreLineup
+  const oneCoreBaseline = {
+    sourceType: 'wikipedia_album',
+    perTrackSummary: ['Track 2', 'Track 3', 'Track 4'].map((t) => ({
+      trackTitle: t,
+      normTitle: t,
+      hasPerformers: true,
+      writerKeys: ['singer'],
+      nonWriterEntries: [
+        { personKey: 'only core', roleKeys: ['drums'], families: ['drums'], trackScopedKeys: [] }
+      ]
+    }))
+  };
+  const tracker4 = new AlbumSession.AlbumSessionTracker();
+  tracker4.onTrackChanged({ title: 'Track 1', artist: 'Singer', album: 'LP', totlen: 200 }, 1000);
+  tracker4.applyAlbumCreditsBaseline({ artist: 'Singer', album: 'LP', bySource: { wikipedia_album: oneCoreBaseline } });
+  const collapsedDelta = tracker4.computeCreditsDelta('track 1::singer::lp', {
+    source: 'wikipedia',
+    trackTitle: 'Track 1',
+    songwriting: [{ name: 'Singer', roles: ['Writer'] }],
+    performers: [
+      { name: 'Only Core', roles: ['Drums'] },
+      { name: 'P1', roles: ['Guitar'] },
+      { name: 'P2', roles: ['Bass'] },
+      { name: 'P3', roles: ['Piano'] },
+      { name: 'P4', roles: ['Organ'] },
+      { name: 'P5', roles: ['Violin'] },
+      { name: 'P6', roles: ['Cello'] },
+      { name: 'P7', roles: ['Trumpet'] }
+    ],
+    production: [],
+    other: []
+  });
+  assert.deepEqual(collapsedDelta.thisTrack, []);
+  assert.equal(collapsedDelta.coreLineup.length, 8);
+});
+
 
 
 

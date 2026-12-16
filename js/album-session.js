@@ -1254,22 +1254,36 @@
   var COMPOUND_ROLE_ADJECTIVE_TAIL_RE = /\b(?:acoustic|electric|lead|backing|background|harmony|rhythm|solo|additional|classical|steel|upright|double|fretless|grand|tenor|alto|baritone|soprano|\d+[\s-]*string)$/i;
 
   var ROLE_FAMILY_RULES = [
-    { re: /\b(?:bass\s+guitar|electric\s+bass|upright\s+bass|double\s+bass|fretless\s+bass|acoustic\s+bass|synth\s+bass|bass)\b/i, canonical: 'bass', family: 'bass' },
-    { re: /\b(?:drum\s+kit|drum\s+programming|electronic\s+drums|drums?)\b/i, canonical: 'drums', family: 'drums' },
-    { re: /\b(?:percussion|tambourine|shaker|congas?|bongos?|maracas|timpani|vibraslap)\b/i, canonical: 'percussion', family: 'percussion' },
-    { re: /\b(?:lead\s+vocals?|backing\s+vocals?|background\s+vocals?|harmony\s+vocals?|vocals?|vocalist|singing|singer|voice)\b/i, canonical: 'vocals', family: 'vocals' },
-    { re: /\b(?:lead\s+guitar|rhythm\s+guitar|electric\s+guitar|acoustic\s+guitar|(?:\d+[\s-]*string\s+)?guitar|slide\s+guitar|guitars?|guitarist)\b/i, canonical: 'guitar', family: 'guitar' },
-    { re: /\b(?:piano|grand\s+piano|electric\s+piano|rhodes|wurlitzer|organ|hammond|synthesizer|synth|keyboards?|keys|mellotron|harpsichord|clavinet)\b/i, canonical: 'keyboards', family: 'keyboards' },
-    { re: /\b(?:saxophone|sax|tenor\s+sax|alto\s+sax|baritone\s+sax|soprano\s+sax)\b/i, canonical: 'saxophone', family: 'wind' },
-    { re: /\b(?:trumpet|trombone|french\s+horn|flugelhorn|cornet|tuba|brass|horns?)\b/i, canonical: 'brass', family: 'brass' },
-    { re: /\b(?:flute|clarinet|oboe|bassoon|recorder|woodwind)\b/i, canonical: 'woodwind', family: 'wind' },
-    { re: /\b(?:violin|viola|cello|strings?|string\s+section|fiddle)\b/i, canonical: 'strings', family: 'strings' },
-    { re: /\b(?:record\s+producer|executive\s+producer|co-?producer|produced\s+by|producer|production)\b/i, canonical: 'producer', family: 'producer' },
-    { re: /\b(?:string\s+arrangement|horn\s+arrangement|orchestral\s+arrangement|arranger|arranged\s+by|orchestrator|conductor)\b/i, canonical: 'arranger', family: 'arranger' },
-    { re: /\b(?:mixing\s+engineer|re-?recording\s+mixer|mixing)\b/i, canonical: 'mixing', family: 'engineering' },
-    { re: /\b(?:mastering\s+engineer|mastering)\b/i, canonical: 'mastering', family: 'engineering' },
-    { re: /\b(?:recording\s+engineer|audio\s+engineer|sound\s+engineer|assistant\s+engineer|engineer)\b/i, canonical: 'engineer', family: 'engineering' }
+    { re: /(?:\b(?:bass\s+guitar|electric\s+bass|upright\s+bass|double\s+bass|fretless\s+bass|acoustic\s+bass|synth\s+bass|bass)\b|(?:^|[\s,;/()\-])(?:\u05D1\u05E1|\u05D2\u05D9\u05D8\u05E8\u05EA\s+\u05D1\u05E1)(?=$|[\s,;/()\-]))/i, canonical: 'bass', family: 'bass' },
+    { re: /\b(?:drum\s+kit|drum\s+programming|electronic\s+drums|drums?)\b|\u05EA\u05D5\u05E4\u05D9\u05DD/i, canonical: 'drums', family: 'drums' },
+    { re: /\b(?:percussion|tambourine|shaker|congas?|bongos?|maracas|timpani|vibraslap)\b|\u05DB\u05DC\u05D9\s+\u05D4\u05E7\u05E9\u05D4/i, canonical: 'percussion', family: 'percussion' },
+    { re: /\b(?:lead\s+vocals?|backing\s+vocals?|background\s+vocals?|harmony\s+vocals?|vocals?|vocalist|singing|singer|voice)\b|\u05E9\u05D9\u05E8\u05D4|\u05E7\u05D5\u05DC\u05D5\u05EA|\u05D6\u05DE\u05E8/i, canonical: 'vocals', family: 'vocals' },
+    { re: /\b(?:lead\s+guitar|rhythm\s+guitar|electric\s+guitar|acoustic\s+guitar|(?:\d+[\s-]*string\s+)?guitar|slide\s+guitar|guitars?|guitarist)\b|\u05D2\u05D9\u05D8\u05E8\u05D4|\u05D2\u05D9\u05D8\u05E8\u05D5\u05EA/i, canonical: 'guitar', family: 'guitar' },
+    { re: /\b(?:piano|grand\s+piano|electric\s+piano|rhodes|wurlitzer|organ|hammond|synthesizer|synth|keyboards?|keys|mellotron|harpsichord|clavinet)\b|\u05E4\u05E1\u05E0\u05EA\u05E8|\u05E7\u05DC\u05D9\u05D3\u05D9\u05DD|\u05E1\u05D9\u05E0\u05EA\u05D9\u05E1\u05D9\u05D9\u05D6\u05E8|\u05D5\u05D5\u05E8\u05DC\u05D9\u05E6\u05E8/i, canonical: 'keyboards', family: 'keyboards' },
+    { re: /\b(?:saxophone|sax|tenor\s+sax|alto\s+sax|baritone\s+sax|soprano\s+sax)\b|\u05E1\u05E7\u05E1\u05D5\u05E4\u05D5\u05DF/i, canonical: 'saxophone', family: 'wind' },
+    { re: /\b(?:trumpet|trombone|french\s+horn|flugelhorn|cornet|tuba|brass|horns?)\b|\u05D7\u05E6\u05D5\u05E6\u05E8\u05D4|\u05D8\u05E8\u05D5\u05DE\u05D1\u05D5\u05DF|\u05DB\u05DC\u05D9\s+\u05E0\u05E9\u05D9\u05E4\u05D4/i, canonical: 'brass', family: 'brass' },
+    { re: /\b(?:flute|clarinet|oboe|bassoon|recorder|woodwind)\b|\u05D7\u05DC\u05D9\u05DC|\u05E7\u05DC\u05E8\u05D9\u05E0\u05D8/i, canonical: 'woodwind', family: 'wind' },
+    { re: /\b(?:record\s+producer|executive\s+producer|co-?producer|produced\s+by|producer|production)\b|\u05DE\u05E4\u05D9\u05E7|\u05D4\u05E4\u05E7\u05D4\s+\u05DE\u05D5\u05D6\u05D9\u05E7\u05DC\u05D9\u05EA/i, canonical: 'producer', family: 'producer' },
+    { re: /\b(?:string\s+arrangement|horn\s+arrangement|orchestral\s+arrangement|arranger|arranged\s+by|orchestrator|conductor)\b|\u05E2\u05D9\u05D1\u05D5\u05D3|\u05DE\u05E2\u05D1\u05D3/i, canonical: 'arranger', family: 'arranger' },
+    { re: /\b(?:violin|viola|cello|strings?|string\s+section|fiddle)\b|\u05DB\u05DC\u05D9\s+\u05E7\u05E9\u05EA|\u05DE\u05D9\u05EA\u05E8\u05D9\u05DD|\u05DB\u05D9\u05E0\u05D5\u05E8|\u05E6'\u05DC\u05D5|\u05D5\u05D9\u05D5\u05DC\u05D4/i, canonical: 'strings', family: 'strings' },
+    { re: /\b(?:mixing\s+engineer|re-?recording\s+mixer|mixing)\b|\u05DE\u05D9\u05E7\u05E1/i, canonical: 'mixing', family: 'engineering' },
+    { re: /\b(?:mastering\s+engineer|mastering)\b|\u05DE\u05D0\u05E1\u05D8\u05E8\u05D9\u05E0\u05D2/i, canonical: 'mastering', family: 'engineering' },
+    { re: /\b(?:recording\s+engineer|audio\s+engineer|sound\s+engineer|assistant\s+engineer|engineer)\b|\u05D8\u05DB\u05E0\u05D0\u05D9|\u05D4\u05E7\u05DC\u05D8\u05D4/i, canonical: 'engineer', family: 'engineering' }
   ];
+
+  var PERFORMER_FAMILIES = {
+    vocals: true,
+    guitar: true,
+    bass: true,
+    drums: true,
+    percussion: true,
+    keyboards: true,
+    strings: true,
+    brass: true,
+    wind: true
+  };
+
+  var ARTWORK_CREDIT_ROLE_RE = /\b(?:art\s+direction|art\s+director|artwork|cover\s+art|cover\s+design|cover|graphic\s+design|design|designer|illustration|illustrator|layout|packaging|photography|photographer|photo|sleeve\s+design|sleeve|typography|visuals?)\b|\u05D0\u05D9\u05D5\u05E8|\u05DE\u05D0\u05D9\u05D9\u05E8|\u05E2\u05D9\u05E6\u05D5\u05D1(?:\s+(?:\u05D2\u05E8\u05E4\u05D9|\u05E2\u05D8\u05D9\u05E4\u05D4))?|\u05DE\u05E2\u05E6\u05D1\u05EA?|\u05E6\u05D9\u05DC\u05D5\u05DD|\u05E6\u05DC\u05DD|\u05E2\u05D8\u05D9\u05E4\u05D4|\u05D2\u05E8\u05E4\u05D9\u05E7\u05D4/i;
 
   /**
    * Splits compound role strings outside parentheses/brackets into distinct role phrases
@@ -1357,14 +1371,29 @@
     }
     var out = [];
     var seen = Object.create(null);
-    for (var i = 0; i < parts.length; i += 1) {
-      var info = canonicalizeRoleFamily(parts[i]);
-      if (!info.canonical) continue;
+    function pushInfo(info) {
+      if (!info || !info.canonical) return;
       var k = info.canonical + '::' + info.family;
       if (!seen[k]) {
         seen[k] = true;
         out.push(info);
       }
+    }
+    for (var i = 0; i < parts.length; i += 1) {
+      var cleaned = trimStr(String(parts[i] || '').replace(/\([^)]*\)/g, ' ').replace(/\s+/g, ' '));
+      if (cleaned && /\s+\u05D5[^\s]+/.test(cleaned)) {
+        var matchedAnyRule = false;
+        for (var ri = 0; ri < ROLE_FAMILY_RULES.length; ri += 1) {
+          if (ROLE_FAMILY_RULES[ri].re.test(cleaned)) {
+            matchedAnyRule = true;
+            pushInfo({ canonical: ROLE_FAMILY_RULES[ri].canonical, family: ROLE_FAMILY_RULES[ri].family });
+          }
+        }
+        if (matchedAnyRule) {
+          continue;
+        }
+      }
+      pushInfo(canonicalizeRoleFamily(parts[i]));
     }
     return out;
   }
@@ -1446,6 +1475,7 @@
     return {
       trackTitle: trimStr(trackTitle),
       normTitle: normalizeComparisonTokens(trackTitle),
+      hasPerformers: Boolean(Array.isArray(data.performers) && data.performers.length > 0),
       writerKeys: writerKeys,
       nonWriterEntries: entries.map(function (p) {
         return {
@@ -1639,6 +1669,7 @@
       tracker.seenCreditsTracks.push({
         trackKey: key,
         normTitle: currentNormTitle || currentSummary.normTitle,
+        hasPerformers: currentSummary.hasPerformers,
         writerKeys: currentSummary.writerKeys,
         nonWriterEntries: currentSummary.nonWriterEntries
       });
@@ -1751,11 +1782,31 @@
     return coreMatchedPeople >= 2 && (corePeopleMissingRoleMatch / coreMatchedPeople) > 0.6;
   }
 
+  function comparisonTracksHavePerformers(comparisonTracks) {
+    for (var i = 0; i < comparisonTracks.length; i += 1) {
+      var peer = comparisonTracks[i];
+      if (!peer) continue;
+      if (peer.hasPerformers === true) {
+        return true;
+      }
+      var nwList = Array.isArray(peer.nonWriterEntries) ? peer.nonWriterEntries : [];
+      for (var j = 0; j < nwList.length; j += 1) {
+        var fams = nwList[j] && Array.isArray(nwList[j].families) ? nwList[j].families : [];
+        for (var k = 0; k < fams.length; k += 1) {
+          if (PERFORMER_FAMILIES[fams[k]]) {
+            return true;
+          }
+        }
+      }
+    }
+    return false;
+  }
+
   /**
    * Partitions normalized credits into `writtenBy`, `thisTrack` (track-scoped
    * or featured guests), and `coreLineup` (recurring album personnel).
    */
-  function partitionDeltaCredits(inputs, freq, peerCount, coreThreshold, mismatchSafetyTriggered) {
+  function partitionDeltaCredits(inputs, freq, peerCount, coreThreshold, mismatchSafetyTriggered, performerCoverageMismatch) {
     var writtenBy = [];
     var thisTrack = [];
     var coreLineup = [];
@@ -1793,7 +1844,11 @@
           uniqueRoles.push(rInfo.text);
           continue;
         }
-        if (peerCount === 0) {
+        if (ARTWORK_CREDIT_ROLE_RE.test(rInfo.text)) {
+          coreRoles.push(rInfo.text);
+          continue;
+        }
+        if (peerCount === 0 || performerCoverageMismatch) {
           coreRoles.push(rInfo.text);
           continue;
         }
@@ -1845,12 +1900,28 @@
       }
     }
 
-    // Cap non-writing delta overflow if all personnel happen to be un-matched guests
-    if (thisTrack.length > 6 && coreLineup.length === 0) {
-      coreLineup = inputs.nonWriterEntries.map(function (p) {
-        return { name: p.name, roles: p.roles.map(function (r) { return r.text; }), category: p.category };
-      });
-      thisTrack = [];
+    // Cap non-writing delta overflow when core overlap is degenerate (<= 1 person)
+    if (thisTrack.length > 6 && coreLineup.length <= 1) {
+      var keptFeatured = [];
+      var featuredByPersonKey = Object.create(null);
+      for (var fi = 0; fi < thisTrack.length; fi += 1) {
+        if (thisTrack[fi] && thisTrack[fi].isFeaturedInTitle) {
+          keptFeatured.push(thisTrack[fi]);
+          featuredByPersonKey[normalizeComparisonTokens(thisTrack[fi].name)] = true;
+        }
+      }
+      coreLineup = [];
+      for (var nwi = 0; nwi < inputs.nonWriterEntries.length; nwi += 1) {
+        var nwEntry = inputs.nonWriterEntries[nwi];
+        if (featuredByPersonKey[nwEntry.personKey]) {
+          continue;
+        }
+        var mergedRoles = nwEntry.roles.map(function (r) { return r.text; });
+        if (mergedRoles.length > 0) {
+          coreLineup.push({ name: nwEntry.name, roles: mergedRoles, category: nwEntry.category });
+        }
+      }
+      thisTrack = keptFeatured;
     }
 
     return {
@@ -1887,12 +1958,19 @@
       peerCount,
       coreThreshold
     );
+    var currentPerformerCount = Array.isArray(credits.performers) ? credits.performers.length : 0;
+    var performerCoverageMismatch = Boolean(
+      peerCount > 0 &&
+      currentPerformerCount >= 2 &&
+      !comparisonTracksHavePerformers(peerInfo.comparisonTracks)
+    );
     var partitioned = partitionDeltaCredits(
       inputs,
       freq,
       peerCount,
       coreThreshold,
-      mismatchSafetyTriggered
+      mismatchSafetyTriggered,
+      performerCoverageMismatch
     );
 
     var baselineMode = peerInfo.selectedProfile
@@ -1920,6 +1998,7 @@
       baselineMode: baselineMode,
       baselineSourceUsed: peerInfo.selectedSourceKey,
       mismatchSafetyTriggered: mismatchSafetyTriggered,
+      performerCoverageMismatch: performerCoverageMismatch,
       isAlbumContext: isAlbumContext,
       coreGroupTitle: coreGroupTitle,
       writtenBy: partitioned.writtenBy,
@@ -1936,6 +2015,7 @@
         baselineSourceUsed: peerInfo.selectedSourceKey,
         peerTracksCount: peerCount,
         mismatchSafetyTriggered: mismatchSafetyTriggered,
+        performerCoverageMismatch: performerCoverageMismatch,
         priorTracksCount: peerCount,
         writtenByCount: partitioned.writtenBy.length,
         thisTrackCount: partitioned.thisTrack.length,

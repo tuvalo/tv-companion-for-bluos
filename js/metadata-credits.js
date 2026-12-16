@@ -67,6 +67,17 @@
     return s.replace(/\b([a-z])/g, function (m) { return m.toUpperCase(); });
   }
 
+  var EXCLUDED_BUSINESS_CREDIT_RE = /\b(?:digital\s+distribution|distribution|distributor|digital\s+marketing|marketing|publicity|public\s+relations|promotion|promotional|executive\s+producer|executive\s+production|co-?executive\s+producer|artist\s+management|management|manager|a\s*&\s*r|legal|business\s+affairs|licensing|booking|publishing|publisher|liner\s+notes|record\s+label)\b|^label$/i;
+  var EXCLUDED_BUSINESS_HE_RE = /\u05D4\u05E4\u05E6\u05D4(?:\s+\u05D3\u05D9\u05D2\u05D9\u05D8\u05DC\u05D9\u05EA)?|\u05E9\u05D9\u05D5\u05D5\u05E7(?:\s+\u05D3\u05D9\u05D2\u05D9\u05D8\u05DC\u05D9)?|\u05D9\u05D7\u05E1\u05D9\s+\u05E6\u05D9\u05D1\u05D5\u05E8|\u05D9\u05D7"\u05E6|\u05D4\u05E4\u05E7\u05D4\s+\u05D1\u05E4\u05D5\u05E2\u05DC|\u05DE\u05E4\u05D9\u05E7\u05D4?\s+\u05D1\u05E4\u05D5\u05E2\u05DC|\u05D7\u05D1\u05E8\u05EA\s+\u05EA\u05E7\u05DC\u05D9\u05D8\u05D9\u05DD|\u05D9\u05D9\u05E6\u05D5\u05D2|\u05E0\u05D9\u05D4\u05D5\u05DC(?:\s+(?:\u05D0\u05D9\u05E9\u05D9|\u05D4\u05E4\u05E7\u05D4|\u05E4\u05E8\u05D5\u05D9\u05E7\u05D8|\u05E9\u05D9\u05D5\u05D5\u05E7|\u05DE\u05D3\u05D9\u05D4))?(?!\s+(?:\u05DE\u05D5\u05D6\u05D9\u05E7\u05DC\u05D9|\u05D0\u05D5\u05DE\u05E0\u05D5\u05EA\u05D9|\u05D0\u05DE\u05E0\u05D5\u05EA\u05D9))/;
+
+  function isExcludedBusinessCreditRole(roleText) {
+    var clean = trimStr(roleText).replace(/\([^)]*\)/g, ' ').replace(/\s+/g, ' ').trim();
+    if (!clean) {
+      return false;
+    }
+    return EXCLUDED_BUSINESS_CREDIT_RE.test(clean) || EXCLUDED_BUSINESS_HE_RE.test(clean);
+  }
+
   function classifyCreditCategory(roleText) {
     var lower = String(roleText || '').toLowerCase();
     if (/\b(composer|lyricist|writer|songwriter|librettist|translator|adaptor|lyrics|words)\b/.test(lower) ||
@@ -78,7 +89,7 @@
       return 'production';
     }
     if (/\b(instrument|vocal|vocals|singing|singer|performer|soloist|orchestra|choir|chorus|guitar|guitars|bass|drum|drums|piano|keyboard|keyboards|synth|synthesizer|synthesizers|violin|viola|cello|sax|saxophone|trumpet|trombone|flute|clarinet|oboe|sitar|mandolin|oud|bouzouki|darbuka|tabla|percussion|congas|bongos|tambourine|organ|harmonica|harp|banjo|ukulele|accordion|mellotron|glockenspiel|harpsichord|clavinet|rhodes|wurlitzer|theremin|strings|brass|horns|backing)\b/.test(lower) ||
-        /\u05E9\u05D9\u05E8\u05D4|\u05E7\u05D5\u05DC\u05D5\u05EA|\u05D2\u05D9\u05D8\u05E8\u05D4|\u05D1\u05E1|\u05EA\u05D5\u05E4\u05D9\u05DD|\u05E4\u05E1\u05E0\u05EA\u05E8|\u05E7\u05DC\u05D9\u05D3\u05D9\u05DD|\u05DB\u05D9\u05E0\u05D5\u05E8|\u05D7\u05DC\u05D9\u05DC|\u05DB\u05DC\u05D9 \u05D4\u05E7\u05E9\u05D4/.test(lower)) {
+        /\u05E9\u05D9\u05E8\u05D4|\u05E7\u05D5\u05DC\u05D5\u05EA|\u05D2\u05D9\u05D8\u05E8\u05D4|\u05D1\u05E1|\u05EA\u05D5\u05E4\u05D9\u05DD|\u05E4\u05E1\u05E0\u05EA\u05E8|\u05E7\u05DC\u05D9\u05D3\u05D9\u05DD|\u05E1\u05D9\u05E0\u05EA\u05D9\u05E1\u05D9\u05D9\u05D6\u05E8|\u05D5\u05D5\u05E8\u05DC\u05D9\u05E6\u05E8|\u05DB\u05D9\u05E0\u05D5\u05E8|\u05D7\u05DC\u05D9\u05DC|\u05DB\u05DC\u05D9 \u05D4\u05E7\u05E9\u05D4|\u05DB\u05DC\u05D9 \u05E7\u05E9\u05EA|\u05E1\u05D0\u05DE\u05E4\u05DC\u05D9\u05DD/.test(lower)) {
       return 'performers';
     }
     if (/\b(producer|co-producer|executive producer|engineer|recording|recorded|mix|mixing|mixed|mastering|mastered|editor|editing|programming|programmed|sound|balance|conductor|conducting|director|assistant)\b/.test(lower) ||
@@ -102,6 +113,7 @@
       var cleanName = trimStr(name);
       var cleanRole = trimStr(role);
       if (!cleanName || !cleanRole) return;
+      if (isExcludedBusinessCreditRole(cleanRole)) return;
       var cat = buckets[category] ? category : 'other';
       var bucket = buckets[cat];
       var key = normalizeKeyPart(cleanName);
@@ -309,12 +321,14 @@
   // ============================================================================
 
   function splitCreditNames(rawValue) {
-    var cleaned = stripWikiMarkup(rawValue);
+    var normalizedRaw = String(rawValue || '').replace(/\]\]\s*\u05D5\s*\[\[/g, ']], [[');
+    var cleaned = stripWikiMarkup(normalizedRaw);
     var parts = cleaned.split(/[\n,*;•·]+/);
     var out = [];
     for (var i = 0; i < parts.length; i += 1) {
       var item = trimStr(parts[i].replace(/^\s*[-–—]\s*/, ''));
       if (!item || item.length < 2 || item.length > 80) continue;
+      if (!/[a-z0-9\u0590-\u05FF]/i.test(item)) continue;
       if (/^(?:various|unknown|none|n\/a)$/i.test(item)) continue;
       out.push(item);
     }
@@ -377,7 +391,7 @@
   function extractTrackListingTemplates(wikitext) {
     var results = [];
     var text = String(wikitext || '');
-    var re = /\{\{\s*(?:track\s*listing|tracklist|\u05E8\u05E9\u05D9\u05DE\u05EA\s+\u05E8\u05E6\u05D5\u05E2\u05D5\u05EA)\b/gi;
+    var re = /\{\{\s*(?:track\s*listing|tracklist|\u05E8\u05E9\u05D9\u05DE\u05EA\s+\u05E8\u05E6\u05D5\u05E2\u05D5\u05EA|\u05E8\u05E9\u05D9\u05DE\u05EA\s+\u05D4\u05E9\u05DE\u05E2\u05D4)(?=\s*(?:\r?\n|\||\}\}|$))/gi;
     var m;
     while ((m = re.exec(text)) !== null) {
       var start = m.index;
@@ -415,6 +429,37 @@
       return artist;
     }
     return candidate;
+  }
+
+  function expandUniqueSurnameShorthand(name, knownFullNames, artistHint) {
+    var candidate = trimStr(name);
+    if (!candidate || /\s/.test(candidate) || candidate.length < 3 || candidate.indexOf('.') !== -1) {
+      return candidate;
+    }
+    var fromArtist = expandArtistSurnameShorthand(candidate, artistHint);
+    if (fromArtist !== candidate) {
+      return fromArtist;
+    }
+    var candLower = candidate.toLowerCase();
+    var list = Array.isArray(knownFullNames) ? knownFullNames : [];
+    var matchedFull = '';
+    var seenFull = Object.create(null);
+    for (var i = 0; i < list.length; i += 1) {
+      var full = trimStr(list[i]);
+      if (!full || !/\s/.test(full)) continue;
+      var words = full.split(/\s+/);
+      if (words.length >= 2 && words[words.length - 1].toLowerCase() === candLower) {
+        var normFull = full.toLowerCase();
+        if (!seenFull[normFull]) {
+          seenFull[normFull] = true;
+          if (matchedFull) {
+            return candidate;
+          }
+          matchedFull = full;
+        }
+      }
+    }
+    return matchedFull || candidate;
   }
 
   function extractTrackListingPeople(rawVal, artistHint) {
@@ -477,12 +522,18 @@
 
     var allFields = { writing: '', lyrics: '', music: '' };
     var tracksByNum = Object.create(null);
-    var paramRegex = /(?:^|\n|\|)\s*([a-z0-9_]+)\s*=/gi;
+    var paramRegex = /(?:^|\n|\|)\s*([a-z0-9_\u0590-\u05FF][a-z0-9_\u0590-\u05FF ]*?)\s*=/gi;
     var matches = [];
     var pm;
     while ((pm = paramRegex.exec(masked)) !== null) {
-      matches.push({ idx: pm.index + pm[0].length, key: String(pm[1] || '').toLowerCase() });
+      matches.push({ idx: pm.index + pm[0].length, key: trimStr(pm[1]).toLowerCase().replace(/\s+/g, ' ') });
     }
+    var HEBREW_TRACK_FIELD_MAP = {
+      '\u05E9\u05DD': 'title',
+      '\u05DB\u05D5\u05EA\u05D1': 'writer',
+      '\u05DE\u05D9\u05DC\u05D9\u05DD': 'lyrics',
+      '\u05DC\u05D7\u05DF': 'music'
+    };
     for (var mi = 0; mi < matches.length; mi += 1) {
       var valStart = matches[mi].idx;
       var restMasked = masked.slice(valStart);
@@ -491,25 +542,28 @@
       var rawVal = trimStr(inner.slice(valStart, valEnd));
       var key = matches[mi].key;
 
-      if (key === 'all_writing' && rawVal) {
+      if ((key === 'all_writing' || key === '\u05D4\u05DB\u05DC \u05E0\u05DB\u05EA\u05D1' || key === '\u05DB\u05DC \u05D4\u05E9\u05D9\u05E8\u05D9\u05DD') && rawVal) {
         allFields.writing = rawVal;
-      } else if (key === 'all_lyrics' && rawVal) {
+      } else if ((key === 'all_lyrics' || key === '\u05DB\u05DC \u05D4\u05DE\u05D9\u05DC\u05D9\u05DD') && rawVal) {
         allFields.lyrics = rawVal;
-      } else if (key === 'all_music' && rawVal) {
+      } else if ((key === 'all_music' || key === '\u05D4\u05DB\u05DC \u05D4\u05D5\u05DC\u05D7\u05DF' || key === '\u05DB\u05DC \u05D4\u05DC\u05D7\u05E0\u05D9\u05DD') && rawVal) {
         allFields.music = rawVal;
       } else {
         var tk = key.match(/^(title|writer|lyrics|music)(\d+)$/);
-        if (tk) {
-          var n = parseInt(tk[2], 10);
+        var heTk = !tk ? key.match(/^(\u05E9\u05DD|\u05DB\u05D5\u05EA\u05D1|\u05DE\u05D9\u05DC\u05D9\u05DD|\u05DC\u05D7\u05DF)(\d+)$/) : null;
+        var fieldKind = tk ? tk[1] : (heTk ? HEBREW_TRACK_FIELD_MAP[heTk[1]] : '');
+        var fieldNum = tk ? tk[2] : (heTk ? heTk[2] : '');
+        if (fieldKind && fieldNum) {
+          var n = parseInt(fieldNum, 10);
           if (Number.isFinite(n) && n > 0) {
             if (!tracksByNum[n]) {
               tracksByNum[n] = { localNum: n, title: '', writer: '', lyrics: '', music: '' };
             }
-            if (tk[1] === 'title') {
+            if (fieldKind === 'title') {
               var cleanedTitle = trimStr(stripWikiMarkup(rawVal).replace(/\s*\(\s*\)\s*/g, ''));
               if (cleanedTitle) tracksByNum[n].title = cleanedTitle;
             } else {
-              tracksByNum[n][tk[1]] = rawVal;
+              tracksByNum[n][fieldKind] = rawVal;
             }
           }
         }
@@ -573,7 +627,7 @@
 
     // Fallback: numbered/ordered lines (# or 1.) inside == Track listing == if no template found
     if (entries.length === 0) {
-      var listSecMatch = text.match(/==+\s*(?:Track\s*listing|Tracklist|\u05E8\u05E9\u05D9\u05DE\u05EA\s+\u05E8\u05E6\u05D5\u05E2\u05D5\u05EA|\u05E8\u05E9\u05D9\u05DE\u05EA\s+\u05D4\u05E9\u05D9\u05E8\u05D9\u05DD)\s*==+([\s\S]*?)(?=\n==[^=]|$)/i);
+      var listSecMatch = text.match(/==+\s*(?:Track\s*listing|Tracklist|\u05E8\u05E9\u05D9\u05DE\u05EA\s+\u05E8\u05E6\u05D5\u05E2\u05D5\u05EA|\u05E8\u05E9\u05D9\u05DE\u05EA\s+\u05D4\u05E9\u05D9\u05E8\u05D9\u05DD|\u05E8\u05E9\u05D9\u05DE\u05EA\s+\u05E9\u05D9\u05E8\u05D9\u05DD)\s*==+([\s\S]*?)(?=\n==[^=]|$)/i);
       if (listSecMatch && listSecMatch[1]) {
         var lines = listSecMatch[1].split(/\r?\n/);
         var runningNum = 0;
@@ -1046,6 +1100,12 @@
       { keys: ['producer', 'מפיק', 'הפקה'], role: 'Producer', category: 'production' }
     ];
 
+    var knownFullNames = [];
+    if (opts.artistName && /\s/.test(trimStr(opts.artistName))) {
+      knownFullNames.push(trimStr(opts.artistName));
+    }
+    var pendingInfoboxEntries = [];
+
     var infoboxMatch = text.match(/\{\{\s*(?:infobox\s+(?:song|single|album)|סינגל|אלבום|שיר)[\s\S]*?\n\}\}/i);
     if (infoboxMatch) {
       var box = infoboxMatch[0];
@@ -1060,8 +1120,14 @@
           if (fieldMappings[m].keys.indexOf(currentField) !== -1) {
             var names = splitCreditNames(valStr);
             for (var n = 0; n < names.length; n += 1) {
-              collector.add(fieldMappings[m].category, names[n], fieldMappings[m].role);
-              unfilteredCollector.add(fieldMappings[m].category, names[n], fieldMappings[m].role);
+              if (/\s/.test(names[n])) {
+                knownFullNames.push(names[n]);
+              }
+              pendingInfoboxEntries.push({
+                category: fieldMappings[m].category,
+                name: names[n],
+                role: fieldMappings[m].role
+              });
             }
             if (names.length > 0 && matchedMethods.indexOf('infobox') === -1) {
               matchedMethods.push('infobox');
@@ -1072,6 +1138,9 @@
       }
 
       for (var li = 0; li < lines.length; li += 1) {
+        if (/^\s*\}\}\s*$/.test(lines[li])) {
+          break;
+        }
         var fieldMatch = lines[li].match(/^\s*\|\s*([^=\n|]+?)\s*=\s*(.*)$/);
         if (fieldMatch) {
           flushInfoboxField();
@@ -1093,6 +1162,27 @@
       var pAfter = text.slice(pBodyStart);
       var pStopMatch = pAfter.match(new RegExp('\\r?\\n={1,' + pLevel + '}[^=]'));
       personnelSectionBody = pStopMatch ? pAfter.slice(0, pStopMatch.index) : pAfter;
+    }
+    if (personnelSectionBody) {
+      var pScanLines = personnelSectionBody.split(/\r?\n/);
+      for (var psi = 0; psi < pScanLines.length; psi += 1) {
+        var rawScanLine = trimStr(pScanLines[psi]);
+        if (!/^\*+/.test(rawScanLine)) continue;
+        var cleanScanLine = trimStr(stripWikiMarkup(rawScanLine.replace(/^\*+\s*/, '')));
+        var sepScanMatch = cleanScanLine.match(/^(.+?)\s+(?:\u2013|\u2014|-|:)\s+(.+)$/);
+        if (sepScanMatch) {
+          var scanPerson = trimStr(sepScanMatch[1]);
+          if (scanPerson && scanPerson.length <= 70 && /\s/.test(scanPerson)) {
+            knownFullNames.push(scanPerson);
+          }
+        }
+      }
+    }
+    for (var pii = 0; pii < pendingInfoboxEntries.length; pii += 1) {
+      var ibEntry = pendingInfoboxEntries[pii];
+      var resolvedIbName = expandUniqueSurnameShorthand(ibEntry.name, knownFullNames, opts.artistName || '');
+      collector.add(ibEntry.category, resolvedIbName, ibEntry.role);
+      unfilteredCollector.add(ibEntry.category, resolvedIbName, ibEntry.role);
     }
     if (personnelSectionBody) {
       var pLines = personnelSectionBody.split(/\r?\n/);
@@ -1762,23 +1852,37 @@
     }
     var perTrackSummary = [];
     var anyNonWriters = false;
+    var hasPersonnelSection = false;
+    var distinctNonWriterPeople = Object.create(null);
     for (var i = 0; i < titles.length; i += 1) {
       var title = titles[i];
       var parsed = parseWikipediaCredits(wikiPage.wikitext, {
         trackTitle: title,
         artistName: n.artist || ''
       });
+      if (parsed && Array.isArray(parsed.matchedMethods) && parsed.matchedMethods.indexOf('personnel') !== -1) {
+        hasPersonnelSection = true;
+      }
       var rawResult = parsed && parsed.collector ? parsed.collector.toResult() : null;
       if (!rawResult) continue;
       var summary = helper.buildNormalizedTrackCreditsEntry(title, rawResult);
       if (summary.nonWriterEntries.length > 0) {
         anyNonWriters = true;
+        for (var nwi = 0; nwi < summary.nonWriterEntries.length; nwi += 1) {
+          var nwKey = summary.nonWriterEntries[nwi] && summary.nonWriterEntries[nwi].personKey;
+          if (nwKey) {
+            distinctNonWriterPeople[nwKey] = true;
+          }
+        }
       }
       if (summary.nonWriterEntries.length > 0 || summary.writerKeys.length > 0) {
         perTrackSummary.push(summary);
       }
     }
     if (perTrackSummary.length < 3 || !anyNonWriters) {
+      return null;
+    }
+    if (!hasPersonnelSection && Object.keys(distinctNonWriterPeople).length < 2) {
       return null;
     }
     return {
