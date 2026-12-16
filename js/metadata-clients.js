@@ -31,6 +31,7 @@
   var getGemini503FallbackChain = U.getGemini503FallbackChain;
   var getGeminiThinkingConfig = U.getGeminiThinkingConfig;
   var resolveGeminiModelForTier = U.resolveGeminiModelForTier;
+  var isRichGeminiModel = U.isRichGeminiModel;
   var DEFAULT_GEMINI_SETTLE_DELAY_MS = 1800;
   var DEFAULT_GEMINI_RPM_COOLDOWN_MS = 25000;
   var DEFAULT_GEMINI_RPD_COOLDOWN_MS = 15 * 60 * 1000;
@@ -1635,6 +1636,22 @@
             var next503Idx = findNextEligibleIndex(index + 1);
             if (next503Idx !== -1) {
               return attemptAt(next503Idx, useSearchTool);
+            }
+          }
+          if (
+            res &&
+            res.timedOut &&
+            typeof isRichGeminiModel === 'function' &&
+            isRichGeminiModel(targetModel) &&
+            !(opts.signal && opts.signal.aborted)
+          ) {
+            var nextTimeoutIdx = findNextEligibleIndex(index + 1);
+            if (nextTimeoutIdx !== -1) {
+              self._logDecision('metadata.gemini', 'fallback_after_timeout', {
+                fromModel: targetModel,
+                toModel: modelChain[nextTimeoutIdx]
+              });
+              return attemptAt(nextTimeoutIdx, useSearchTool);
             }
           }
           return formatGeminiResult(targetModel, res, attempts, groundingState);

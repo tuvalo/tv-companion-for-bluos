@@ -13244,6 +13244,147 @@ test('Stories & Whispers: rich-model priority + fallback, inverted prompt fix (0
   assert.match(html, /id="set-gemini-search-grounding" type="checkbox" checked/);
 });
 
+test('UI Stories card titles use scope-aware Hebrew labels and minimal album indicator', () => {
+  const UI = require('../js/ui.js');
+  const prevDoc = global.document;
+
+  function makeFakeNode(tag) {
+    return {
+      tagName: tag,
+      className: '',
+      textContent: '',
+      children: [],
+      attrs: Object.create(null),
+      setAttribute(k, v) { this.attrs[k] = v; },
+      appendChild(ch) { this.children.push(ch); return ch; }
+    };
+  }
+
+  global.document = {
+    createElement(tag) { return makeFakeNode(tag); },
+    getElementById() { return null; }
+  };
+
+  try {
+    const panel = makeFakeNode('section');
+    UI._renderAnecdotesView(panel, {
+      items: [
+        { title: 'שלום פנימי בעולם סוער', category: 'Songwriting', scope: 'album', body: 'תוכן על האלבום' },
+        { title: 'כתיבה אישית', category: 'Songwriting', scope: 'artist', body: 'תוכן על האמן' },
+        { title: 'החיבור המפתיע עם תמיר מוסקט', category: 'Studio Craft', scope: 'album', body: 'תוכן אולפן' },
+        { title: 'שיחות שלום', category: 'Album Notes', scope: 'album', body: 'האלבום התשיעי' },
+        { title: 'Midnight Tape Sessions', category: 'Studio Craft', scope: 'album', body: 'Album story body' },
+        { title: 'מחווה ליהונתן גפן', category: 'Songwriting', scope: 'track', body: 'תוכן על השיר' }
+      ]
+    });
+    const grid = panel.children.find((c) => c.className === 'anecdotes-grid');
+    assert.ok(grid);
+    const cardTitles = grid.children.map((card) => card.children.find((n) => n.className === 'trivia-card-title').textContent);
+    assert.deepEqual(cardTitles, [
+      'שלום פנימי בעולם סוער • כתיבת האלבום',
+      'כתיבה אישית • כתיבה ויצירה',
+      'החיבור המפתיע עם תמיר מוסקט • האלבום • קסם אולפן',
+      'שיחות שלום • על האלבום',
+      'Midnight Tape Sessions • Album • Studio Craft',
+      'מחווה ליהונתן גפן • כתיבת השיר'
+    ]);
+  } finally {
+    if (prevDoc === undefined) delete global.document;
+    else global.document = prevDoc;
+  }
+});
+
+test('Gemini rich-model timeout fallback: degrades down chain on timeout while external abort stops immediately', async () => {
+  const storage = createMemoryStorage();
+  Config.saveSettings({
+    demo: { enabled: false },
+    apis: { geminiApiKey: 'test-gem', geminiModel: 'gemini-4-hydrogen' }
+  }, storage);
+  const cache = new TTLIndexedDBCache({ indexedDB: null });
+  await cache.init();
+  const logger = new DebugLogger.TrackDebugLogger();
+  logger.startTrack('timeout fallback::artist::album', {});
+
+  const calledModels = [];
+  const engine = new MetadataEngine({
+    cache,
+    logger,
+    timeoutMs: 200,
+    geminiTimeoutMs: 35,
+    getSettings: () => Config.loadSettings(storage),
+    fetchFn: async (url, init) => {
+      const m = String(url).match(/models\/([^:]+):generateContent/);
+      const modelName = m ? decodeURIComponent(m[1]) : '';
+      calledModels.push(modelName);
+      if (modelName === 'gemini-4-hydrogen') {
+        return {
+          ok: false,
+          status: 503,
+          headers: new Headers({ 'content-type': 'application/json' }),
+          text: async () => '{"error":{"code":503}}'
+        };
+      }
+      if (modelName === 'gemini-3.8-flash') {
+        return new Promise((_resolve, reject) => {
+          if (init && init.signal) {
+            init.signal.addEventListener('abort', () => {
+              const err = new Error('signal is aborted without reason');
+              err.name = 'AbortError';
+              reject(err);
+            }, { once: true });
+          }
+        });
+      }
+      return {
+        ok: true,
+        status: 200,
+        headers: new Headers({ 'content-type': 'application/json' }),
+        text: async () => JSON.stringify({
+          candidates: [{ content: { parts: [{ text: '[{"title":"Recovered"}]' }] } }]
+        })
+      };
+    }
+  });
+
+  // 1. 503 on gemini-4-hydrogen + timeout on gemini-3.8-flash -> falls back to gemini-3.5-flash-lite and succeeds
+  const res = await engine._callGemini('Test rich timeout fallback', { responseMimeType: 'application/json' });
+  assert.equal(res.ok, true);
+  assert.equal(res.model, 'gemini-3.5-flash-lite');
+  assert.deepEqual(calledModels, ['gemini-4-hydrogen', 'gemini-3.8-flash', 'gemini-3.5-flash-lite']);
+  const dec = logger.getCurrentSession().decisions.find((d) => d.scope === 'metadata.gemini' && d.decision === 'fallback_after_timeout');
+  assert.ok(dec);
+  assert.equal(dec.detail.fromModel, 'gemini-3.8-flash');
+  assert.equal(dec.detail.toModel, 'gemini-3.5-flash-lite');
+
+  // 2. External AbortController abort during a rich-model call must NOT trigger timeout fallback
+  calledModels.length = 0;
+  const externalController = new AbortController();
+  const abortEngine = new MetadataEngine({
+    cache,
+    timeoutMs: 200,
+    geminiTimeoutMs: 120,
+    getSettings: () => Config.loadSettings(storage),
+    fetchFn: async (url, init) => {
+      const m = String(url).match(/models\/([^:]+):generateContent/);
+      const modelName = m ? decodeURIComponent(m[1]) : '';
+      calledModels.push(modelName);
+      setTimeout(() => externalController.abort(), 15);
+      return new Promise((_resolve, reject) => {
+        if (init && init.signal) {
+          init.signal.addEventListener('abort', () => {
+            const err = new Error('signal is aborted without reason');
+            err.name = 'AbortError';
+            reject(err);
+          }, { once: true });
+        }
+      });
+    }
+  });
+  const abortedRes = await abortEngine._callGemini('Test external abort', { signal: externalController.signal });
+  assert.equal(abortedRes.ok, false);
+  assert.deepEqual(calledModels, ['gemini-4-hydrogen']);
+});
+
 
 
 

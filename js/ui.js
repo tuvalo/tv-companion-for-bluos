@@ -2238,14 +2238,30 @@
         card.hidden = false;
         card.setAttribute('aria-hidden', 'false');
       }
+      var itemScope = String(item.scope || '').trim().toLowerCase();
       var isHebrewItem = hasHebrew(item.title) || hasHebrew(item.body);
       var itemDir = isHebrewItem ? 'rtl' : 'ltr';
       var displayCat = rawCat;
       if (isHebrewItem && rawCat && !hasHebrew(rawCat)) {
-        displayCat = HEBREW_STORY_CATEGORIES[rawCat.toLowerCase()] || '';
+        var catKey = rawCat.toLowerCase();
+        if (catKey === 'songwriting' && itemScope === 'album') {
+          displayCat = '\u05DB\u05EA\u05D9\u05D1\u05EA \u05D4\u05D0\u05DC\u05D1\u05D5\u05DD';
+        } else if (catKey === 'songwriting' && itemScope === 'artist') {
+          displayCat = '\u05DB\u05EA\u05D9\u05D1\u05D4 \u05D5\u05D9\u05E6\u05D9\u05E8\u05D4';
+        } else {
+          displayCat = HEBREW_STORY_CATEGORIES[catKey] || '';
+        }
+      }
+      var metaParts = [];
+      var alreadyMentionsAlbum = /\balbum\b|\u05D0\u05DC\u05D1\u05D5\u05DD/i.test(displayCat);
+      if (itemScope === 'album' && !alreadyMentionsAlbum) {
+        metaParts.push(isHebrewItem ? '\u05D4\u05D0\u05DC\u05D1\u05D5\u05DD' : 'Album');
+      }
+      if (displayCat) {
+        metaParts.push(displayCat);
       }
       var itemTitle = item.title || (isHebrewItem ? '\u05E1\u05D9\u05E4\u05D5\u05E8' : 'Story');
-      var titleText = displayCat ? (itemTitle + ' \u2022 ' + displayCat) : itemTitle;
+      var titleText = metaParts.length > 0 ? (itemTitle + ' \u2022 ' + metaParts.join(' \u2022 ')) : itemTitle;
       card.appendChild(el('h3', 'trivia-card-title', titleText, itemDir));
       card.appendChild(el('p', 'trivia-card-body', item.body || '', itemDir));
       grid.appendChild(card);
