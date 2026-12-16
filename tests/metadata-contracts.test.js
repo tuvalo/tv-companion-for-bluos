@@ -198,6 +198,234 @@ test('MetadataEngine fetchLyrics: caches unsynced lyrics for 7 days, synced lyri
   assert.equal(lrclibHits, 3);
 });
 
+test('MetadataEngine fetchLyrics: resolves Hebrew->English artist alias via Wikipedia langlinks, reuses alias cache, and rejects homonyms', async () => {
+  const cache = new TTLIndexedDBCache({ indexedDB: null });
+  await cache.init();
+
+  let wikiLanglinksCalls = 0;
+  let mbArtistCalls = 0;
+  const lrclibQueries = [];
+
+  const engine = new MetadataEngine({
+    cache,
+    musicBrainzMinIntervalMs: 0,
+    getSettings: () => Config.loadSettings(),
+    fetchFn: async (url) => {
+      const u = String(url);
+      if (u.startsWith('https://lrclib.net/api/get?')) {
+        return createJsonResponse(404, { message: 'Failed to find specified track', statusCode: 404 });
+      }
+      if (u.startsWith('https://lrclib.net/api/search?q=')) {
+        const q = decodeURIComponent(u.split('q=')[1] || '');
+        lrclibQueries.push(q);
+        if (q === 'אביתר בנאי מעונה לעונה' || q === 'אביתר בנאי חלל') {
+          return createJsonResponse(200, []);
+        }
+        if (q === 'Eviatar Banai מעונה לעונה') {
+          return createJsonResponse(200, [
+            {
+              id: 34800702,
+              artistName: 'Eviatar Banai',
+              trackName: 'מעונה לעונה',
+              albumName: 'מעונה לעונה',
+              duration: 214,
+              syncedLyrics: '[00:12.00]אני סוף אני אינסוף'
+            }
+          ]);
+        }
+        if (q === 'Eviatar Banai חלל') {
+          return createJsonResponse(200, [
+            {
+              id: 36463050,
+              artistName: 'אמיר דדון',
+              trackName: 'חלל',
+              albumName: 'חלל',
+              duration: 303,
+              syncedLyrics: '[00:05.00]Wrong artist homonym'
+            },
+            {
+              id: 13802399,
+              artistName: 'Eviatar Banai',
+              trackName: 'חלל',
+              albumName: 'שיחות שלום',
+              duration: 252,
+              syncedLyrics: '[00:10.00]חלל מתוך שיחות שלום'
+            }
+          ]);
+        }
+        return createJsonResponse(200, []);
+      }
+      if (u.includes('he.wikipedia.org/w/api.php') && u.includes('prop=langlinks')) {
+        wikiLanglinksCalls += 1;
+        return createJsonResponse(200, {
+          query: {
+            pages: {
+              '98330': {
+                pageid: 98330,
+                title: 'אביתר בנאי',
+                langlinks: [{ lang: 'en', '*': 'Eviatar Banai' }]
+              }
+            }
+          }
+        });
+      }
+      if (u.includes('musicbrainz.org/ws/2/artist')) {
+        mbArtistCalls += 1;
+        return createJsonResponse(200, { artists: [] });
+      }
+      return createJsonResponse(404, {});
+    }
+  });
+
+  const track1 = await engine.fetchLyrics({
+    title: 'מעונה לעונה',
+    artist: 'אביתר בנאי',
+    album: 'שיחות שלום',
+    duration: 214
+  });
+  assert.equal(track1.synced, true);
+  assert.equal(track1.source, 'lrclib');
+  assert.equal(track1.lines[0].text, 'אני סוף אני אינסוף');
+  assert.equal(wikiLanglinksCalls, 1);
+  assert.equal(mbArtistCalls, 0);
+
+  const track2 = await engine.fetchLyrics({
+    title: 'חלל',
+    artist: 'אביתר בנאי',
+    album: 'שיחות שלום',
+    duration: 252
+  });
+  assert.equal(track2.synced, true);
+  assert.equal(track2.lines[0].text, 'חלל מתוך שיחות שלום');
+  assert.equal(wikiLanglinksCalls, 1, 'Second track by same artist must reuse cached alias');
+  assert.deepEqual(lrclibQueries, [
+    'אביתר בנאי מעונה לעונה',
+    'Eviatar Banai מעונה לעונה',
+    'אביתר בנאי חלל',
+    'Eviatar Banai חלל'
+  ]);
+});
+
+test('MetadataEngine fetchLyrics: falls back to MusicBrainz artist aliases/sort-name when Wikipedia langlinks miss', async () => {
+  const cache = new TTLIndexedDBCache({ indexedDB: null });
+  await cache.init();
+
+  let mbArtistCalls = 0;
+  const engine = new MetadataEngine({
+    cache,
+    musicBrainzMinIntervalMs: 0,
+    getSettings: () => Config.loadSettings(),
+    fetchFn: async (url) => {
+      const u = String(url);
+      if (u.startsWith('https://lrclib.net/api/get?')) {
+        return createJsonResponse(404, {});
+      }
+      if (u.startsWith('https://lrclib.net/api/search?q=')) {
+        const q = decodeURIComponent(u.split('q=')[1] || '');
+        if (q === 'Eviatar Banai מעונה לעונה') {
+          return createJsonResponse(200, [
+            {
+              id: 34800702,
+              artistName: 'Eviatar Banai',
+              trackName: 'מעונה לעונה',
+              albumName: 'שיחות שלום',
+              duration: 214,
+              syncedLyrics: '[00:03.00]Resolved via MB alias'
+            }
+          ]);
+        }
+        return createJsonResponse(200, []);
+      }
+      if (u.includes('he.wikipedia.org/w/api.php') && u.includes('prop=langlinks')) {
+        return createJsonResponse(200, { query: { pages: { '-1': { missing: '' } } } });
+      }
+      if (u.includes('musicbrainz.org/ws/2/artist')) {
+        mbArtistCalls += 1;
+        return createJsonResponse(200, {
+          artists: [
+            {
+              id: 'f0bdaa19-6f9f-42f3-b392-7782b24725b5',
+              name: 'אביתר בנאי',
+              'sort-name': 'Banai, Eviatar',
+              score: 100,
+              aliases: [{ name: 'Eviatar Banai', primary: true }]
+            }
+          ]
+        });
+      }
+      return createJsonResponse(404, {});
+    }
+  });
+
+  const res = await engine.fetchLyrics({
+    title: 'מעונה לעונה',
+    artist: 'אביתר בנאי',
+    album: 'שיחות שלום',
+    duration: 214
+  });
+  assert.equal(mbArtistCalls, 1);
+  assert.equal(res.synced, true);
+  assert.equal(res.lines[0].text, 'Resolved via MB alias');
+});
+
+test('MetadataEngine fetchLyrics: Option A strict rejects homonyms when no alias resolves and caches not-found for 1 day', async () => {
+  let fakeNow = 500_000_000;
+  const cache = new TTLIndexedDBCache({ indexedDB: null, nowFn: () => fakeNow });
+  await cache.init();
+
+  let lrclibSearchCalls = 0;
+  const engine = new MetadataEngine({
+    cache,
+    musicBrainzMinIntervalMs: 0,
+    getSettings: () => Config.loadSettings(),
+    fetchFn: async (url) => {
+      const u = String(url);
+      if (u.startsWith('https://lrclib.net/api/get?')) {
+        return createJsonResponse(404, {});
+      }
+      if (u.startsWith('https://lrclib.net/api/search?q=')) {
+        lrclibSearchCalls += 1;
+        // Return a wrong-artist homonym even though artist does not match
+        return createJsonResponse(200, [
+          {
+            id: 999,
+            artistName: 'אמיר דדון',
+            trackName: 'חלל',
+            albumName: 'חלל',
+            duration: 252,
+            syncedLyrics: '[00:01.00]Wrong artist lyrics'
+          }
+        ]);
+      }
+      if (u.includes('he.wikipedia.org/w/api.php')) {
+        return createJsonResponse(200, { query: { pages: { '-1': { missing: '' } } } });
+      }
+      if (u.includes('musicbrainz.org/ws/2/artist')) {
+        return createJsonResponse(200, { artists: [] });
+      }
+      return createJsonResponse(404, {});
+    }
+  });
+
+  const track = { title: 'חלל', artist: 'אמן עצמאי', album: 'אלבום', duration: 252 };
+  const first = await engine.fetchLyrics(track);
+  assert.equal(first.source, 'none');
+  assert.equal(first.lines.length, 0);
+  assert.equal(lrclibSearchCalls, 1);
+
+  // At 12 hours (< 1 day TTL), empty result is served from cache
+  fakeNow += 12 * 60 * 60 * 1000;
+  const cachedEmpty = await engine.fetchLyrics(track);
+  assert.equal(cachedEmpty.source, 'none');
+  assert.equal(lrclibSearchCalls, 1);
+
+  // At 25 hours (> 1 day TTL), cache expires and re-fetches
+  fakeNow += 13 * 60 * 60 * 1000;
+  const retried = await engine.fetchLyrics(track);
+  assert.equal(retried.source, 'none');
+  assert.equal(lrclibSearchCalls, 2);
+});
+
 // ============================================================================
 // 3. MetadataUtils Guarantees
 // ============================================================================
@@ -233,6 +461,10 @@ test('MetadataUtils: resolveBluosBaseUrl, CAA/iTunes image helpers, obsolete cac
   );
   assert.equal(MetadataUtils.isObsoleteCacheKey('related:lastfm:raw:v2::a::t'), true);
   assert.equal(MetadataUtils.isObsoleteCacheKey('related:listenbrainz:raw:v1::a::t'), false);
+  assert.ok(MetadataUtils.CACHE_VERSIONS.lyrics >= 3);
+  assert.equal(MetadataUtils.isObsoleteCacheKey('lyrics:v2::a::b::c'), true);
+  assert.equal(MetadataUtils.isObsoleteCacheKey('lyrics:v3::a::b::c'), false);
+  assert.equal(MetadataUtils.isObsoleteCacheKey('lyrics:artist:alias:v1::a::::'), false);
 
   // filterRelatedEntries strips current/featured artist, deduplicates, caps at 6, and enforces 1 track per artist
   const filtered = MetadataUtils.filterRelatedEntries(

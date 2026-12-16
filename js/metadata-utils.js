@@ -88,9 +88,14 @@
   }
 
   var HEBREW_SCRIPT_REGEX = /[\u0590-\u05FF\uFB1D-\uFB4F]/;
+  var NON_LATIN_SCRIPT_REGEX = /[\u0590-\u05FF\uFB1D-\uFB4F\u0600-\u06FF\u0750-\u077F\u0400-\u04FF\u0370-\u03FF\u3040-\u30FF\u3400-\u4DBF\u4E00-\u9FFF\uAC00-\uD7AF\u0530-\u058F\u0900-\u097F\u0E00-\u0E7F\u10A0-\u10FF]/;
 
   function containsHebrewScript(str) {
     return typeof str === 'string' && HEBREW_SCRIPT_REGEX.test(str);
+  }
+
+  function containsNonLatinScript(str) {
+    return typeof str === 'string' && NON_LATIN_SCRIPT_REGEX.test(str);
   }
 
   function isPlaceholderArtist(artist) {
@@ -174,7 +179,8 @@
   // its fetch/parse logic changes so stale cached entries are bypassed and pruned on startup.
   var CACHE_VERSIONS = {
     cover: 1,
-    lyrics: 2,
+    lyrics: 3,
+    lyricsArtistAlias: 1,
     artist: 4,
     album: 4,
     anecdotesAi: 8,
@@ -198,6 +204,7 @@
   // Ordered most-specific first so 'related:listenbrainz:raw' matches before 'related'
   var CACHE_SECTION_SPECS = [
     { key: 'cover', base: 'cover' },
+    { key: 'lyricsArtistAlias', base: 'lyrics:artist:alias' },
     { key: 'lyrics', base: 'lyrics' },
     { key: 'artist', base: 'artist' },
     { key: 'album', base: 'album' },
@@ -1167,27 +1174,93 @@
     if (hasSynced) score += 100;
     else if (hasPlain) score += 20;
 
+    var rawArtists = Array.isArray(artist) ? artist : (artist ? [artist] : []);
+    var acceptedArtists = [];
+    for (var ai = 0; ai < rawArtists.length; ai += 1) {
+      var normA = normalizeKeyPart(rawArtists[ai]);
+      if (normA && acceptedArtists.indexOf(normA) === -1) {
+        acceptedArtists.push(normA);
+      }
+    }
+
     var cArtist = normalizeKeyPart(candidate.artistName);
     var cTitle = normalizeKeyPart(candidate.trackName);
     var cAlbum = normalizeKeyPart(candidate.albumName);
-    var nArtist = normalizeKeyPart(artist);
     var nTitle = normalizeKeyPart(title);
     var nAlbum = normalizeKeyPart(album);
 
-    if (nArtist && cArtist) {
-      if (cArtist === nArtist) score += 35;
-      else if (cArtist.indexOf(nArtist) !== -1 || nArtist.indexOf(cArtist) !== -1) score += 20;
+    if (nTitle) {
+      if (!cTitle) {
+        return -1;
+      }
+      var cTitleBase = normalizeKeyPart(stripEditionSuffix(candidate.trackName || ''));
+      var nTitleBase = normalizeKeyPart(stripEditionSuffix(title || ''));
+      if (cTitle === nTitle) {
+        score += 35;
+      } else if (cTitleBase && nTitleBase && cTitleBase === nTitleBase) {
+        score += 28;
+      } else if (
+        cTitle.indexOf(nTitle) !== -1 ||
+        nTitle.indexOf(cTitle) !== -1 ||
+        (cTitleBase && nTitleBase && (cTitleBase.indexOf(nTitleBase) !== -1 || nTitleBase.indexOf(cTitleBase) !== -1))
+      ) {
+        score += 20;
+      } else {
+        return -1;
+      }
     }
-    if (nTitle && cTitle) {
-      if (cTitle === nTitle) score += 35;
-      else if (cTitle.indexOf(nTitle) !== -1 || nTitle.indexOf(cTitle) !== -1) score += 20;
+
+    if (acceptedArtists.length > 0) {
+      if (!cArtist) {
+        return -1;
+      }
+      var cNoThe = cArtist.replace(/^the\s+/, '');
+      var cPrimary = trimStr(cArtist.split(/\s+(?:feat\.?|ft\.?|featuring)\b|[,&/]/i)[0]);
+      var cPrimaryNoThe = cPrimary.replace(/^the\s+/, '');
+      var bestArtistScore = 0;
+      for (var aj = 0; aj < acceptedArtists.length; aj += 1) {
+        var a = acceptedArtists[aj];
+        var aNoThe = a.replace(/^the\s+/, '');
+        var aPrimary = trimStr(a.split(/\s+(?:feat\.?|ft\.?|featuring)\b|[,&/]/i)[0]);
+        var aPrimaryNoThe = aPrimary.replace(/^the\s+/, '');
+        var matchScore = 0;
+        if (cArtist === a || (cNoThe && aNoThe && cNoThe === aNoThe)) {
+          matchScore = 35;
+        } else if (cPrimary && aPrimary && (cPrimary === aPrimary || (cPrimaryNoThe && aPrimaryNoThe && cPrimaryNoThe === aPrimaryNoThe))) {
+          matchScore = 30;
+        } else if (
+          cArtist.indexOf(a) !== -1 ||
+          a.indexOf(cArtist) !== -1 ||
+          (cNoThe && aNoThe && (cNoThe.indexOf(aNoThe) !== -1 || aNoThe.indexOf(cNoThe) !== -1))
+        ) {
+          matchScore = 20;
+        }
+        if (matchScore > bestArtistScore) {
+          bestArtistScore = matchScore;
+        }
+      }
+      if (bestArtistScore === 0) {
+        return -1;
+      }
+      score += bestArtistScore;
     }
+
+    var albumMatched = false;
     if (nAlbum && cAlbum) {
-      if (cAlbum === nAlbum) score += 15;
-      else if (cAlbum.indexOf(nAlbum) !== -1 || nAlbum.indexOf(cAlbum) !== -1) score += 8;
+      if (cAlbum === nAlbum) {
+        score += 15;
+        albumMatched = true;
+      } else if (cAlbum.indexOf(nAlbum) !== -1 || nAlbum.indexOf(cAlbum) !== -1) {
+        score += 8;
+        albumMatched = true;
+      }
     }
-    if (duration > 0 && typeof candidate.duration === 'number' && Number.isFinite(candidate.duration)) {
+
+    if (duration > 0 && typeof candidate.duration === 'number' && Number.isFinite(candidate.duration) && candidate.duration > 0) {
       var diff = Math.abs(candidate.duration - duration);
+      if (diff > 45 && !albumMatched) {
+        return -1;
+      }
       if (diff <= 3) score += 25;
       else if (diff <= 10) score += 12;
       else score -= Math.min(25, Math.floor(diff / 5));
@@ -1428,6 +1501,7 @@
     normalizeMultiline: normalizeMultiline,
     hasNonEmptyText: hasNonEmptyText,
     containsHebrewScript: containsHebrewScript,
+    containsNonLatinScript: containsNonLatinScript,
     isPlaceholderArtist: isPlaceholderArtist,
     isPlaceholderTitle: isPlaceholderTitle,
     isPlaceholderAlbum: isPlaceholderAlbum,

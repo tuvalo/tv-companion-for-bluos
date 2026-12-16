@@ -28,9 +28,11 @@
   var normalizeMultiline = U.normalizeMultiline;
   var hasNonEmptyText = U.hasNonEmptyText;
   var containsHebrewScript = U.containsHebrewScript;
+  var containsNonLatinScript = U.containsNonLatinScript;
   var isPlaceholderArtist = U.isPlaceholderArtist;
   var isPlaceholderTitle = U.isPlaceholderTitle;
   var isNonTrackInput = U.isNonTrackInput;
+  var normalizeKeyPart = U.normalizeKeyPart;
   var buildVersionedCacheKey = U.buildVersionedCacheKey;
   var toArray = U.toArray;
   var normalizeTrack = U.normalizeTrack;
@@ -55,6 +57,55 @@
   // ============================================================================
   // 1. Cover Art & Lyrics Helpers
   // ============================================================================
+
+  var NOT_FOUND_LYRICS_TTL_DAYS = 1;
+
+  function cleanCrossScriptArtistAlias(rawAlias, originalArtist) {
+    var cleaned = trimStr(rawAlias)
+      .replace(/\s*\([^)]+\)\s*$/, '')
+      .replace(/\s+/g, ' ')
+      .trim();
+    if (!cleaned) {
+      return '';
+    }
+    if (normalizeKeyPart(cleaned) === normalizeKeyPart(originalArtist)) {
+      return '';
+    }
+    if (containsNonLatinScript(originalArtist)) {
+      if (containsNonLatinScript(cleaned) || !/[A-Za-z]/.test(cleaned)) {
+        return '';
+      }
+      return cleaned;
+    }
+    return containsNonLatinScript(cleaned) ? cleaned : '';
+  }
+
+  function flipSortNameIfPerson(sortName) {
+    var s = trimStr(sortName);
+    if (!s) {
+      return '';
+    }
+    var m = s.match(/^([^,]+),\s*([^,]+)$/);
+    if (m) {
+      return trimStr(m[2]) + ' ' + trimStr(m[1]);
+    }
+    return s;
+  }
+
+  function pickBestLrclibCandidate(items, acceptedArtists, title, album, duration) {
+    var bestCandidate = null;
+    var bestScore = -1;
+    var list = Array.isArray(items) ? items : [];
+    for (var i = 0; i < list.length; i += 1) {
+      var item = list[i];
+      var score = scoreLrclibCandidate(item, acceptedArtists, title, album, duration);
+      if (score > bestScore) {
+        bestScore = score;
+        bestCandidate = item;
+      }
+    }
+    return { candidate: bestCandidate, score: bestScore };
+  }
 
   function normalizeLyricsPayload(raw) {
     var parser = getLrcParser();
@@ -1077,9 +1128,124 @@
     };
 
     /**
+     * Resolves opposite-script artist aliases (e.g. Hebrew -> English via Wikipedia
+     * langlinks or MusicBrainz artist search) and caches them per artist.
+     */
+    MetadataEngine.prototype._resolveCrossScriptArtistAliases = function (artist, title, options) {
+      var self = this;
+      var cleanArtist = trimStr(artist);
+      var cleanTitle = trimStr(title);
+      var opts = options || {};
+      var signal = opts.signal || null;
+
+      if (!cleanArtist || isPlaceholderArtist(cleanArtist)) {
+        return Promise.resolve([]);
+      }
+      if (!containsNonLatinScript(cleanArtist) && !containsNonLatinScript(cleanTitle)) {
+        return Promise.resolve([]);
+      }
+
+      var settings = self._safeGetSettings();
+      var ttls = extractCacheTtlDays(settings);
+      var aliasCacheKey = buildVersionedCacheKey('lyricsArtistAlias', '', cleanArtist, '', '');
+
+      return self._cacheGet(aliasCacheKey).then(function (cached) {
+        if (cached && Array.isArray(cached.aliases)) {
+          return cached.aliases.slice(0, 2);
+        }
+
+        var aliases = [];
+        var seenNorm = Object.create(null);
+        var hadAnyCleanHttpResponse = false;
+
+        function pushAlias(raw) {
+          if (aliases.length >= 2) return;
+          var cleaned = cleanCrossScriptArtistAlias(raw, cleanArtist);
+          if (!cleaned) return;
+          var normKey = normalizeKeyPart(cleaned);
+          if (!normKey || seenNorm[normKey]) return;
+          seenNorm[normKey] = true;
+          aliases.push(cleaned);
+        }
+
+        var wikiUrl = '';
+        if (containsHebrewScript(cleanArtist)) {
+          wikiUrl = 'https://he.wikipedia.org/w/api.php?action=query&titles=' +
+            encodeURIComponent(cleanArtist) +
+            '&prop=langlinks&lllang=en&redirects=1&format=json&origin=*';
+        } else if (!containsNonLatinScript(cleanArtist) && containsHebrewScript(cleanTitle)) {
+          wikiUrl = 'https://en.wikipedia.org/w/api.php?action=query&titles=' +
+            encodeURIComponent(cleanArtist) +
+            '&prop=langlinks&lllang=he&redirects=1&format=json&origin=*';
+        }
+
+        var wikiPromise = wikiUrl
+          ? self._fetchJson(wikiUrl, { signal: signal })
+          : Promise.resolve(null);
+
+        return wikiPromise.then(function (wikiRes) {
+          if (wikiRes && wikiRes.ok && !wikiRes.networkError) {
+            hadAnyCleanHttpResponse = true;
+            var pages = (wikiRes.data && wikiRes.data.query && wikiRes.data.query.pages) || null;
+            if (pages && typeof pages === 'object') {
+              var pageKeys = Object.keys(pages);
+              for (var pk = 0; pk < pageKeys.length; pk += 1) {
+                var page = pages[pageKeys[pk]];
+                var langlinks = page && Array.isArray(page.langlinks) ? page.langlinks : [];
+                for (var li = 0; li < langlinks.length; li += 1) {
+                  pushAlias(langlinks[li] && langlinks[li]['*']);
+                }
+              }
+            }
+          }
+
+          if (aliases.length > 0 || (signal && signal.aborted)) {
+            return aliases;
+          }
+
+          var mbUrl = 'https://musicbrainz.org/ws/2/artist?query=' +
+            encodeURIComponent('artist:"' + escapeLucenePhrase(cleanArtist) + '"') +
+            '&fmt=json&limit=3';
+          return self._fetchMusicBrainzJson(mbUrl, { signal: signal }).then(function (mbRes) {
+            if (mbRes && mbRes.ok && !mbRes.networkError) {
+              hadAnyCleanHttpResponse = true;
+              var artists = (mbRes.data && Array.isArray(mbRes.data.artists)) ? mbRes.data.artists : [];
+              for (var ai = 0; ai < artists.length && aliases.length < 2; ai += 1) {
+                var a = artists[ai];
+                if (!a || (typeof a.score === 'number' && a.score < 85)) continue;
+                var aAliases = Array.isArray(a.aliases) ? a.aliases : [];
+                for (var pi = 0; pi < aAliases.length; pi += 1) {
+                  if (aAliases[pi] && aAliases[pi].primary) {
+                    pushAlias(aAliases[pi].name);
+                  }
+                }
+                for (var oi = 0; oi < aAliases.length; oi += 1) {
+                  if (aAliases[oi] && !aAliases[oi].primary) {
+                    pushAlias(aAliases[oi].name);
+                  }
+                }
+                pushAlias(a.name);
+                pushAlias(flipSortNameIfPerson(a['sort-name']));
+              }
+            }
+            return aliases;
+          });
+        }).then(function (resolvedAliases) {
+          if (resolvedAliases.length > 0 || hadAnyCleanHttpResponse) {
+            return self._cacheSet(aliasCacheKey, { aliases: resolvedAliases }, ttls.standardTtlDays).then(function () {
+              return resolvedAliases;
+            });
+          }
+          return resolvedAliases;
+        });
+      });
+    };
+
+    /**
      * 2. Fetch Lyrics:
-     * Queries LRCLIB /api/get then falls back to /api/search?q=...;
-     * parses syncedLyrics via LrcParser.parseLrc and caches synced vs unsynced/empty with separate TTLs.
+     * Queries LRCLIB /api/get then falls back to /api/search?q=... (and cross-script
+     * artist alias search when applicable); parses syncedLyrics via LrcParser.parseLrc
+     * and caches synced, unsynced, and not-found results with separate TTLs.
      */
     MetadataEngine.prototype.fetchLyrics = function (track, options) {
       var self = this;
@@ -1218,45 +1384,128 @@
 
             var searchUrl = 'https://lrclib.net/api/search?q=' + encodeURIComponent(searchQuery);
             return self._fetchJson(searchUrl, { signal: signal }).then(function (searchRes) {
-              var bestCandidate = null;
-              var bestScore = -1;
               var candidateCount = (searchRes.ok && Array.isArray(searchRes.data)) ? searchRes.data.length : 0;
-              if (candidateCount > 0) {
-                for (var i = 0; i < searchRes.data.length; i += 1) {
-                  var item = searchRes.data[i];
-                  var score = scoreLrclibCandidate(item, norm.artist, norm.title, norm.album, norm.duration);
-                  if (score > bestScore) {
-                    bestScore = score;
-                    bestCandidate = item;
-                  }
-                }
-              }
+              var primaryPick = candidateCount > 0
+                ? pickBestLrclibCandidate(searchRes.data, [norm.artist], norm.title, norm.album, norm.duration)
+                : { candidate: null, score: -1 };
+              var bestCandidate = primaryPick.candidate;
+              var bestScore = primaryPick.score;
 
-              if (!bestCandidate && getRes.ok && getRes.data) {
+              if (!bestCandidate && getRes.ok && getRes.data && (hasNonEmptyText(getRes.data.syncedLyrics) || hasNonEmptyText(getRes.data.plainLyrics) || getRes.data.instrumental === true)) {
                 bestCandidate = getRes.data;
               }
 
-              var formatted = bestCandidate ? formatCandidate(bestCandidate) : Object.assign({}, emptyResult);
-              var hadTransientError = Boolean(getRes.networkError && searchRes.networkError);
-              self._logDecision('metadata.lyrics', bestCandidate ? 'lrclib_search_selected' : 'lrclib_not_found', {
-                candidateCount: candidateCount,
-                bestScore: bestScore,
-                chosenTrack: bestCandidate ? (bestCandidate.trackName || '') : '',
-                chosenArtist: bestCandidate ? (bestCandidate.artistName || '') : '',
-                chosenDuration: bestCandidate ? bestCandidate.duration : null,
-                synced: formatted.synced,
-                linesCount: formatted.lines.length,
-                hasPlain: Boolean(formatted.plainLyrics),
-                hadTransientError: hadTransientError
-              });
-              if (!hadTransientError && (!searchRes.networkError || bestCandidate)) {
-                var ttlDays = formatted.synced ? ttls.standardTtlDays : ttls.unsyncedLyricsTtlDays;
-                return self._cacheSet(cacheKey, formatted, ttlDays).then(function () {
-                  return formatted;
-                });
-              }
+              var needAliasFallback = Boolean(
+                !bestCandidate &&
+                !searchRes.networkError &&
+                norm.artist &&
+                norm.title &&
+                !isPlaceholderArtist(norm.artist) &&
+                (containsNonLatinScript(norm.artist) || containsNonLatinScript(norm.title))
+              );
 
-              return formatted;
+              var aliasPromise = needAliasFallback
+                ? self._resolveCrossScriptArtistAliases(norm.artist, norm.title, { signal: signal }).then(function (aliases) {
+                    var list = Array.isArray(aliases) ? aliases.slice(0, 2) : [];
+                    var acceptedArtists = [norm.artist].concat(list);
+                    var aliasesTried = [];
+                    var matchedAlias = '';
+                    var hadAliasNetErr = false;
+
+                    function tryNextAlias(idx) {
+                      if (idx >= list.length || (signal && signal.aborted)) {
+                        return Promise.resolve({
+                          candidate: null,
+                          score: -1,
+                          candidateCount: candidateCount,
+                          aliasesTried: aliasesTried,
+                          matchedAlias: '',
+                          hadNetworkError: hadAliasNetErr
+                        });
+                      }
+                      var alias = list[idx];
+                      aliasesTried.push(alias);
+                      var aliasQuery = [alias, norm.title].filter(Boolean).join(' ').trim();
+                      var aliasUrl = 'https://lrclib.net/api/search?q=' + encodeURIComponent(aliasQuery);
+                      return self._fetchJson(aliasUrl, { signal: signal }).then(function (aliasRes) {
+                        if (aliasRes.networkError) {
+                          hadAliasNetErr = true;
+                        }
+                        var aliasItems = (aliasRes.ok && Array.isArray(aliasRes.data)) ? aliasRes.data : [];
+                        var picked = pickBestLrclibCandidate(aliasItems, acceptedArtists, norm.title, norm.album, norm.duration);
+                        if (picked.candidate) {
+                          matchedAlias = alias;
+                          return {
+                            candidate: picked.candidate,
+                            score: picked.score,
+                            candidateCount: aliasItems.length,
+                            aliasesTried: aliasesTried,
+                            matchedAlias: matchedAlias,
+                            hadNetworkError: hadAliasNetErr
+                          };
+                        }
+                        return tryNextAlias(idx + 1);
+                      });
+                    }
+
+                    return tryNextAlias(0);
+                  })
+                : Promise.resolve({
+                    candidate: null,
+                    score: -1,
+                    candidateCount: candidateCount,
+                    aliasesTried: [],
+                    matchedAlias: '',
+                    hadNetworkError: false
+                  });
+
+              return aliasPromise.then(function (aliasOutcome) {
+                var matchedAlias = '';
+                var aliasesTried = aliasOutcome.aliasesTried || [];
+                var finalCandidateCount = candidateCount;
+                if (!bestCandidate && aliasOutcome.candidate) {
+                  bestCandidate = aliasOutcome.candidate;
+                  bestScore = aliasOutcome.score;
+                  matchedAlias = aliasOutcome.matchedAlias;
+                  finalCandidateCount = aliasOutcome.candidateCount;
+                }
+
+                var formatted = bestCandidate ? formatCandidate(bestCandidate) : Object.assign({}, emptyResult);
+                var hadTransientError = Boolean(
+                  (getRes.networkError && searchRes.networkError) ||
+                  (!bestCandidate && (searchRes.networkError || aliasOutcome.hadNetworkError))
+                );
+                var ttlDays = formatted.synced
+                  ? ttls.standardTtlDays
+                  : ((hasNonEmptyText(formatted.plainLyrics) || formatted.instrumental)
+                      ? ttls.unsyncedLyricsTtlDays
+                      : Math.min(NOT_FOUND_LYRICS_TTL_DAYS, ttls.unsyncedLyricsTtlDays));
+                var decisionName = bestCandidate
+                  ? (matchedAlias ? 'lrclib_alias_search_selected' : 'lrclib_search_selected')
+                  : 'lrclib_not_found';
+
+                self._logDecision('metadata.lyrics', decisionName, {
+                  candidateCount: finalCandidateCount,
+                  bestScore: bestScore,
+                  chosenTrack: bestCandidate ? (bestCandidate.trackName || '') : '',
+                  chosenArtist: bestCandidate ? (bestCandidate.artistName || '') : '',
+                  chosenDuration: bestCandidate ? bestCandidate.duration : null,
+                  synced: formatted.synced,
+                  linesCount: formatted.lines.length,
+                  hasPlain: Boolean(formatted.plainLyrics),
+                  aliasesTried: aliasesTried,
+                  matchedAlias: matchedAlias,
+                  ttlDays: ttlDays,
+                  hadTransientError: hadTransientError
+                });
+                if (!hadTransientError && (!searchRes.networkError || bestCandidate)) {
+                  return self._cacheSet(cacheKey, formatted, ttlDays).then(function () {
+                    return formatted;
+                  });
+                }
+
+                return formatted;
+              });
             });
           });
         });
