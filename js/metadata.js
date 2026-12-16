@@ -738,6 +738,7 @@
     parseWikipediaCredits: Credits.parseWikipediaCredits,
     buildAlbumBaselineFromWikiPage: Credits.buildAlbumBaselineFromWikiPage,
     buildAlbumBaselineFromMbRelease: Credits.buildAlbumBaselineFromMbRelease,
+    extractTrackContextFromAlbumWikitext: Stories.extractTrackContextFromAlbumWikitext,
     selectCollaboratorCandidates: Stories.selectCollaboratorCandidates,
     inspectCollaboratorWikiSummary: Stories.inspectCollaboratorWikiSummary,
     isBandMemberBioForArtist: Stories.isBandMemberBioForArtist,

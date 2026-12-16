@@ -26,6 +26,7 @@ const {
   buildSearchTitleVariants,
   parseJsonSafely,
   parseWikipediaCredits,
+  extractTrackContextFromAlbumWikitext,
   isMusicRelatedWikipediaSummary,
   isValidTrackWikipediaSummary,
   isValidAlbumWikipediaSummary,
@@ -5083,7 +5084,7 @@ test('MetadataEngine fetchAnecdotes: pure canonical cache, No-Repeat retry on ca
   assert.equal(sessionRes.items.length, 1);
   assert.equal(sessionRes.items[0].title, 'The Oud Intro on Smash');
 
-  const cacheKey = buildVersionedCacheKey('anecdotesAi', 'gemini-3.5-flash-lite', 'Avishai Cohen', 'Continuo', 'Smash');
+  const cacheKey = buildVersionedCacheKey('anecdotesAi', 'gemini-4-hydrogen', 'Avishai Cohen', 'Continuo', 'Smash');
   assert.equal(await cache.get(cacheKey), null, 'Session-narrowed anecdotes must not overwrite canonical track cache');
 
   // 2. Canonical standalone fetch (empty seenStoryTopics) populates the pure canonical cache with all valid items
@@ -8717,7 +8718,7 @@ test('Track Wikipedia redirect to album article is rejected (not mislabeled Trac
   // Pre-populate cached album stories that have already been seen earlier in the album session
   const albumStoriesKey = buildVersionedCacheKey(
     'anecdotesAlbum',
-    'gemini-3.5-flash-lite:en',
+    'gemini-4-hydrogen:en',
     'Paul McCartney',
     'McCartney III Imagined',
     ''
@@ -8731,7 +8732,7 @@ test('Track Wikipedia redirect to album article is rejected (not mislabeled Trac
         scope: 'album'
       }
     ],
-    modelLabel: 'gemini-3.5-flash-lite',
+    modelLabel: 'gemini-4-hydrogen',
     savedAt: Date.now()
   }, 90);
 
@@ -12832,6 +12833,417 @@ test('Credits Delta Option 1 & Hybrid Filtering: filters business/marketing/dist
   assert.deepEqual(collapsedDelta.thisTrack, []);
   assert.equal(collapsedDelta.coreLineup.length, 8);
 });
+
+test('extractTrackContextFromAlbumWikitext: mines Hebrew & English album prose + infobox facts while guarding title tracks and short titles', () => {
+  const hebrewAlbumWikitext = [
+    '{{אלבום',
+    '| סוג = אלבום אולפן',
+    '| שם = שיחות שלום',
+    '| מאת = [[אביתר בנאי]]',
+    '| יצא לאור = [[20 בספטמבר]] [[2024]]',
+    '| הפקה = [[תמיר מוסקט]]',
+    '| מקום הקלטה = [[וייברומונק איסט]]',
+    '| הוקלט = [[2023]] - [[2024]]',
+    '| חברת תקליטים = [[נענע דיסק]]',
+    '}}',
+    '"\'\'\'שיחות שלום\'\'\'" הוא [[אלבום אולפן]] התשיעי של [[אביתר בנאי]]. כל השירים באלבום נכתבו על ידי בנאי והופקו על ידי [[תמיר מוסקט]].',
+    '',
+    '==הפקה==',
+    'האלבום "שיחות שלום" יצא פחות משנה לאחר האלבום הקודם. ב[[ספטמבר]] [[2023]] יצא לאור הסינגל "[[מעונה לעונה]]".',
+    '',
+    'הקטע "הרב אורי" איננו שיר אלא הקלטה קצרה. השיר "יהונתן" הוא מחווה ל[[יהונתן גפן]] ולגיבורי התרבות עליהם גדל בנאי ביניהם [[שלום חנוך]], [[מאיר אריאל]], [[יהודית רביץ]], [[דוד (משפחה)|הדוד]] [[יוסי בנאי]] והאח [[מאיר בנאי]].{{הערה|שם=שוורץ}}{{הערה|{{ynet|עינב שיף|כותרת|link|2024}}}}',
+    '',
+    'שיר הנושא, "שיחות שלום" מתאר [[קבוצת תמיכה]] של [[התמכרות|מכורים]] בחברה הישראלית.',
+    '',
+    '==רשימת שירים==',
+    '{{רשימת השמעה | שם8 = יהונתן | אורך8 = 3:56 }}',
+    '',
+    '==קישורים חיצוניים==',
+    '* יהונתן - קישור כללי'
+  ].join('\n');
+
+  // 1. Hebrew track "יהונתן" extracts Yehonatan Geffen tribute + Tamir Muskat producer, strips nested {{הערה|{{ynet|...}}}}, skips tracklist
+  const heRes = extractTrackContextFromAlbumWikitext(hebrewAlbumWikitext, 'יהונתן', {
+    albumName: 'שיחות שלום',
+    artistName: 'אביתר בנאי',
+    pageTitle: 'שיחות שלום'
+  });
+  assert.equal(heRes.validAlbumPage, true);
+  assert.equal(heRes.hasTrackMention, true);
+  assert.ok(heRes.trackMentionsText.includes('יהונתן גפן'));
+  assert.ok(heRes.trackMentionsText.includes('הדוד יוסי בנאי'));
+  assert.equal(heRes.trackMentionsText.includes('ynet'), false);
+  assert.equal(heRes.trackMentionsText.includes('אורך8'), false);
+  assert.ok(heRes.albumFactsText.includes('Producer: תמיר מוסקט'));
+  assert.ok(heRes.albumFactsText.includes('Studio: וייברומונק איסט'));
+
+  // 2. Title track "שיחות שלום" skips lead album definition paragraph and keeps title-track prose paragraph
+  const titleTrackRes = extractTrackContextFromAlbumWikitext(hebrewAlbumWikitext, 'שיחות שלום', {
+    albumName: 'שיחות שלום',
+    artistName: 'אביתר בנאי',
+    pageTitle: 'שיחות שלום'
+  });
+  assert.equal(titleTrackRes.hasTrackMention, true);
+  assert.ok(titleTrackRes.trackMentionsText.includes('קבוצת תמיכה'));
+  assert.equal(titleTrackRes.trackMentionsText.includes('אלבום האולפן התשיעי'), false);
+
+  // 3. English album wikitext & short-title guard ("Run")
+  const enWikitext = [
+    '{{Infobox album',
+    '| name = Sample LP',
+    '| artist = [[The Testers]]',
+    '| released = 2022',
+    '| studio = Sound City',
+    '| producer = [[Alex Producer]]',
+    '}}',
+    'Sample LP is the third album by The Testers.',
+    '',
+    '== Recording ==',
+    'The band took a long run around the block before recording the album.',
+    '',
+    'The closing track "Run" was tracked in a single acoustic take with Alex Producer on upright piano.',
+    '',
+    '== Personnel ==',
+    '* Alex Producer – producer on "Run"'
+  ].join('\n');
+
+  const enRes = extractTrackContextFromAlbumWikitext(enWikitext, 'Run (2022 Remaster)', {
+    albumName: 'Sample LP',
+    artistName: 'The Testers',
+    pageTitle: 'Sample LP'
+  });
+  assert.equal(enRes.validAlbumPage, true);
+  assert.equal(enRes.hasTrackMention, true);
+  assert.ok(enRes.trackMentionsText.includes('single acoustic take'));
+  assert.equal(enRes.trackMentionsText.includes('around the block'), false, 'Short unquoted word "run" must not match');
+  assert.ok(enRes.albumFactsText.includes('Producer: Alex Producer'));
+  assert.ok(enRes.albumFactsText.includes('Studio: Sound City'));
+
+  // 4. Wrong artist rejects album page
+  const wrongArtist = extractTrackContextFromAlbumWikitext(enWikitext, 'Run', {
+    albumName: 'Sample LP',
+    artistName: 'Completely Different Artist',
+    pageTitle: 'Sample LP'
+  });
+  assert.equal(wrongArtist.validAlbumPage, false);
+  assert.equal(wrongArtist.hasTrackMention, false);
+});
+
+test('Hebrew regression (אביתר בנאי / יהונתן / שיחות שלום): grounds on album wikitext, prefers rich model, and skips search grounding', async () => {
+  const storage = createMemoryStorage();
+  Config.saveSettings({
+    demo: { enabled: false },
+    apis: { geminiApiKey: 'test-gem', geminiModel: 'gemini-3.5-flash-lite', enableGeminiSearchGrounding: true }
+  }, storage);
+  const cache = new TTLIndexedDBCache({ indexedDB: null });
+  await cache.init();
+  const logger = new DebugLogger.TrackDebugLogger();
+  logger.startTrack('יהונתן::אביתר בנאי::שיחות שלום', {
+    title: 'יהונתן',
+    artist: 'אביתר בנאי',
+    album: 'שיחות שלום'
+  });
+
+  const hebrewAlbumWikitext = [
+    '{{אלבום | שם = שיחות שלום | מאת = [[אביתר בנאי]] | הפקה = [[תמיר מוסקט]] | יצא לאור = [[20 בספטמבר]] [[2024]] }}',
+    '==הפקה==',
+    'השיר "יהונתן" הוא מחווה ל[[יהונתן גפן]] ולגיבורי התרבות עליהם גדל בנאי.'
+  ].join('\n');
+
+  let capturedTrackCall = null;
+  const geminiModels = [];
+
+  const engine = new MetadataEngine({
+    cache,
+    logger,
+    getSettings: () => Config.loadSettings(storage),
+    fetchFn: async (url, init) => {
+      const u = decodeURIComponent(String(url));
+      if (u.includes('he.wikipedia.org/api/rest_v1/page/summary/יהונתן_(שיר)')) {
+        return { ok: false, status: 404, headers: new Headers({ 'content-type': 'application/json' }), text: async () => '{}' };
+      }
+      if (u.includes('he.wikipedia.org/api/rest_v1/page/summary/יהונתן')) {
+        return {
+          ok: true,
+          status: 200,
+          headers: new Headers({ 'content-type': 'application/json' }),
+          text: async () => JSON.stringify({
+            title: 'יהונתן',
+            type: 'standard',
+            extract: 'יהונתן הוא דמות מקראית מספר שמואל, בנו של שאול המלך.'
+          })
+        };
+      }
+      if (u.includes('he.wikipedia.org/api/rest_v1/page/summary/שיחות_שלום')) {
+        return {
+          ok: true,
+          status: 200,
+          headers: new Headers({ 'content-type': 'application/json' }),
+          text: async () => JSON.stringify({
+            title: 'שיחות שלום',
+            type: 'standard',
+            extract: 'שיחות שלום הוא אלבום האולפן התשיעי של אביתר בנאי בהפקת תמיר מוסקט.'
+          })
+        };
+      }
+      if (u.includes('he.wikipedia.org/api/rest_v1/page/summary/אביתר_בנאי')) {
+        return {
+          ok: true,
+          status: 200,
+          headers: new Headers({ 'content-type': 'application/json' }),
+          text: async () => JSON.stringify({
+            title: 'אביתר בנאי',
+            type: 'standard',
+            extract: 'אביתר בנאי הוא זמר-יוצר ישראלי.'
+          })
+        };
+      }
+      if (u.includes('he.wikipedia.org/w/api.php') && u.includes('prop=revisions')) {
+        return {
+          ok: true,
+          status: 200,
+          headers: new Headers({ 'content-type': 'application/json' }),
+          text: async () => JSON.stringify({
+            query: {
+              pages: {
+                '999': {
+                  title: 'שיחות שלום',
+                  revisions: [{ slots: { main: { '*': hebrewAlbumWikitext } } }]
+                }
+              }
+            }
+          })
+        };
+      }
+      if (u.includes('generativelanguage.googleapis.com')) {
+        const m = u.match(/models\/([^:]+):generateContent/);
+        const modelName = m ? decodeURIComponent(m[1]) : '';
+        geminiModels.push(modelName);
+        const bodyObj = JSON.parse(init.body);
+        const prompt = bodyObj.contents[0].parts[0].text;
+        if (prompt.includes('about the album')) {
+          return {
+            ok: true,
+            status: 200,
+            headers: new Headers({ 'content-type': 'application/json' }),
+            text: async () => JSON.stringify({
+              candidates: [{
+                content: {
+                  parts: [{
+                    text: JSON.stringify([
+                      { title: 'יצירה בצל המלחמה', category: 'History', body: 'האלבום נוצר בתקופה מאתגרת בהפקת תמיר מוסקט.', scope: 'album', confidence: 'high', sourceHint: 'ויקיפדיה' }
+                    ])
+                  }]
+                }
+              }]
+            })
+          };
+        }
+        capturedTrackCall = { model: modelName, body: bodyObj, prompt };
+        return {
+          ok: true,
+          status: 200,
+          headers: new Headers({ 'content-type': 'application/json' }),
+          text: async () => JSON.stringify({
+            candidates: [{
+              content: {
+                parts: [{
+                  text: JSON.stringify([
+                    { title: 'מחווה ליהונתן גפן', category: 'Songwriting', body: 'השיר נכתב כמחווה ליהונתן גפן ולגיבורי התרבות של אביתר בנאי, בהפקת תמיר מוסקט.', scope: 'track', confidence: 'high', sourceHint: 'ויקיפדיה' }
+                  ])
+                }]
+              }
+            }]
+          })
+        };
+      }
+      return { ok: false, status: 404, headers: new Headers({ 'content-type': 'application/json' }), text: async () => '{}' };
+    }
+  });
+
+  const res = await engine.fetchAnecdotes({ title: 'יהונתן', artist: 'אביתר בנאי', album: 'שיחות שלום' });
+  assert.ok(res && res.items.length >= 1);
+  assert.equal(res.items[0].title, 'מחווה ליהונתן גפן');
+  assert.ok(capturedTrackCall, 'Track Gemini call must run');
+  assert.equal(capturedTrackCall.model, 'gemini-4-hydrogen', 'Stories must prefer rich model even when flash-lite is configured');
+  assert.deepEqual(geminiModels, ['gemini-4-hydrogen', 'gemini-4-hydrogen']);
+  assert.equal(capturedTrackCall.body.tools, undefined, 'Google Search tool must NOT be attached when album wikitext already grounds the track');
+  assert.equal(capturedTrackCall.body.generationConfig.responseMimeType, 'application/json');
+  assert.ok(capturedTrackCall.prompt.includes('Share 1 to 3 genuine, track-specific music anecdotes'));
+  assert.ok(capturedTrackCall.prompt.includes('יהונתן גפן'));
+  assert.ok(capturedTrackCall.prompt.includes('Producer: תמיר מוסקט'));
+  assert.equal(capturedTrackCall.prompt.includes('דמות מקראית'), false);
+
+  const dec = logger.getCurrentSession().decisions.find((d) => d.scope === 'metadata.anecdotes');
+  assert.equal(dec.detail.wikipedia.track.accepted, false);
+  assert.equal(dec.detail.wikipedia.albumWikitext.hasTrackMention, true);
+  assert.equal(dec.detail.gemini.searchGroundingRequested, false);
+});
+
+test('Stories & Whispers: rich-model priority + fallback, inverted prompt fix (0 to 3), cache bumps, and Google Search grounding', async () => {
+  assert.ok(CACHE_VERSIONS.anecdotesAi >= 9);
+  assert.ok(CACHE_VERSIONS.anecdotesAlbum >= 2);
+  assert.ok(CACHE_VERSIONS.whispersTrack >= 4);
+  assert.ok(CACHE_VERSIONS.whispersAlbum >= 2);
+
+  // 1. Ungrounded track: prompt says "Share 0 to 3", includes anti-guessing rule, enables Google Search grounding, parses fenced JSON, and tries rich->fallback chain
+  const storage = createMemoryStorage();
+  Config.saveSettings({
+    demo: { enabled: false },
+    apis: { geminiApiKey: 'test-gem', geminiModel: 'gemini-3.5-flash-lite', enableGeminiSearchGrounding: true }
+  }, storage);
+  const cache = new TTLIndexedDBCache({ indexedDB: null });
+  await cache.init();
+  const logger = new DebugLogger.TrackDebugLogger();
+  logger.startTrack('mystery cut::obscure band::deep lp', {});
+
+  const callRecords = [];
+  const engine = new MetadataEngine({
+    cache,
+    logger,
+    getSettings: () => Config.loadSettings(storage),
+    fetchFn: async (url, init) => {
+      const u = String(url);
+      if (u.includes('generativelanguage.googleapis.com')) {
+        const m = u.match(/models\/([^:]+):generateContent/);
+        const modelName = m ? decodeURIComponent(m[1]) : '';
+        const bodyObj = JSON.parse(init.body);
+        const prompt = bodyObj.contents[0].parts[0].text;
+        callRecords.push({ model: modelName, body: bodyObj, prompt });
+        if (prompt.includes('about the album')) {
+          return { ok: true, status: 200, headers: new Headers({ 'content-type': 'application/json' }), text: async () => JSON.stringify({ candidates: [{ content: { parts: [{ text: '[]' }] } }] }) };
+        }
+        // Force 503 on gemini-4-hydrogen to verify rich fallback chain -> gemini-3.8-flash
+        if (modelName === 'gemini-4-hydrogen') {
+          return { ok: false, status: 503, headers: new Headers({ 'content-type': 'application/json' }), text: async () => '{"error":{"code":503}}' };
+        }
+        return {
+          ok: true,
+          status: 200,
+          headers: new Headers({ 'content-type': 'application/json' }),
+          text: async () => JSON.stringify({
+            candidates: [{
+              content: {
+                parts: [{
+                  text: '```json\n[{"title":"Grounded Track Fact","category":"History","body":"Verified via web interview that this song was recorded in a converted barn.","scope":"track","confidence":"high","sourceHint":"Rolling Stone"}]\n```'
+                }]
+              },
+              groundingMetadata: {
+                webSearchQueries: ['Mystery Cut Obscure Band'],
+                groundingChunks: [{ web: { uri: 'https://example.com/interview', title: 'Rolling Stone Interview' } }]
+              }
+            }]
+          })
+        };
+      }
+      return { ok: false, status: 404, headers: new Headers({ 'content-type': 'application/json' }), text: async () => '{}' };
+    }
+  });
+
+  const groundedRes = await engine.fetchAnecdotes({ title: 'Mystery Cut', artist: 'Obscure Band', album: 'Deep LP' });
+  assert.ok(groundedRes && groundedRes.items.length === 1);
+  assert.equal(groundedRes.items[0].title, 'Grounded Track Fact');
+  assert.equal(groundedRes.modelLabel, 'gemini-3.8-flash');
+
+  const trackCalls = callRecords.filter((c) => !c.prompt.includes('about the album'));
+  assert.deepEqual(trackCalls.map((c) => c.model), ['gemini-4-hydrogen', 'gemini-3.8-flash']);
+  assert.deepEqual(trackCalls[0].body.tools, [{ google_search: {} }]);
+  assert.equal(trackCalls[0].body.generationConfig.responseMimeType, undefined, 'responseMimeType must be omitted when google_search tool is active');
+  assert.ok(trackCalls[0].prompt.includes('Share 0 to 3 genuine, track-specific music anecdotes'));
+  assert.equal(trackCalls[0].prompt.includes('Share 1 to 3 genuine, track-specific music anecdotes'), false);
+  assert.ok(trackCalls[0].prompt.includes('NEVER guess or infer a song\'s title origin'));
+  assert.ok(trackCalls[0].prompt.includes('Google Search Grounding is enabled'));
+
+  const groundedDec = logger.getCurrentSession().decisions.find((d) => d.scope === 'metadata.anecdotes');
+  assert.equal(groundedDec.detail.gemini.searchGroundingRequested, true);
+  assert.equal(groundedDec.detail.gemini.searchGroundingUsed, true);
+  assert.equal(groundedDec.detail.gemini.groundingChunksCount, 1);
+  assert.deepEqual(groundedDec.detail.gemini.webSearchQueries, ['Mystery Cut Obscure Band']);
+  assert.equal(groundedDec.detail.gemini.groundingSources[0].uri, 'https://example.com/interview');
+
+  // 2. When enableGeminiSearchGrounding is false, tools are omitted and responseMimeType is kept
+  Config.saveSettings({
+    demo: { enabled: false },
+    apis: { geminiApiKey: 'test-gem', geminiModel: 'gemini-3.5-flash-lite', enableGeminiSearchGrounding: false }
+  }, storage);
+  callRecords.length = 0;
+  await engine.fetchAnecdotes({ title: 'No Search Song', artist: 'Obscure Band', album: 'Deep LP' });
+  const noSearchTrack = callRecords.find((c) => !c.prompt.includes('about the album'));
+  assert.equal(noSearchTrack.body.tools, undefined);
+  assert.equal(noSearchTrack.body.generationConfig.responseMimeType, 'application/json');
+
+  // 3. HTTP 400 on google_search tool retries once on the same model without tools and sets searchGroundingRejected
+  let saw400Retry = false;
+  const retryEngine = new MetadataEngine({
+    cache: new TTLIndexedDBCache({ indexedDB: null }),
+    getSettings: () => ({ apis: { geminiApiKey: 'test-gem', geminiModel: 'gemini-4-hydrogen', enableGeminiSearchGrounding: true } }),
+    fetchFn: async (_url, init) => {
+      const body = JSON.parse(init.body);
+      if (body.tools) {
+        return { ok: false, status: 400, headers: new Headers({ 'content-type': 'application/json' }), text: async () => '{"error":{"code":400,"message":"Tool unsupported"}}' };
+      }
+      saw400Retry = true;
+      return {
+        ok: true,
+        status: 200,
+        headers: new Headers({ 'content-type': 'application/json' }),
+        text: async () => JSON.stringify({ candidates: [{ content: { parts: [{ text: '[]' }] } }] })
+      };
+    }
+  });
+  const retryGem = await retryEngine._callGemini('Test grounding fallback', { responseMimeType: 'application/json', googleSearchGrounding: true });
+  assert.equal(saw400Retry, true);
+  assert.equal(retryGem.ok, true);
+  assert.equal(retryGem.searchGroundingRequested, true);
+  assert.equal(retryGem.searchGroundingRejected, true);
+
+  // 4. Empty-search grounding guard: when Google Search runs (webSearchQueries.length > 0) with 0 groundingChunks, drop ungrounded track items
+  Config.saveSettings({
+    demo: { enabled: false },
+    apis: { geminiApiKey: 'test-gem', geminiModel: 'gemini-4-hydrogen', enableGeminiSearchGrounding: true }
+  }, storage);
+  const emptyChunkEngine = new MetadataEngine({
+    cache: new TTLIndexedDBCache({ indexedDB: null }),
+    logger,
+    getSettings: () => Config.loadSettings(storage),
+    fetchFn: async (_url, init) => {
+      const prompt = JSON.parse(init.body).contents[0].parts[0].text;
+      if (prompt.includes('about the album')) {
+        return { ok: true, status: 200, headers: new Headers({ 'content-type': 'application/json' }), text: async () => JSON.stringify({ candidates: [{ content: { parts: [{ text: '[]' }] } }] }) };
+      }
+      return {
+        ok: true,
+        status: 200,
+        headers: new Headers({ 'content-type': 'application/json' }),
+        text: async () => JSON.stringify({
+          candidates: [{
+            content: {
+              parts: [{
+                text: JSON.stringify([
+                  { title: 'Hallucinated Guess', category: 'Songwriting', body: 'This invented story has zero backing sources from search.', scope: 'track', confidence: 'high', sourceHint: 'interview' }
+                ])
+              }]
+            },
+            groundingMetadata: {
+              webSearchQueries: ['Unknown Track Zero Chunks'],
+              groundingChunks: []
+            }
+          }]
+        })
+      };
+    }
+  });
+  const emptyChunkStories = await emptyChunkEngine.fetchAnecdotes({ title: 'Zero Chunks Song', artist: 'Unknown Indie', album: 'No Wiki LP' });
+  assert.equal(emptyChunkStories, null, 'Track stories must be dropped when Google Search ran with 0 groundingChunks');
+  const emptyChunkWhispers = await emptyChunkEngine.fetchShowcaseWhispers({ title: 'Zero Chunks Song', artist: 'Unknown Indie', album: 'No Wiki LP' }, {});
+  assert.equal(emptyChunkWhispers.trackItems.length, 0, 'Track whispers must be dropped when Google Search ran with 0 groundingChunks');
+
+  // 5. Verify Default Settings and HTML checkbox for enableGeminiSearchGrounding
+  assert.equal(Config.DEFAULT_SETTINGS.apis.enableGeminiSearchGrounding, true);
+  const html = fs.readFileSync(path.join(__dirname, '..', 'index.html'), 'utf8');
+  assert.match(html, /id="set-gemini-search-grounding" type="checkbox" checked/);
+});
+
 
 
 

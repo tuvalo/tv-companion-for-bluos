@@ -153,7 +153,7 @@ async function withOnboardingDom(isWebDemo, fn) {
     'set-enable-lyrics', 'set-enable-credits', 'set-enable-anecdotes', 'set-enable-album',
     'set-enable-tracklist', 'set-enable-artist', 'set-enable-gallery', 'set-enable-related',
     'set-gemini-key', 'set-gemini-model', 'set-listenbrainz-token', 'set-listenbrainz-scrobble',
-    'set-audiodb-key', 'set-related-blurbs', 'set-lg-token',
+    'set-audiodb-key', 'set-related-blurbs', 'set-gemini-search-grounding', 'set-lg-token',
     'onboarding-dialog', 'onboarding-step-pills', 'onboarding-body', 'onboarding-save-status',
     'btn-onboarding-skip-all', 'btn-onboarding-prev', 'btn-onboarding-skip-step', 'btn-onboarding-next'
   ];

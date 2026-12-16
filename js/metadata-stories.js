@@ -22,6 +22,7 @@
   var containsHebrewScript = U.containsHebrewScript;
   var isPlaceholderArtist = U.isPlaceholderArtist;
   var isPlaceholderTitle = U.isPlaceholderTitle;
+  var isPlaceholderAlbum = U.isPlaceholderAlbum;
   var isNonTrackInput = U.isNonTrackInput;
   var normalizeKeyPart = U.normalizeKeyPart;
   var buildVersionedCacheKey = U.buildVersionedCacheKey;
@@ -34,7 +35,10 @@
   var parseJsonSafely = U.parseJsonSafely;
   var normalizeArtistComparisonKey = U.normalizeArtistComparisonKey;
   var isSameOrCurrentArtist = U.isSameOrCurrentArtist;
+  var stripWikiMarkup = U.stripWikiMarkup;
   var stripEditionSuffix = U.stripEditionSuffix;
+  var stripFeaturedArtistSuffix = U.stripFeaturedArtistSuffix;
+  var normalizeTrackComparisonTitle = U.normalizeTrackComparisonTitle;
   var buildMediaWikiCandidates = U.buildMediaWikiCandidates;
   var buildArtistWikiCandidates = U.buildArtistWikiCandidates;
   var isValidArtistWikipediaSummary = U.isValidArtistWikipediaSummary;
@@ -50,6 +54,367 @@
   // =========================================================================
   // 1. STORY VALIDATION & CANDIDATE HELPERS
   // =========================================================================
+
+  var NON_PROSE_ALBUM_SECTION_RE = /^(?:track\s*list(?:ing)?|personnel|credits?|charts?|weekly\s+charts?|year-?end\s+charts?|certifications?|release\s+history|references?|external\s+links?|see\s+also|notes?|bibliography|further\s+reading|discography|\u05E8\u05E9\u05D9\u05DE\u05EA\s+\u05E9\u05D9\u05E8\u05D9\u05DD|\u05E8\u05E9\u05D9\u05DE\u05EA\s+\u05D4\u05E9\u05DE\u05E2\u05D4|\u05DE\u05E9\u05EA\u05EA\u05E4\u05D9\u05DD|\u05E6\u05D5\u05D5\u05EA|\u05E7\u05E8\u05D3\u05D9\u05D8\u05D9\u05DD|\u05DE\u05E6\u05E2\u05D3\u05D9\u05DD|\u05E0\u05EA\u05D5\u05E0\u05D9\s+\u05DE\u05DB\u05D9\u05E8\u05D5\u05EA|\u05E7\u05D9\u05E9\u05D5\u05E8\u05D9\u05DD\s+\u05D7\u05D9\u05E6\u05D5\u05E0\u05D9\u05D9\u05DD|\u05D4\u05E2\u05E8\u05D5\u05EA\s+\u05E9\u05D5\u05DC\u05D9\u05D9\u05DD|\u05E8\u05D0\u05D5\s+\u05D2\u05DD|\u05DC\u05E7\u05E8\u05D9\u05D0\u05D4\s+\u05E0\u05D5\u05E1\u05E4\u05EA)$/i;
+  var SONG_MENTION_CUE_RE = /\b(?:title\s+track|song|single|track|music\s+video|opener|closer|ballad|anthem|duet|cover)\b|\u05E9\u05D9\u05E8\s+\u05D4\u05E0\u05D5\u05E9\u05D0|\u05D4\u05E9\u05D9\u05E8|\u05E9\u05D9\u05E8|\u05E1\u05D9\u05E0\u05D2\u05DC|\u05E8\u05E6\u05D5\u05E2\u05D4|\u05D5\u05D9\u05D3\u05D0\u05D5\s+\u05E7\u05DC\u05D9\u05E4|\u05D4\u05E7\u05D8\u05E2/i;
+
+  function removeBalancedDelimitedBlocks(str, openSeq, closeSeq) {
+    var s = String(str || '');
+    var out = '';
+    var i = 0;
+    var depth = 0;
+    var openLen = openSeq.length;
+    var closeLen = closeSeq.length;
+    while (i < s.length) {
+      if (s.slice(i, i + openLen) === openSeq) {
+        if (depth === 0) {
+          out += ' ';
+        }
+        depth += 1;
+        i += openLen;
+        continue;
+      }
+      if (depth > 0 && s.slice(i, i + closeLen) === closeSeq) {
+        depth -= 1;
+        i += closeLen;
+        continue;
+      }
+      if (depth === 0) {
+        out += s.charAt(i);
+      }
+      i += 1;
+    }
+    return out;
+  }
+
+  function removeSpecialWikiLinks(str) {
+    var s = String(str || '');
+    var prefixRe = /^\[\[\s*(?:File|Image|Category|\u05E7\u05D5\u05D1\u05E5|\u05EA\u05DE\u05D5\u05E0\u05D4|\u05E7\u05D8\u05D2\u05D5\u05E8\u05D9\u05D4)\s*:/i;
+    var out = '';
+    var i = 0;
+    while (i < s.length) {
+      if (s.charAt(i) === '[' && s.charAt(i + 1) === '[' && prefixRe.test(s.slice(i, i + 40))) {
+        var depth = 1;
+        i += 2;
+        while (i < s.length && depth > 0) {
+          if (s.charAt(i) === '[' && s.charAt(i + 1) === '[') {
+            depth += 1;
+            i += 2;
+          } else if (s.charAt(i) === ']' && s.charAt(i + 1) === ']') {
+            depth -= 1;
+            i += 2;
+          } else {
+            i += 1;
+          }
+        }
+        out += ' ';
+        continue;
+      }
+      out += s.charAt(i);
+      i += 1;
+    }
+    return out;
+  }
+
+  function extractAlbumInfoboxBlock(wikitext) {
+    var raw = String(wikitext || '');
+    var match = raw.match(/\{\{\s*(?:infobox\s+album|\u05D0\u05DC\u05D1\u05D5\u05DD)(?=[\s|}])/i);
+    if (!match || typeof match.index !== 'number') {
+      return '';
+    }
+    var i = match.index;
+    var depth = 0;
+    while (i < raw.length) {
+      if (raw.charAt(i) === '{' && raw.charAt(i + 1) === '{') {
+        depth += 1;
+        i += 2;
+        continue;
+      }
+      if (raw.charAt(i) === '}' && raw.charAt(i + 1) === '}') {
+        depth -= 1;
+        i += 2;
+        if (depth <= 0) {
+          return raw.slice(match.index, i);
+        }
+        continue;
+      }
+      i += 1;
+    }
+    return '';
+  }
+
+  function splitTopLevelInfoboxFields(infoboxBlock) {
+    if (!infoboxBlock || infoboxBlock.length < 4) {
+      return [];
+    }
+    var inner = infoboxBlock.slice(2, -2);
+    var fields = [];
+    var cur = '';
+    var braceDepth = 0;
+    var bracketDepth = 0;
+    for (var i = 0; i < inner.length; i += 1) {
+      var ch = inner.charAt(i);
+      var next = inner.charAt(i + 1);
+      if (ch === '{' && next === '{') {
+        braceDepth += 1;
+        cur += '{{';
+        i += 1;
+        continue;
+      }
+      if (ch === '}' && next === '}' && braceDepth > 0) {
+        braceDepth -= 1;
+        cur += '}}';
+        i += 1;
+        continue;
+      }
+      if (ch === '[' && next === '[') {
+        bracketDepth += 1;
+        cur += '[[';
+        i += 1;
+        continue;
+      }
+      if (ch === ']' && next === ']' && bracketDepth > 0) {
+        bracketDepth -= 1;
+        cur += ']]';
+        i += 1;
+        continue;
+      }
+      if (ch === '|' && braceDepth === 0 && bracketDepth === 0) {
+        fields.push(cur);
+        cur = '';
+        continue;
+      }
+      cur += ch;
+    }
+    if (cur) {
+      fields.push(cur);
+    }
+    return fields;
+  }
+
+  function cleanInfoboxFieldValue(rawVal) {
+    var s = String(rawVal || '')
+      .replace(/<!--[\s\S]*?-->/g, ' ')
+      .replace(/<ref[^>]*\/>/gi, ' ')
+      .replace(/<ref[^>]*>[\s\S]*?<\/ref>/gi, ' ');
+    s = stripWikiMarkup(s)
+      .replace(/\r?\n+/g, ', ')
+      .replace(/\s+/g, ' ')
+      .replace(/^[,\s|]+|[,\s|]+$/g, '')
+      .replace(/\s*,\s*(?:,\s*)+/g, ', ')
+      .trim();
+    if (!s || /^(?:none|unknown|n\/a|-+)$/i.test(s)) {
+      return '';
+    }
+    return s;
+  }
+
+  function extractAlbumFactsFromInfobox(wikitext, albumLabel) {
+    var block = extractAlbumInfoboxBlock(wikitext);
+    if (!block) {
+      return '';
+    }
+    var fields = splitTopLevelInfoboxFields(block);
+    var values = {
+      producer: '',
+      released: '',
+      studio: '',
+      recorded: '',
+      label: ''
+    };
+    for (var i = 0; i < fields.length; i += 1) {
+      var eqMatch = fields[i].match(/^\s*([^=\n]+?)\s*=\s*([\s\S]*)$/);
+      if (!eqMatch) continue;
+      var key = trimStr(eqMatch[1]).toLowerCase();
+      var val = cleanInfoboxFieldValue(eqMatch[2]);
+      if (!val) continue;
+      if (!values.producer && /^(?:producer|\u05DE\u05E4\u05D9\u05E7|\u05DE\u05E4\u05D9\u05E7\u05D9\u05DD|\u05D4\u05E4\u05E7\u05D4|\u05D4\u05E4\u05E7\u05D4\s+\u05DE\u05D5\u05D6\u05D9\u05E7\u05DC\u05D9\u05EA)$/.test(key)) {
+        values.producer = val;
+      } else if (!values.released && /^(?:released|\u05D9\u05E6\u05D0\s+\u05DC\u05D0\u05D5\u05E8)$/.test(key)) {
+        values.released = val;
+      } else if (!values.studio && /^(?:studio|\u05DE\u05E7\u05D5\u05DD\s+\u05D4\u05E7\u05DC\u05D8\u05D4|\u05D0\u05D5\u05DC\u05E4\u05DF)$/.test(key)) {
+        values.studio = val;
+      } else if (!values.recorded && /^(?:recorded|\u05D4\u05D5\u05E7\u05DC\u05D8)$/.test(key)) {
+        values.recorded = val;
+      } else if (!values.label && /^(?:label|\u05D7\u05D1\u05E8\u05EA\s+\u05EA\u05E7\u05DC\u05D9\u05D8\u05D9\u05DD)$/.test(key)) {
+        values.label = val;
+      }
+    }
+    var parts = [];
+    if (values.producer) parts.push('Producer: ' + values.producer);
+    if (values.released) parts.push('Released: ' + values.released);
+    if (values.studio) parts.push('Studio: ' + values.studio);
+    if (values.recorded) parts.push('Recorded: ' + values.recorded);
+    if (values.label) parts.push('Label: ' + values.label);
+    if (parts.length === 0) {
+      return '';
+    }
+    var labelText = trimStr(albumLabel) || 'Album';
+    return ('Verified Album Facts (' + labelText + '): ' + parts.join(' | ')).slice(0, 400);
+  }
+
+  function cleanAlbumNarrativeWikitext(wikitext) {
+    var s = String(wikitext || '').replace(/\r\n/g, '\n').replace(/\r/g, '\n');
+    s = s
+      .replace(/<!--[\s\S]*?-->/g, ' ')
+      .replace(/<ref[^>]*\/>/gi, ' ')
+      .replace(/<ref[^>]*>[\s\S]*?<\/ref>/gi, ' ');
+    s = removeBalancedDelimitedBlocks(s, '{{', '}}');
+    s = removeBalancedDelimitedBlocks(s, '{|', '|}');
+    s = removeSpecialWikiLinks(s);
+    s = s
+      .replace(/\[\[(?:[^|\]]*\|)?([^\]]+)\]\]/g, '$1')
+      .replace(/'''?/g, '')
+      .replace(/&nbsp;/gi, ' ')
+      .replace(/&ndash;|&mdash;/gi, '\u2013')
+      .replace(/<br\s*\/?>/gi, '\n')
+      .replace(/<[^>]+>/g, ' ');
+    var lines = s.split('\n');
+    var normalizedLines = [];
+    for (var i = 0; i < lines.length; i += 1) {
+      normalizedLines.push(lines[i].replace(/[ \t]+/g, ' ').trim());
+    }
+    return normalizedLines.join('\n').replace(/\n{3,}/g, '\n\n').trim();
+  }
+
+  function splitWikitextIntoSections(cleanedText) {
+    var lines = String(cleanedText || '').split('\n');
+    var sections = [];
+    var currentHeading = '';
+    var buffer = [];
+    for (var i = 0; i < lines.length; i += 1) {
+      var line = lines[i];
+      var headingMatch = line.match(/^={2,}\s*(.+?)\s*={2,}\s*$/);
+      if (headingMatch) {
+        if (buffer.length > 0) {
+          sections.push({ heading: currentHeading, text: buffer.join('\n').trim() });
+          buffer = [];
+        }
+        currentHeading = trimStr(headingMatch[1]);
+      } else {
+        buffer.push(line);
+      }
+    }
+    if (buffer.length > 0) {
+      sections.push({ heading: currentHeading, text: buffer.join('\n').trim() });
+    }
+    return sections;
+  }
+
+  function buildTrackMentionVariants(trackTitle) {
+    var base = stripEditionSuffix(trackTitle);
+    var noFeat = stripFeaturedArtistSuffix(base || trackTitle);
+    var rawList = [base, noFeat];
+    var out = [];
+    for (var i = 0; i < rawList.length; i += 1) {
+      var v = trimStr(rawList[i]);
+      if (v.length >= 2 && out.indexOf(v) === -1) {
+        out.push(v);
+      }
+    }
+    return out;
+  }
+
+  function paragraphMentionsTrackVariant(paragraph, variant, isTitleTrack, isLeadParagraph) {
+    var escaped = escapeRegexLiteral(variant);
+    var boundaryRe = new RegExp('(?:^|[^A-Za-z0-9\\u0590-\\u05FF])' + escaped + '(?=$|[^A-Za-z0-9\\u0590-\\u05FF])', 'i');
+    if (!boundaryRe.test(paragraph)) {
+      return false;
+    }
+    var quotedRe = new RegExp('["\'\\u201C\\u201D\\u2018\\u2019\\u05F4]' + escaped + '["\'\\u201C\\u201D\\u2018\\u2019\\u05F4]', 'i');
+    var hasQuoted = quotedRe.test(paragraph);
+    var hasSongCue = SONG_MENTION_CUE_RE.test(paragraph);
+
+    if (isTitleTrack) {
+      if (isLeadParagraph && !/\b(?:title\s+track|single)\b|\u05E9\u05D9\u05E8\s+\u05D4\u05E0\u05D5\u05E9\u05D0|\u05E1\u05D9\u05E0\u05D2\u05DC/i.test(paragraph)) {
+        return false;
+      }
+      return hasSongCue || hasQuoted;
+    }
+    if (variant.length <= 3) {
+      return hasQuoted || hasSongCue;
+    }
+    return true;
+  }
+
+  /**
+   * Extracts verified album facts (infobox) and prose paragraphs mentioning `trackTitle`
+   * from a parent album's Wikipedia wikitext while skipping non-prose tables/lists.
+   */
+  function extractTrackContextFromAlbumWikitext(wikitext, trackTitle, options) {
+    var opts = options || {};
+    var pageTitle = trimStr(opts.pageTitle || '');
+    var raw = String(wikitext || '');
+    var emptyOut = {
+      validAlbumPage: false,
+      hasTrackMention: false,
+      trackMentionsText: '',
+      albumFactsText: '',
+      pageTitle: pageTitle
+    };
+    if (!raw) {
+      return emptyOut;
+    }
+
+    var artistName = trimStr(opts.artistName || '');
+    var albumName = trimStr(opts.albumName || '');
+    var hasAlbumInfobox = /\{\{\s*(?:infobox\s+album|\u05D0\u05DC\u05D1\u05D5\u05DD)(?=[\s|}])/i.test(raw);
+    var hasMusicKeyword = /\b(?:album|studio\s+album|track\s+listing)\b|\u05D0\u05DC\u05D1\u05D5\u05DD|\u05E8\u05E9\u05D9\u05DE\u05EA\s+\u05E9\u05D9\u05E8\u05D9\u05DD|\u05D4\u05D5\u05E4\u05E7|\u05E9\u05D9\u05E8/i.test(raw.slice(0, 4000));
+    if (!hasAlbumInfobox && !hasMusicKeyword) {
+      return emptyOut;
+    }
+    if (artistName && !isPlaceholderArtist(artistName)) {
+      var artistNorm = artistName.toLowerCase();
+      var haystack = (pageTitle + ' ' + raw.slice(0, 6000)).toLowerCase();
+      if (haystack.indexOf(artistNorm) === -1) {
+        return emptyOut;
+      }
+    }
+
+    var albumFactsText = extractAlbumFactsFromInfobox(raw, albumName || pageTitle);
+    var cleaned = cleanAlbumNarrativeWikitext(raw);
+    var sections = splitWikitextIntoSections(cleaned);
+    var variants = buildTrackMentionVariants(trackTitle);
+    var albumBaseNorm = albumName ? normalizeTrackComparisonTitle(stripEditionSuffix(albumName)) : '';
+
+    var matchedParagraphs = [];
+    if (variants.length > 0) {
+      for (var si = 0; si < sections.length; si += 1) {
+        var sec = sections[si];
+        if (sec.heading && NON_PROSE_ALBUM_SECTION_RE.test(sec.heading)) {
+          continue;
+        }
+        var paras = sec.text.split(/\n{2,}/);
+        for (var pi = 0; pi < paras.length; pi += 1) {
+          var para = trimStr(paras[pi].replace(/\s+/g, ' '));
+          if (para.length < 35) {
+            continue;
+          }
+          var isLeadPara = !sec.heading && pi === 0;
+          var matched = false;
+          for (var vi = 0; vi < variants.length; vi += 1) {
+            var isTitleTrack = Boolean(albumBaseNorm && normalizeTrackComparisonTitle(variants[vi]) === albumBaseNorm);
+            if (paragraphMentionsTrackVariant(para, variants[vi], isTitleTrack, isLeadPara)) {
+              matched = true;
+              break;
+            }
+          }
+          if (matched && matchedParagraphs.indexOf(para) === -1) {
+            matchedParagraphs.push(para);
+          }
+        }
+      }
+    }
+
+    var trackMentionsText = matchedParagraphs.join('\n\n').slice(0, 1600).trim();
+    return {
+      validAlbumPage: true,
+      hasTrackMention: Boolean(trackMentionsText),
+      trackMentionsText: trackMentionsText,
+      albumFactsText: albumFactsText,
+      pageTitle: pageTitle
+    };
+  }
 
   function summarizeCreditsContext(creditsObj) {
     if (!creditsObj || typeof creditsObj !== 'object') {
@@ -898,6 +1263,36 @@
   function attach(MetadataEngine) {
     if (!MetadataEngine || !MetadataEngine.prototype) return;
 
+  MetadataEngine.prototype._resolveAlbumWikitextForTrack = function (norm, signal, isHebrewTrack, opts) {
+    var self = this;
+    var o = opts || {};
+    if (!norm || !norm.album || isPlaceholderAlbum(norm.album) || (signal && signal.aborted)) {
+      return Promise.resolve(null);
+    }
+    var langKey = isHebrewTrack ? 'he' : 'en';
+    var cacheKey = langKey + '::' + normalizeKeyPart(norm.artist) + '::' + normalizeKeyPart(norm.album);
+    var memCache = self._albumWikiPageCache || (self._albumWikiPageCache = Object.create(null));
+    if (Object.prototype.hasOwnProperty.call(memCache, cacheKey)) {
+      var cachedEntry = memCache[cacheKey];
+      return Promise.resolve(cachedEntry && cachedEntry.page ? cachedEntry.page : null);
+    }
+    if (o.cacheOnly) {
+      return Promise.resolve(null);
+    }
+    var candidates = buildMediaWikiCandidates(norm.album, 'album', norm.artist, isHebrewTrack);
+    if (!candidates || candidates.length === 0) {
+      return Promise.resolve(null);
+    }
+    return self._fetchWikipediaWikitext(candidates, signal).then(function (page) {
+      if (!(signal && signal.aborted)) {
+        memCache[cacheKey] = page && page.wikitext ? { page: page } : { notFound: true };
+      }
+      return page && page.wikitext ? page : null;
+    }).catch(function () {
+      return null;
+    });
+  };
+
   MetadataEngine.prototype._resolveTrackStoryReference = function (norm, opts) {
     var self = this;
     var o = opts || {};
@@ -979,12 +1374,29 @@
     return Promise.all([trackWikiPromise, creditsRefPromise]).then(function (res) {
       var wikiInfo = res[0] || { wiki: null, debug: null };
       var resolvedCredits = res[1] || null;
-      return {
-        trackWiki: wikiInfo.wiki,
-        trackWikiDebug: wikiInfo.debug,
-        resolvedCredits: resolvedCredits,
-        creditTrackRef: summarizeCreditsContext(resolvedCredits)
-      };
+      var canUseAlbumWikitext = Boolean(!skipWikiLookup && norm.album && !isPlaceholderAlbum(norm.album));
+      var albumWikiPagePromise = canUseAlbumWikitext
+        ? self._resolveAlbumWikitextForTrack(norm, signal, isHebrewTrack, { cacheOnly: Boolean(wikiInfo.wiki) })
+        : Promise.resolve(null);
+      return albumWikiPagePromise.then(function (albumPage) {
+        var albumWikitextCtx = (albumPage && albumPage.wikitext)
+          ? extractTrackContextFromAlbumWikitext(albumPage.wikitext, norm.title, {
+              albumName: norm.album,
+              artistName: norm.artist,
+              pageTitle: albumPage.title
+            })
+          : null;
+        if (!albumWikitextCtx || !albumWikitextCtx.validAlbumPage) {
+          albumWikitextCtx = null;
+        }
+        return {
+          trackWiki: wikiInfo.wiki,
+          trackWikiDebug: wikiInfo.debug,
+          resolvedCredits: resolvedCredits,
+          creditTrackRef: summarizeCreditsContext(resolvedCredits),
+          albumWikitextCtx: albumWikitextCtx
+        };
+      });
     });
   };
 
@@ -1114,6 +1526,7 @@
           track: null,
           album: null,
           artist: null,
+          albumWikitext: null,
           externalContextLength: externalContextText.length
         },
         gemini: null,
@@ -1144,11 +1557,14 @@
 
       var isHebrewTrack = containsHebrewScript(norm.title) || containsHebrewScript(norm.artist);
       var langVariant = isHebrewTrack ? 'he' : 'en';
+      var storyModel = typeof resolveGeminiModelForTier === 'function'
+        ? resolveGeminiModelForTier(apis.geminiModel, 'rich')
+        : apis.geminiModel;
       var aiTrackCacheKey = apis.geminiApiKey
-        ? buildVersionedCacheKey('anecdotesAi', apis.geminiModel, norm.artist, norm.album, norm.title)
+        ? buildVersionedCacheKey('anecdotesAi', storyModel, norm.artist, norm.album, norm.title)
         : '';
       var aiAlbumCacheKey = (apis.geminiApiKey && norm.album && !isVariousArtist && !hasPreFetchedTrackSummary)
-        ? buildVersionedCacheKey('anecdotesAlbum', apis.geminiModel + ':' + langVariant, norm.artist, norm.album, '')
+        ? buildVersionedCacheKey('anecdotesAlbum', storyModel + ':' + langVariant, norm.artist, norm.album, '')
         : '';
       var wikiCacheKey = buildVersionedCacheKey('anecdotesWiki', '', norm.artist, norm.album, norm.title);
       var topicFilterOpts = { artist: norm.artist, album: norm.album };
@@ -1298,6 +1714,7 @@
             return self._callGemini(promptLines.join('\n'), {
               responseMimeType: 'application/json',
               temperature: 0.35,
+              tier: 'rich',
               signal: signal
             }).then(function (gemRes) {
               if (!gemRes || !gemRes.ok) {
@@ -1306,11 +1723,11 @@
               var inspected = parseStoryBatch(gemRes.text, 'album', 5, [], Boolean(albRef.albumRefText), [], false);
               var toStore = {
                 items: inspected.kept,
-                modelLabel: gemRes.model || apis.geminiModel,
+                modelLabel: gemRes.model || storyModel,
                 savedAt: Date.now()
               };
               var albumStoriesTtl = typeof resolveRichGeminiCacheTtlDays === 'function'
-                ? resolveRichGeminiCacheTtlDays(gemRes.model || apis.geminiModel, ttls.anecdotesTtlDays)
+                ? resolveRichGeminiCacheTtlDays(gemRes.model || storyModel, ttls.anecdotesTtlDays)
                 : ttls.anecdotesTtlDays;
               return self._cacheSet(aiAlbumCacheKey, toStore, albumStoriesTtl).then(function () {
                 return {
@@ -1343,10 +1760,20 @@
           return null;
         }
         var albumRes = phase1[0] || { items: [], wikiInfo: null, fromCache: false, source: 'none' };
-        var trackRef = phase1[1] || { trackWiki: null, trackWikiDebug: null, creditTrackRef: '' };
+        var trackRef = phase1[1] || { trackWiki: null, trackWikiDebug: null, creditTrackRef: '', albumWikitextCtx: null };
         var cachedTrack = phase1[2] || null;
         var trackWiki = trackRef.trackWiki;
+        var albumWikitextCtx = (trackRef.albumWikitextCtx && trackRef.albumWikitextCtx.validAlbumPage)
+          ? trackRef.albumWikitextCtx
+          : null;
         debugTrace.wikipedia.track = trackRef.trackWikiDebug;
+        debugTrace.wikipedia.albumWikitext = albumWikitextCtx
+          ? {
+              pageTitle: albumWikitextCtx.pageTitle,
+              hasTrackMention: Boolean(albumWikitextCtx.hasTrackMention),
+              hasAlbumFacts: Boolean(albumWikitextCtx.albumFactsText)
+            }
+          : null;
 
         function buildWikipediaFallback(wikiObj, explicitScope) {
           var fallbackExtract = (wikiObj && wikiObj.extract) || externalContextText;
@@ -1409,7 +1836,7 @@
               albumBatch: albumItemsAll,
               isAiGenerated: true,
               badgeText: AI_BADGE_TEXT,
-              modelLabel: (trackGemRes && trackGemRes.model) || (albumRes.gemRes && albumRes.gemRes.model) || apis.geminiModel,
+              modelLabel: (trackGemRes && trackGemRes.model) || (albumRes.gemRes && albumRes.gemRes.model) || storyModel,
               source: 'gemini',
               sourceLabel: 'AI Insight \u2022 Generated by Google Gemini',
               filteredSeenCount: debugTrace.albumSession.filteredBySeenSession.length,
@@ -1543,11 +1970,23 @@
 
         // Build track-specific Gemini prompt (shared track-first philosophy with Track Whispers)
         var trackWikiExtract = trackWiki && trackWiki.extract ? trackWiki.extract.slice(0, 2400) : '';
+        var albumTrackMentionText = albumWikitextCtx && albumWikitextCtx.trackMentionsText
+          ? albumWikitextCtx.trackMentionsText.slice(0, 1600)
+          : '';
+        var albumFactsText = albumWikitextCtx && albumWikitextCtx.albumFactsText
+          ? albumWikitextCtx.albumFactsText
+          : '';
         var combinedTrackContext = [
           trackWikiExtract,
+          albumTrackMentionText
+            ? ('Parent Album Wikipedia Excerpt mentioning "' + norm.title + '" (' + (albumWikitextCtx.pageTitle || norm.album) + '):\n' + albumTrackMentionText)
+            : '',
+          albumFactsText,
           trackRef.creditTrackRef ? ('Verified Track Credits: ' + trackRef.creditTrackRef) : '',
           externalContextText
-        ].filter(Boolean).join('\n\n').slice(0, 3000);
+        ].filter(Boolean).join('\n\n').slice(0, 3600);
+        var hasTrackSpecificGround = Boolean(trackWikiExtract || albumTrackMentionText || externalContextText);
+        var useGoogleSearchGrounding = Boolean(apis.enableGeminiSearchGrounding !== false && !hasTrackSpecificGround);
 
         var albumBatchTitles = (Array.isArray(albumRes.items) ? albumRes.items : [])
           .map(function (it) { return trimStr(it && it.title); })
@@ -1603,9 +2042,9 @@
         var albumClause = norm.album ? (' (from the album "' + norm.album + '")') : '';
         var promptLines = [
           'You are a witty, deeply knowledgeable music storyteller and liner-notes editor writing for a living-room TV music lounge.',
-          (combinedTrackContext || promptSeenTopics.length > 0
-            ? 'Share 0 to 3 genuine, track-specific music anecdotes about the song "'
-            : 'Share 1 to 3 genuine, track-specific music anecdotes about the song "') +
+          (hasTrackSpecificGround && promptSeenTopics.length === 0
+            ? 'Share 1 to 3 genuine, track-specific music anecdotes about the song "'
+            : 'Share 0 to 3 genuine, track-specific music anecdotes about the song "') +
             norm.title + '" performed by "' + norm.artist + '"' + albumClause +
             ' (return [] if you cannot reliably identify distinct verified facts for THIS track).',
           '',
@@ -1620,7 +2059,12 @@
           'Accuracy & Grounding Rules:',
           '- Share real, established facts or widely documented anecdotes specifically about THIS track: songwriting, lyrical inspiration, studio/arrangement craft, collaborator role, live legacy, or release/chart/reception story.',
           '- Avoid generic parent-album overview trivia (album-level stories are handled separately).',
-          '- NEVER invent fake studio accidents, quotes, bets, or personnel. Returning 1 to 3 real items (or []) is better than guessing.',
+          '- NEVER invent fake studio accidents, quotes, bets, or personnel. Returning 0 to 3 real items (or []) is better than guessing.',
+          '- NEVER guess or infer a song\'s title origin, namesake, dedication, or lyrical meaning from the title word alone (for example, never assume a personal or Hebrew name refers to a biblical figure) or from general artist stereotypes; if you cannot verify facts for THIS specific song, return [].',
+          '- NEVER attribute production, songwriting, or instruments to anyone contradicting the Verified Album Facts or Verified Track Credits below, and never guess a producer from memory.',
+          useGoogleSearchGrounding
+            ? ('- Google Search Grounding is enabled: use Google Search to verify track-specific facts about "' + norm.title + '" by "' + norm.artist + '" before writing any anecdote. Include ONLY facts backed by verified search results; if Google Search finds no reliable facts about THIS specific song, return [].')
+            : '',
           '',
           'Story Mix & Tone Guidelines:',
           '- When genuine funny, quirky, or behind-the-scenes stories exist for this song, include 1 to 2 of them using category "Funny & Quirky", "Happy Accident", or "Behind the Scenes".',
@@ -1644,6 +2088,8 @@
         return self._callGemini(promptLines.join('\n'), {
           responseMimeType: 'application/json',
           temperature: 0.35,
+          tier: 'rich',
+          googleSearchGrounding: useGoogleSearchGrounding,
           signal: signal
         }).then(function (geminiRes) {
           if (signal && signal.aborted) {
@@ -1654,15 +2100,23 @@
             'track',
             3,
             seenStoryTopics,
-            Boolean(combinedTrackContext),
+            Boolean(combinedTrackContext || geminiRes.groundingChunksCount > 0),
             [],
             true
+          );
+
+          var emptySearchGrounding = Boolean(
+            useGoogleSearchGrounding &&
+            geminiRes.hasGroundingMetadata &&
+            Array.isArray(geminiRes.webSearchQueries) &&
+            geminiRes.webSearchQueries.length > 0 &&
+            geminiRes.groundingChunksCount === 0
           );
 
           debugTrace.gemini = {
             hasKey: true,
             configuredModel: apis.geminiModel,
-            usedModel: geminiRes.model || apis.geminiModel,
+            usedModel: geminiRes.model || storyModel,
             ok: Boolean(geminiRes.ok),
             status: geminiRes.status !== undefined ? geminiRes.status : 0,
             finishReason: geminiRes.finishReason || '',
@@ -1671,11 +2125,28 @@
             attempts: Array.isArray(geminiRes.attempts) ? geminiRes.attempts : [],
             rawText: geminiRes.text ? String(geminiRes.text).slice(0, 2500) : '',
             parsedType: Array.isArray(inspected.parsed) ? ('array(' + inspected.parsed.length + ')') : (inspected.parsed === null ? 'null' : typeof inspected.parsed),
-            rawItemsCount: inspected.rawItems.length
+            rawItemsCount: inspected.rawItems.length,
+            searchGroundingRequested: Boolean(geminiRes.searchGroundingRequested),
+            searchGroundingUsed: Boolean(geminiRes.searchGroundingUsed),
+            searchGroundingRejected: Boolean(geminiRes.searchGroundingRejected),
+            groundingChunksCount: typeof geminiRes.groundingChunksCount === 'number' ? geminiRes.groundingChunksCount : 0,
+            webSearchQueries: Array.isArray(geminiRes.webSearchQueries) ? geminiRes.webSearchQueries : [],
+            groundingSources: Array.isArray(geminiRes.groundingSources) ? geminiRes.groundingSources : []
           };
           debugTrace.albumSession.filteredBySeenSession = debugTrace.albumSession.filteredBySeenSession.concat(inspected.filteredSeen);
 
           var trackItems = inspected.kept;
+          if (emptySearchGrounding && trackItems.length > 0) {
+            trackItems = [];
+            inspected.preSeenValid = [];
+            debugTrace.gemini.groundingGuardReason = 'Dropped ungrounded items after Google Search returned 0 grounding chunks';
+            for (var di = 0; di < debugTrace.itemDecisions.length; di += 1) {
+              if (debugTrace.itemDecisions[di] && debugTrace.itemDecisions[di].kept) {
+                debugTrace.itemDecisions[di].kept = false;
+                debugTrace.itemDecisions[di].rejectReason = 'Rejected: Google Search ran with 0 grounding chunks';
+              }
+            }
+          }
           if (trackItems.length > 0) {
             var cachePromise = Promise.resolve();
             if (!shouldBypassCanonicalCacheWrite && aiTrackCacheKey) {
@@ -1683,12 +2154,12 @@
                 items: trackItems,
                 isAiGenerated: true,
                 badgeText: AI_BADGE_TEXT,
-                modelLabel: geminiRes.model,
+                modelLabel: geminiRes.model || storyModel,
                 source: 'gemini',
                 sourceLabel: 'AI Insight \u2022 Generated by Google Gemini'
               };
               var trackStoriesTtl = typeof resolveRichGeminiCacheTtlDays === 'function'
-                ? resolveRichGeminiCacheTtlDays(geminiRes.model || apis.geminiModel, ttls.anecdotesTtlDays)
+                ? resolveRichGeminiCacheTtlDays(geminiRes.model || storyModel, ttls.anecdotesTtlDays)
                 : ttls.anecdotesTtlDays;
               cachePromise = self._cacheSet(aiTrackCacheKey, canonicalTrackPayload, trackStoriesTtl);
             }
@@ -2487,9 +2958,14 @@
             refText ? ('\nVerified Reference Context:\n' + refText) : ''
           ].filter(Boolean).join('\n');
 
+          var richWhisperModel = typeof resolveGeminiModelForTier === 'function'
+            ? resolveGeminiModelForTier(apis.geminiModel, 'rich')
+            : apis.geminiModel;
+
           return self._callGemini(prompt, {
             responseMimeType: 'application/json',
             temperature: 0.3,
+            tier: 'rich',
             signal: signal
           }).then(function (gemRes) {
             if (!gemRes || !gemRes.ok) {
@@ -2498,11 +2974,11 @@
             var inspected = parseAndInspectBatch(gemRes.text, 'album', 6, [], [], Boolean(refText));
             var toStore = {
               items: inspected.kept,
-              modelLabel: gemRes.model || apis.geminiModel,
+              modelLabel: gemRes.model || richWhisperModel,
               savedAt: Date.now()
             };
             var albumWhisperTtl = typeof resolveRichGeminiCacheTtlDays === 'function'
-              ? resolveRichGeminiCacheTtlDays(gemRes.model || apis.geminiModel, ttls.anecdotesTtlDays)
+              ? resolveRichGeminiCacheTtlDays(gemRes.model || richWhisperModel, ttls.anecdotesTtlDays)
               : ttls.anecdotesTtlDays;
             return self._cacheSet(albumWhisperKey, toStore, albumWhisperTtl).then(function () {
               return { items: inspected.kept, decisions: inspected.decisions, fromCache: false, source: 'gemini' };
@@ -2543,17 +3019,32 @@
         }).then(function (trackRefRes) {
           var trackWiki = trackRefRes.trackWiki;
           var wikiTrackRef = trackWiki && trackWiki.extract ? trackWiki.extract.slice(0, 1800) : '';
+          var albumWikitextCtx = (trackRefRes.albumWikitextCtx && trackRefRes.albumWikitextCtx.validAlbumPage)
+            ? trackRefRes.albumWikitextCtx
+            : null;
+          var albumTrackMentionText = albumWikitextCtx && albumWikitextCtx.trackMentionsText
+            ? albumWikitextCtx.trackMentionsText.slice(0, 1200)
+            : '';
+          var albumFactsText = albumWikitextCtx && albumWikitextCtx.albumFactsText
+            ? albumWikitextCtx.albumFactsText
+            : '';
           var anecdoteTrackRef = buildAnecdotesReferenceLines(ctx.anecdotes);
           var creditTrackRef = trackRefRes.creditTrackRef || '';
-          var hasRichTrackRef = Boolean(wikiTrackRef || anecdoteTrackRef);
+          var hasTrackSpecificGround = Boolean(wikiTrackRef || albumTrackMentionText || anecdoteTrackRef);
+          var hasRichTrackRef = hasTrackSpecificGround;
           var trackRef = [
             wikiTrackRef,
+            albumTrackMentionText
+              ? ('Parent Album Wikipedia Excerpt mentioning "' + norm.title + '" (' + (albumWikitextCtx.pageTitle || norm.album) + '):\n' + albumTrackMentionText)
+              : '',
+            albumFactsText,
             anecdoteTrackRef ? ('Resolved Track Stories:\n' + anecdoteTrackRef) : '',
             creditTrackRef ? ('Verified Track Credits: ' + creditTrackRef) : ''
-          ].filter(Boolean).join('\n\n').slice(0, 2600);
+          ].filter(Boolean).join('\n\n').slice(0, 2800);
           var avoidLines = uniqueStrings(
             albumTexts.concat(seenCombined.slice(0, 15).map(function (s) { return s.title || ''; }))
           ).filter(Boolean);
+          var useGoogleSearchGrounding = Boolean(apis.enableGeminiSearchGrounding !== false && !hasTrackSpecificGround);
 
           var prompt = [
             'You are a music curator creating subtle 1-sentence ambient screen whispers for a pure showcase TV display.',
@@ -2568,16 +3059,27 @@
             'Strict Rules:',
             '- Each item MUST be 1 complete, self-contained sentence (45 to 170 characters) about THIS track: songwriting, lyrical inspiration, studio/arrangement detail, collaborator role, live legacy, or release/chart/reception story.',
             '- NEVER invent quotes, studio myths, or fake facts; ground claims in verified history or the reference context below and avoid repeating album-wide overview trivia.',
+            '- NEVER guess or infer a song\'s title origin, namesake, or lyrical meaning from the title word alone (e.g., never assume a personal or Hebrew name refers to a biblical figure) or from general artist stereotypes; return [] if unsure.',
+            '- NEVER attribute production or instruments to anyone contradicting Verified Album Facts or Verified Track Credits below.',
             '- NEVER turn bare performer/producer credits into generic album-level filler (e.g. "Musicians X and Y played on this album"); only cite a collaborator if there is a concrete story about THIS song.',
             '- NO clichés ("iconic", "classic"), NO dry release date/writer list boilerplate.',
+            useGoogleSearchGrounding
+              ? ('- Google Search Grounding is enabled: use Google Search to verify track-specific facts about "' + norm.title + '" by "' + norm.artist + '" before writing any whisper; return [] if search finds no reliable facts for THIS song.')
+              : '',
             avoidLines.length > 0 ? ('- Do NOT repeat or overlap with these already-covered notes:\n' + avoidLines.slice(0, 12).map(function (l) { return '  * ' + l; }).join('\n')) : '',
             '- Return ONLY a JSON array of objects: { "text": "...", "scope": "track", "confidence": "high"|"medium"|"low", "sourceHint": "..." }.',
             trackRef ? ('\nVerified Track Reference Context:\n' + trackRef) : ''
           ].filter(Boolean).join('\n');
 
+          var richWhisperTrackModel = typeof resolveGeminiModelForTier === 'function'
+            ? resolveGeminiModelForTier(apis.geminiModel, 'rich')
+            : apis.geminiModel;
+
           return self._callGemini(prompt, {
             responseMimeType: 'application/json',
             temperature: 0.3,
+            tier: 'rich',
+            googleSearchGrounding: useGoogleSearchGrounding,
             signal: signal
           }).then(function (gemRes) {
             if (!gemRes || !gemRes.ok) {
@@ -2587,8 +3089,23 @@
               }
               return { items: [], decisions: [], fromCache: false, source: 'error' };
             }
-            var inspected = parseAndInspectBatch(gemRes.text, 'track', 3, albumTexts, seenCombined, Boolean(trackRef));
-            var finalItems = inspected.kept;
+            var inspected = parseAndInspectBatch(gemRes.text, 'track', 3, albumTexts, seenCombined, Boolean(trackRef || gemRes.groundingChunksCount > 0));
+            var emptySearchGrounding = Boolean(
+              useGoogleSearchGrounding &&
+              gemRes.hasGroundingMetadata &&
+              Array.isArray(gemRes.webSearchQueries) &&
+              gemRes.webSearchQueries.length > 0 &&
+              gemRes.groundingChunksCount === 0
+            );
+            var finalItems = emptySearchGrounding ? [] : inspected.kept;
+            if (emptySearchGrounding) {
+              for (var dwi = 0; dwi < inspected.decisions.length; dwi += 1) {
+                if (inspected.decisions[dwi] && inspected.decisions[dwi].kept) {
+                  inspected.decisions[dwi].kept = false;
+                  inspected.decisions[dwi].rejectReason = 'Rejected: Google Search ran with 0 grounding chunks';
+                }
+              }
+            }
             var finalSource = 'gemini';
             if (finalItems.length === 0) {
               var fallbackItems = extractTrackWhispersFromAnecdotes(ctx.anecdotes, albumTexts, seenCombined);
@@ -2599,11 +3116,11 @@
             }
             var toStore = {
               items: finalItems,
-              modelLabel: gemRes.model || apis.geminiModel,
+              modelLabel: gemRes.model || richWhisperTrackModel,
               savedAt: Date.now()
             };
             var trackWhisperTtl = typeof resolveRichGeminiCacheTtlDays === 'function'
-              ? resolveRichGeminiCacheTtlDays(gemRes.model || apis.geminiModel, ttls.anecdotesTtlDays)
+              ? resolveRichGeminiCacheTtlDays(gemRes.model || richWhisperTrackModel, ttls.anecdotesTtlDays)
               : ttls.anecdotesTtlDays;
             return self._cacheSet(trackWhisperKey, toStore, trackWhisperTtl).then(function () {
               return { items: finalItems, decisions: inspected.decisions, fromCache: false, source: finalSource };
@@ -2650,6 +3167,7 @@
 
   var api = {
     attach: attach,
+    extractTrackContextFromAlbumWikitext: extractTrackContextFromAlbumWikitext,
     selectCollaboratorCandidates: selectCollaboratorCandidates,
     inspectCollaboratorWikiSummary: inspectCollaboratorWikiSummary,
     isBandMemberBioForArtist: isBandMemberBioForArtist,

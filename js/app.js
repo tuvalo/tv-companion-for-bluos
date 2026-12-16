@@ -640,7 +640,8 @@
       prevApis.geminiModel !== nextApis.geminiModel ||
       prevApis.listenbrainzToken !== nextApis.listenbrainzToken ||
       prevApis.theAudioDbApiKey !== nextApis.theAudioDbApiKey ||
-      Boolean(prevApis.enableRelatedBlurbs !== false) !== Boolean(nextApis.enableRelatedBlurbs !== false);
+      Boolean(prevApis.enableRelatedBlurbs !== false) !== Boolean(nextApis.enableRelatedBlurbs !== false) ||
+      Boolean(prevApis.enableGeminiSearchGrounding !== false) !== Boolean(nextApis.enableGeminiSearchGrounding !== false);
 
     var viewKeys = ['lyrics', 'credits', 'anecdotes', 'album', 'tracklist', 'artist', 'gallery', 'related'];
     var viewsChanged = false;

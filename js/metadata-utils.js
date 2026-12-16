@@ -183,8 +183,8 @@
     lyricsArtistAlias: 1,
     artist: 4,
     album: 4,
-    anecdotesAi: 8,
-    anecdotesAlbum: 1,
+    anecdotesAi: 9,
+    anecdotesAlbum: 2,
     anecdotesWiki: 4,
     credits: 8,
     gallery: 2,
@@ -193,8 +193,8 @@
     collaborator: 2,
     collaboratorFame: 1,
     collaboratorCrossover: 2,
-    whispersTrack: 3,
-    whispersAlbum: 1,
+    whispersTrack: 4,
+    whispersAlbum: 2,
     related: 5,
     relatedListenBrainzRaw: 1,
     explorePerson: 4,
@@ -347,12 +347,18 @@
       enableRelatedBlurbs = false;
     }
 
+    var enableGeminiSearchGrounding = true;
+    if (apis.enableGeminiSearchGrounding === false || apiKeys.enableGeminiSearchGrounding === false || s.enableGeminiSearchGrounding === false) {
+      enableGeminiSearchGrounding = false;
+    }
+
     return {
       geminiApiKey: geminiApiKey,
       geminiModel: geminiModel,
       listenbrainzToken: listenbrainzToken,
       theAudioDbApiKey: theAudioDbApiKey,
-      enableRelatedBlurbs: enableRelatedBlurbs
+      enableRelatedBlurbs: enableRelatedBlurbs,
+      enableGeminiSearchGrounding: enableGeminiSearchGrounding
     };
   }
 
@@ -599,6 +605,9 @@
 
   function resolveGeminiModelForTier(configuredModel, tier) {
     var clean = trimStr(configuredModel) || DEFAULT_GEMINI_MODEL;
+    if (tier === 'rich') {
+      return isRichGeminiModel(clean) ? clean : DEFAULT_GEMINI_MODEL;
+    }
     if (tier === 'structured') {
       if (clean === GEMINI_503_FALLBACK_MODEL) {
         return GEMINI_503_FALLBACK_MODEL;
@@ -739,7 +748,13 @@
     str = str.replace(/\{\{(?:flatlist|hlist|unbulleted list|plainlist|ubl)\s*\|([\s\S]*?)\}\}/gi, function (_m, inner) {
       return inner.replace(/\s*\|\s*/g, '\n');
     });
-    str = str.replace(/\{\{[^}]+\}\}/g, ' ');
+    for (var tplPass = 0; tplPass < 5; tplPass += 1) {
+      var nextStr = str.replace(/\{\{[^{}]*\}\}/g, ' ');
+      if (nextStr === str) {
+        break;
+      }
+      str = nextStr;
+    }
     str = str.replace(/'''?/g, '');
     str = str.replace(/&nbsp;/gi, ' ');
     str = str.replace(/&ndash;|&mdash;/gi, '–');

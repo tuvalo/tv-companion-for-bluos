@@ -196,7 +196,7 @@ test('UISettings: validates port, clamps bounds while preserving 0/blank values,
     'set-showcase-album-rotation', 'set-showcase-ambient-whisper',
     'set-enable-lyrics', 'set-enable-credits', 'set-enable-anecdotes', 'set-enable-album',
     'set-enable-tracklist', 'set-enable-artist', 'set-enable-gallery', 'set-enable-related',
-    'set-gemini-key', 'set-gemini-model', 'set-listenbrainz-token', 'set-listenbrainz-scrobble', 'listenbrainz-scrobble-row', 'set-audiodb-key', 'set-related-blurbs', 'set-lg-token',
+    'set-gemini-key', 'set-gemini-model', 'set-listenbrainz-token', 'set-listenbrainz-scrobble', 'listenbrainz-scrobble-row', 'set-audiodb-key', 'set-related-blurbs', 'set-gemini-search-grounding', 'set-lg-token',
     'status-gemini-key', 'status-listenbrainz-token', 'status-audiodb-key', 'api-key-debug-wrap', 'api-key-debug-log'
   ];
   const elements = {};
@@ -216,7 +216,7 @@ test('UISettings: validates port, clamps bounds while preserving 0/blank values,
     // 1. populateSettingsForm preserves explicit 0 and empty string '' instead of falling back to defaults
     uiMgr.populateSettingsForm({
       bluos: { enableVolumeControls: false, volumeStep: 5 },
-      apis: { theAudioDbApiKey: '' },
+      apis: { theAudioDbApiKey: '', enableGeminiSearchGrounding: false },
       ui: {
         oledLayoutMode: 'left',
         showcaseIdleDimSeconds: 0,
@@ -231,6 +231,7 @@ test('UISettings: validates port, clamps bounds while preserving 0/blank values,
     assert.equal(elements['set-signal-path-timeout'].value, '0');
     assert.equal(elements['set-keep-screen-awake-minutes'].value, '0');
     assert.equal(elements['set-audiodb-key'].value, '');
+    assert.equal(elements['set-gemini-search-grounding'].checked, false);
     assert.equal(elements['set-adaptive-accent-mode'].value, 'legacy');
     // Dependent fields disabled when parent toggles are off/non-auto
     assert.equal(elements['set-volume-step'].disabled, true);
@@ -278,6 +279,8 @@ test('UISettings: validates port, clamps bounds while preserving 0/blank values,
     assert.equal(p.ui.oledLayoutMode, 'auto');
     assert.equal(p.ui.adaptiveAccentMode, 'legacy');
     assert.equal(p.apis.enableListenBrainzScrobble, true);
+    assert.equal(p.apis.enableGeminiSearchGrounding, false);
+    elements['set-gemini-search-grounding'].checked = true;
 
     // 4. Mid-keystroke partial IPv4 guard blocks auto-save on both input and change
     elements['set-bluos-ip'].value = '192.168.';

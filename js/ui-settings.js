@@ -567,6 +567,7 @@
       setChecked('set-listenbrainz-scrobble', Boolean(apis.enableListenBrainzScrobble));
       setVal('set-audiodb-key', typeof apis.theAudioDbApiKey === 'string' ? apis.theAudioDbApiKey : '123');
       setChecked('set-related-blurbs', apis.enableRelatedBlurbs !== false);
+      setChecked('set-gemini-search-grounding', apis.enableGeminiSearchGrounding !== false);
       setVal('set-lg-token', webos.lgDevSessionToken || '');
       this._syncDependentSettingsState();
     };
@@ -708,7 +709,8 @@
           listenbrainzToken: getVal('set-listenbrainz-token'),
           enableListenBrainzScrobble: getChecked('set-listenbrainz-scrobble'),
           theAudioDbApiKey: getVal('set-audiodb-key'),
-          enableRelatedBlurbs: getChecked('set-related-blurbs')
+          enableRelatedBlurbs: getChecked('set-related-blurbs'),
+          enableGeminiSearchGrounding: getChecked('set-gemini-search-grounding')
         },
         ui: {
           autoCycleIntervalSeconds: Math.round(cycleSec),

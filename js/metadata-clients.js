@@ -104,6 +104,8 @@
     this._mbDiscoveredReleaseGroups = Object.create(null);
     this._wikiSummaryInflight = Object.create(null);
     this._wikiSearchInflight = Object.create(null);
+    this._wikiWikitextInflight = Object.create(null);
+    this._albumWikiPageCache = Object.create(null);
   }
 
   MetadataEngine.prototype._getLogger = function () {
@@ -1154,6 +1156,27 @@
       return null;
     }
 
+    function fetchWikitextUrl(url) {
+      if (signal && signal.aborted) {
+        return self._fetchJson(url, { signal: signal });
+      }
+      if (self._wikiWikitextInflight[url]) {
+        return self._wikiWikitextInflight[url];
+      }
+      var p = self._fetchJson(url, { signal: signal }).then(
+        function (res) {
+          delete self._wikiWikitextInflight[url];
+          return res;
+        },
+        function (err) {
+          delete self._wikiWikitextInflight[url];
+          throw err;
+        }
+      );
+      self._wikiWikitextInflight[url] = p;
+      return p;
+    }
+
     var batchIndex = 0;
     function tryNextBatch() {
       if (batchIndex >= batches.length) {
@@ -1164,7 +1187,7 @@
       var url = 'https://' + encodeURIComponent(batch.lang) + '.wikipedia.org/w/api.php?action=query&titles=' +
         encodeURIComponent(batch.titles.join('|')) +
         '&prop=revisions&rvprop=content&rvslots=main&redirects=1&format=json&origin=*';
-      return self._fetchJson(url, { signal: signal }).then(function (res) {
+      return fetchWikitextUrl(url).then(function (res) {
         var picked = pickBestFromBatch(res, batch.titles, batch.lang);
         if (picked) {
           return picked;
@@ -1301,11 +1324,24 @@
   MetadataEngine.prototype._callGemini = function (promptText, options) {
     var settings = this._safeGetSettings();
     var apis = extractApiSettings(settings);
+    var opts = options || {};
+    var searchGroundingRequested = Boolean(opts.googleSearchGrounding === true);
     if (!apis.geminiApiKey) {
-      return Promise.resolve({ ok: false, data: null, text: '', model: apis.geminiModel });
+      return Promise.resolve({
+        ok: false,
+        data: null,
+        text: '',
+        model: apis.geminiModel,
+        searchGroundingRequested: searchGroundingRequested,
+        searchGroundingRejected: false,
+        hasGroundingMetadata: false,
+        webSearchQueries: [],
+        groundingChunksCount: 0,
+        groundingSources: [],
+        searchGroundingUsed: false
+      });
     }
 
-    var opts = options || {};
     var configuredModel = apis.geminiModel || DEFAULT_GEMINI_MODEL;
     var model = trimStr(opts.model) ||
       (typeof resolveGeminiModelForTier === 'function'
@@ -1322,7 +1358,14 @@
         finishReason: '',
         blockReason: '',
         errorBody: '',
-        attempts: []
+        attempts: [],
+        searchGroundingRequested: searchGroundingRequested,
+        searchGroundingRejected: false,
+        hasGroundingMetadata: false,
+        webSearchQueries: [],
+        groundingChunksCount: 0,
+        groundingSources: [],
+        searchGroundingUsed: false
       });
     }
 
@@ -1330,11 +1373,11 @@
       ? opts.timeoutMs
       : this.geminiTimeoutMs;
 
-    function sendForModel(targetModel) {
+    function sendForModel(targetModel, useSearchTool) {
       var generationConfig = {
         temperature: typeof opts.temperature === 'number' ? opts.temperature : 0.4
       };
-      if (opts.responseMimeType) {
+      if (opts.responseMimeType && !useSearchTool) {
         generationConfig.responseMimeType = opts.responseMimeType;
       }
       var thinkingConfig = typeof getGeminiThinkingConfig === 'function'
@@ -1353,6 +1396,9 @@
         ],
         generationConfig: generationConfig
       };
+      if (useSearchTool) {
+        body.tools = [{ google_search: {} }];
+      }
 
       var url = 'https://generativelanguage.googleapis.com/v1beta/models/' +
         encodeURIComponent(targetModel) +
@@ -1386,8 +1432,43 @@
       };
     }
 
-    function formatGeminiResult(targetModel, res, attempts) {
+    function extractGroundingSummary(res) {
+      var cand = res && res.data && Array.isArray(res.data.candidates) ? res.data.candidates[0] : null;
+      var gm = (cand && cand.groundingMetadata && typeof cand.groundingMetadata === 'object')
+        ? cand.groundingMetadata
+        : null;
+      var rawQueries = gm && Array.isArray(gm.webSearchQueries) ? gm.webSearchQueries : [];
+      var webSearchQueries = [];
+      for (var qi = 0; qi < rawQueries.length && webSearchQueries.length < 5; qi += 1) {
+        var q = trimStr(rawQueries[qi]);
+        if (q) {
+          webSearchQueries.push(q);
+        }
+      }
+      var groundingChunks = gm && Array.isArray(gm.groundingChunks) ? gm.groundingChunks : [];
+      var groundingSources = [];
+      for (var ci = 0; ci < groundingChunks.length && groundingSources.length < 5; ci += 1) {
+        var ch = groundingChunks[ci];
+        var web = ch && ch.web && typeof ch.web === 'object' ? ch.web : null;
+        if (web && (trimStr(web.uri) || trimStr(web.title))) {
+          groundingSources.push({
+            title: trimStr(web.title),
+            uri: trimStr(web.uri)
+          });
+        }
+      }
+      return {
+        hasGroundingMetadata: Boolean(gm),
+        webSearchQueries: webSearchQueries,
+        groundingChunksCount: groundingChunks.length,
+        groundingSources: groundingSources,
+        searchGroundingUsed: Boolean(groundingChunks.length > 0 || webSearchQueries.length > 0)
+      };
+    }
+
+    function formatGeminiResult(targetModel, res, attempts, groundingState) {
       var summary = buildAttemptSummary(targetModel, res);
+      var rejectedFlag = Boolean(groundingState && groundingState.rejected);
       if (!res || !res.ok || !res.data) {
         return {
           ok: false,
@@ -1398,10 +1479,18 @@
           finishReason: summary.finishReason,
           blockReason: summary.blockReason,
           errorBody: summary.errorBody,
-          attempts: attempts
+          attempts: attempts,
+          searchGroundingRequested: searchGroundingRequested,
+          searchGroundingRejected: rejectedFlag,
+          hasGroundingMetadata: false,
+          webSearchQueries: [],
+          groundingChunksCount: 0,
+          groundingSources: [],
+          searchGroundingUsed: false
         };
       }
       var text = extractGeminiText(res.data);
+      var gmInfo = extractGroundingSummary(res);
       return {
         ok: Boolean(text),
         data: res.data,
@@ -1411,11 +1500,19 @@
         finishReason: summary.finishReason,
         blockReason: summary.blockReason,
         errorBody: text ? '' : (summary.errorBody || JSON.stringify(res.data).slice(0, 600)),
-        attempts: attempts
+        attempts: attempts,
+        searchGroundingRequested: searchGroundingRequested,
+        searchGroundingRejected: rejectedFlag,
+        hasGroundingMetadata: gmInfo.hasGroundingMetadata,
+        webSearchQueries: gmInfo.webSearchQueries,
+        groundingChunksCount: gmInfo.groundingChunksCount,
+        groundingSources: gmInfo.groundingSources,
+        searchGroundingUsed: gmInfo.searchGroundingUsed
       };
     }
 
     var attempts = [];
+    var groundingState = { rejected: false };
     var self = this;
     var settleWaitMs = opts.skipSettleDelay ? 0 : this._getGeminiSettleRemainingMs(opts.signal || null);
 
@@ -1431,7 +1528,14 @@
           finishReason: '',
           blockReason: '',
           errorBody: '',
-          attempts: attempts
+          attempts: attempts,
+          searchGroundingRequested: searchGroundingRequested,
+          searchGroundingRejected: false,
+          hasGroundingMetadata: false,
+          webSearchQueries: [],
+          groundingChunksCount: 0,
+          groundingSources: [],
+          searchGroundingUsed: false
         };
       }
 
@@ -1478,7 +1582,14 @@
           blockReason: '',
           errorBody: 'Skipped during Gemini 429 cooldown (' + skipReason + ')',
           cooldownSkipped: true,
-          attempts: attempts
+          attempts: attempts,
+          searchGroundingRequested: searchGroundingRequested,
+          searchGroundingRejected: false,
+          hasGroundingMetadata: false,
+          webSearchQueries: [],
+          groundingChunksCount: 0,
+          groundingSources: [],
+          searchGroundingUsed: false
         };
       }
 
@@ -1490,10 +1601,18 @@
         });
       }
 
-      function attemptAt(index) {
+      function attemptAt(index, useSearchTool) {
         var targetModel = modelChain[index];
-        return sendForModel.call(self, targetModel).then(function (res) {
+        return sendForModel.call(self, targetModel, useSearchTool).then(function (res) {
           attempts.push(buildAttemptSummary(targetModel, res));
+          if (useSearchTool && res && (res.status === 400 || res.status === 403) && !(opts.signal && opts.signal.aborted)) {
+            groundingState.rejected = true;
+            self._logDecision('metadata.gemini', 'search_grounding_rejected_fallback', {
+              model: targetModel,
+              status: res.status
+            });
+            return attemptAt(index, false);
+          }
           if (res && res.status === 429) {
             self._activateGeminiCooldown(targetModel, res);
             if (!(opts.signal && opts.signal.aborted)) {
@@ -1503,10 +1622,10 @@
                   fromModel: targetModel,
                   toModel: modelChain[next429Idx]
                 });
-                return attemptAt(next429Idx);
+                return attemptAt(next429Idx, useSearchTool);
               }
             }
-            return formatGeminiResult(targetModel, res, attempts);
+            return formatGeminiResult(targetModel, res, attempts, groundingState);
           }
           if (
             res &&
@@ -1515,14 +1634,14 @@
           ) {
             var next503Idx = findNextEligibleIndex(index + 1);
             if (next503Idx !== -1) {
-              return attemptAt(next503Idx);
+              return attemptAt(next503Idx, useSearchTool);
             }
           }
-          return formatGeminiResult(targetModel, res, attempts);
+          return formatGeminiResult(targetModel, res, attempts, groundingState);
         });
       }
 
-      return attemptAt(firstIdx);
+      return attemptAt(firstIdx, searchGroundingRequested);
     });
   };
 

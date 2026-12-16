@@ -36,7 +36,8 @@
       listenbrainzToken: '',
       enableListenBrainzScrobble: false,
       theAudioDbApiKey: '123',
-      enableRelatedBlurbs: true
+      enableRelatedBlurbs: true,
+      enableGeminiSearchGrounding: true
     },
     ui: {
       viewMode: 'cycling',
