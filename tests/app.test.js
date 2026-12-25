@@ -2387,6 +2387,9 @@ test('OLED Progress Toggles: defaults off, Playhead Dot mode, and Album-Art Adap
   assert.match(css, /\.cycle-dot\.is-active\s*\{[\s\S]*?var\(--accent-primary\)/);
   assert.match(css, /\.source-badge\s*\{[\s\S]*?border-left:\s*3px\s+solid\s+var\(--accent-primary\)/);
   assert.match(css, /\.trivia-card-title\s*\{[\s\S]*?color:\s*var\(--accent-text\)/);
+  assert.match(css, /\.related-card\.is-clickable:focus-visible[\s\S]*?\{[\s\S]*?border-color:\s*var\(--accent-primary\);/);
+  assert.doesNotMatch(css, /\.related-card\.is-clickable:focus-visible[\s\S]*?\{[^}]*var\(--border-focus\)/);
+  assert.match(css, /\.tracklist-row\.is-clickable:focus-visible\s*\{[\s\S]*?outline:\s*3px\s+solid\s+var\(--accent-primary\);/);
   assert.match(css, /#settings-dialog\s+:focus-visible\s*\{[\s\S]*?var\(--border-focus\)/);
   assert.match(css, /\.settings-section\s+legend\s*\{[\s\S]*?color:\s*var\(--accent-cyan\)/);
   assert.match(css, /input\[type="checkbox"\]\.tv-switch-input:checked\s*\{[\s\S]*?border-color:\s*var\(--accent-cyan\)/);

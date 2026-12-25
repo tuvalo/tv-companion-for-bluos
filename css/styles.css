@@ -2270,7 +2270,7 @@ button.tracklist-row {
 }
 
 .tracklist-row.is-clickable:focus-visible {
-  outline: 3px solid var(--border-focus);
+  outline: 3px solid var(--accent-primary);
   outline-offset: 2px;
 }
 
@@ -2938,7 +2938,7 @@ button.related-card,
 .explore-exit-btn:focus-visible,
 .explore-crumb:hover,
 .explore-crumb:focus-visible {
-  border-color: var(--border-focus);
+  border-color: var(--accent-primary);
   background: rgba(var(--accent-rgb), 0.12);
   box-shadow: 0 0 0 2px rgba(var(--accent-rgb), 0.25);
   outline: none;
