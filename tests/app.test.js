@@ -58,7 +58,7 @@ test('Config: loadSettings, saveSettings, volume migration, and localStorage per
   const initial = Config.loadSettings(storage);
   assert.equal(initial.bluos.port, 11000);
   assert.equal(initial.bluos.enableVolumeControls, true);
-  assert.equal(initial.apis.geminiModel, 'gemini-4-hydrogen');
+  assert.equal(initial.apis.geminiModel, 'gemini-helium');
   assert.equal(initial.apis.theAudioDbApiKey, '123');
   assert.equal(Config.isInitialSetupNeeded(initial), true);
 
@@ -3535,7 +3535,7 @@ test('BluOS XML edge cases, relative /Artwork URL resolution & volume/seek clamp
   assert.equal(cover.url, 'http://192.168.1.44:11000/Artwork?id=77');
 });
 
-test('Gemini 429 & 503 fallback chain + thinkingConfig + tiering: retries gemini-4-hydrogen -> gemini-3.8-flash -> gemini-3.5-flash-lite -> gemini-3.1-flash-lite, sends thinkingLevel LOW on all models, and routes structured tier to flash-lite', async () => {
+test('Gemini 429 & 503 fallback chain + thinkingConfig + tiering: retries gemini-helium -> gemini-3.8-flash -> gemini-3.5-flash-lite -> gemini-3.1-flash-lite, sends thinkingLevel LOW on all models, and routes structured tier to flash-lite', async () => {
   const storage = createMemoryStorage();
   Config.saveSettings({
     demo: { enabled: false },
@@ -3567,7 +3567,7 @@ test('Gemini 429 & 503 fallback chain + thinkingConfig + tiering: retries gemini
             text: async () => JSON.stringify({ error: { code: 503, message: 'High demand' } })
           };
         }
-        if (scenario === '503-on-4h-3.8' && (modelName === 'gemini-4-hydrogen' || modelName === 'gemini-3.8-flash')) {
+        if (scenario === '503-on-helium-3.8' && (modelName === 'gemini-helium' || modelName === 'gemini-3.8-flash')) {
           return {
             ok: false,
             status: 503,
@@ -3575,7 +3575,7 @@ test('Gemini 429 & 503 fallback chain + thinkingConfig + tiering: retries gemini
             text: async () => JSON.stringify({ error: { code: 503, message: 'High demand' } })
           };
         }
-        if (scenario === '503-on-4h-3.8-3.5' && modelName !== 'gemini-3.1-flash-lite') {
+        if (scenario === '503-on-helium-3.8-3.5' && modelName !== 'gemini-3.1-flash-lite') {
           return {
             ok: false,
             status: 503,
@@ -3583,8 +3583,8 @@ test('Gemini 429 & 503 fallback chain + thinkingConfig + tiering: retries gemini
             text: async () => JSON.stringify({ error: { code: 503, message: 'High demand' } })
           };
         }
-        if (scenario === '429-on-4h-and-503-on-3.8') {
-          if (modelName === 'gemini-4-hydrogen') {
+        if (scenario === '429-on-helium-and-503-on-3.8') {
+          if (modelName === 'gemini-helium') {
             return {
               ok: false,
               status: 429,
@@ -3602,7 +3602,7 @@ test('Gemini 429 & 503 fallback chain + thinkingConfig + tiering: retries gemini
           }
         }
         if (scenario === '503-then-429-all') {
-          if (modelName === 'gemini-4-hydrogen' || modelName === 'gemini-3.8-flash') {
+          if (modelName === 'gemini-helium' || modelName === 'gemini-3.8-flash') {
             return {
               ok: false,
               status: 503,
@@ -3617,7 +3617,7 @@ test('Gemini 429 & 503 fallback chain + thinkingConfig + tiering: retries gemini
             text: async () => JSON.stringify({ error: { code: 429, message: 'Quota exceeded' } })
           };
         }
-        if (scenario === '429-on-4h' && modelName === 'gemini-4-hydrogen') {
+        if (scenario === '429-on-helium' && modelName === 'gemini-helium') {
           return {
             ok: false,
             status: 429,
@@ -3672,46 +3672,46 @@ test('Gemini 429 & 503 fallback chain + thinkingConfig + tiering: retries gemini
   assert.deepEqual(capturedConfigs[0].generationConfig.thinkingConfig, { thinkingLevel: 'LOW' });
   assert.deepEqual(capturedConfigs[1].generationConfig.thinkingConfig, { thinkingLevel: 'LOW' });
 
-  // 2. Primary gemini-4-hydrogen 503 -> 3.8-flash 503 -> 3.5-flash-lite 200
+  // 2. Primary gemini-helium 503 -> 3.8-flash 503 -> 3.5-flash-lite 200
   calledModels.length = 0;
   capturedConfigs.length = 0;
-  scenario = '503-on-4h-3.8';
-  const res2 = await engine._callGemini('Test 4h -> 3.8 -> 3.5 fallback', { model: 'gemini-4-hydrogen' });
+  scenario = '503-on-helium-3.8';
+  const res2 = await engine._callGemini('Test helium -> 3.8 -> 3.5 fallback', { model: 'gemini-helium' });
   assert.equal(res2.ok, true);
   assert.equal(res2.model, 'gemini-3.5-flash-lite');
-  assert.deepEqual(calledModels, ['gemini-4-hydrogen', 'gemini-3.8-flash', 'gemini-3.5-flash-lite']);
+  assert.deepEqual(calledModels, ['gemini-helium', 'gemini-3.8-flash', 'gemini-3.5-flash-lite']);
   assert.ok(capturedConfigs.every((c) => c.generationConfig.thinkingConfig && c.generationConfig.thinkingConfig.thinkingLevel === 'LOW'));
 
-  // 3. Full 4-model cascade on 503: 4-hydrogen -> 3.8-flash -> 3.5-flash-lite -> 3.1-flash-lite
+  // 3. Full 4-model cascade on 503: helium -> 3.8-flash -> 3.5-flash-lite -> 3.1-flash-lite
   calledModels.length = 0;
   capturedConfigs.length = 0;
-  scenario = '503-on-4h-3.8-3.5';
-  const res3 = await engine._callGemini('Test full 4-model 503 cascade', { model: 'gemini-4-hydrogen' });
+  scenario = '503-on-helium-3.8-3.5';
+  const res3 = await engine._callGemini('Test full 4-model 503 cascade', { model: 'gemini-helium' });
   assert.equal(res3.ok, true);
   assert.equal(res3.model, 'gemini-3.1-flash-lite');
-  assert.deepEqual(calledModels, ['gemini-4-hydrogen', 'gemini-3.8-flash', 'gemini-3.5-flash-lite', 'gemini-3.1-flash-lite']);
+  assert.deepEqual(calledModels, ['gemini-helium', 'gemini-3.8-flash', 'gemini-3.5-flash-lite', 'gemini-3.1-flash-lite']);
   assert.deepEqual(res3.attempts.map((a) => a.status), [503, 503, 503, 200]);
   assert.ok(capturedConfigs.every((c) => c.generationConfig.thinkingConfig && c.generationConfig.thinkingConfig.thinkingLevel === 'LOW'));
 
-  // 4a. Mixed 429 + 503 cascade: 4-hydrogen (429) -> 3.8-flash (503) -> 3.5-flash-lite (200)
+  // 4a. Mixed 429 + 503 cascade: helium (429) -> 3.8-flash (503) -> 3.5-flash-lite (200)
   calledModels.length = 0;
   capturedConfigs.length = 0;
-  scenario = '429-on-4h-and-503-on-3.8';
-  const res4a = await engine._callGemini('Test 429 then 503', { model: 'gemini-4-hydrogen' });
+  scenario = '429-on-helium-and-503-on-3.8';
+  const res4a = await engine._callGemini('Test 429 then 503', { model: 'gemini-helium' });
   assert.equal(res4a.ok, true);
   assert.equal(res4a.model, 'gemini-3.5-flash-lite');
-  assert.deepEqual(calledModels, ['gemini-4-hydrogen', 'gemini-3.8-flash', 'gemini-3.5-flash-lite']);
+  assert.deepEqual(calledModels, ['gemini-helium', 'gemini-3.8-flash', 'gemini-3.5-flash-lite']);
   assert.deepEqual(res4a.attempts.map((a) => a.status), [429, 503, 200]);
   engine.resetGeminiCooldown();
 
   // 4b. Exhausting entire 4-model chain returns final 429 from gemini-3.1-flash-lite
   calledModels.length = 0;
   scenario = '503-then-429-all';
-  const res4b = await engine._callGemini('Test full chain exhausted', { model: 'gemini-4-hydrogen' });
+  const res4b = await engine._callGemini('Test full chain exhausted', { model: 'gemini-helium' });
   assert.equal(res4b.ok, false);
   assert.equal(res4b.status, 429);
   assert.equal(res4b.model, 'gemini-3.1-flash-lite');
-  assert.deepEqual(calledModels, ['gemini-4-hydrogen', 'gemini-3.8-flash', 'gemini-3.5-flash-lite', 'gemini-3.1-flash-lite']);
+  assert.deepEqual(calledModels, ['gemini-helium', 'gemini-3.8-flash', 'gemini-3.5-flash-lite', 'gemini-3.1-flash-lite']);
   engine.resetGeminiCooldown();
 
   // 5. When primary is already gemini-3.1-flash-lite, 503 does not call itself twice
@@ -3722,14 +3722,14 @@ test('Gemini 429 & 503 fallback chain + thinkingConfig + tiering: retries gemini
   assert.equal(res5.status, 503);
   assert.deepEqual(calledModels, ['gemini-3.1-flash-lite']);
 
-  // 6. HTTP 429 falls back cleanly (4-hydrogen -> 3.8-flash, and 3.5-flash-lite -> 3.1-flash-lite)
+  // 6. HTTP 429 falls back cleanly (helium -> 3.8-flash, and 3.5-flash-lite -> 3.1-flash-lite)
   calledModels.length = 0;
   capturedConfigs.length = 0;
-  scenario = '429-on-4h';
-  const res6a = await engine._callGemini('Rate limited 4h', { model: 'gemini-4-hydrogen' });
+  scenario = '429-on-helium';
+  const res6a = await engine._callGemini('Rate limited helium', { model: 'gemini-helium' });
   assert.equal(res6a.ok, true);
   assert.equal(res6a.model, 'gemini-3.8-flash');
-  assert.deepEqual(calledModels, ['gemini-4-hydrogen', 'gemini-3.8-flash']);
+  assert.deepEqual(calledModels, ['gemini-helium', 'gemini-3.8-flash']);
   assert.deepEqual(capturedConfigs[0].generationConfig.thinkingConfig, { thinkingLevel: 'LOW' });
   assert.deepEqual(capturedConfigs[1].generationConfig.thinkingConfig, { thinkingLevel: 'LOW' });
   engine.resetGeminiCooldown();
@@ -3742,10 +3742,10 @@ test('Gemini 429 & 503 fallback chain + thinkingConfig + tiering: retries gemini
   assert.deepEqual(calledModels, ['gemini-3.5-flash-lite', 'gemini-3.1-flash-lite']);
   engine.resetGeminiCooldown();
 
-  // 7. tier: 'structured' routes gemini-4-hydrogen / gemini-3.8-flash -> gemini-3.5-flash-lite -> gemini-3.1-flash-lite
+  // 7. tier: 'structured' routes gemini-helium / gemini-3.8-flash -> gemini-3.5-flash-lite -> gemini-3.1-flash-lite
   Config.saveSettings({
     demo: { enabled: false },
-    apis: { geminiApiKey: 'gem-key', geminiModel: 'gemini-4-hydrogen', listenbrainzToken: '', theAudioDbApiKey: '' }
+    apis: { geminiApiKey: 'gem-key', geminiModel: 'gemini-helium', listenbrainzToken: '', theAudioDbApiKey: '' }
   }, storage);
   calledModels.length = 0;
   scenario = '429-on-3.5';
@@ -3775,10 +3775,10 @@ test('Gemini 429 & 503 fallback chain + thinkingConfig + tiering: retries gemini
   assert.deepEqual(calledModels, ['gemini-3.1-flash-lite']);
 
   calledModels.length = 0;
-  const res8b = await engine._callGemini('Bad request 4h', { model: 'gemini-4-hydrogen' });
+  const res8b = await engine._callGemini('Bad request helium', { model: 'gemini-helium' });
   assert.equal(res8b.ok, false);
   assert.equal(res8b.status, 400);
-  assert.deepEqual(calledModels, ['gemini-4-hydrogen']);
+  assert.deepEqual(calledModels, ['gemini-helium']);
 });
 
 test('Wikipedia Credits quoted-title filtering & arranger classification: drops other tracks and keeps arrangers out of songwriting', () => {
@@ -5087,7 +5087,7 @@ test('MetadataEngine fetchAnecdotes: pure canonical cache, No-Repeat retry on ca
   assert.equal(sessionRes.items.length, 1);
   assert.equal(sessionRes.items[0].title, 'The Oud Intro on Smash');
 
-  const cacheKey = buildVersionedCacheKey('anecdotesAi', 'gemini-4-hydrogen', 'Avishai Cohen', 'Continuo', 'Smash');
+  const cacheKey = buildVersionedCacheKey('anecdotesAi', 'gemini-helium', 'Avishai Cohen', 'Continuo', 'Smash');
   assert.equal(await cache.get(cacheKey), null, 'Session-narrowed anecdotes must not overwrite canonical track cache');
 
   // 2. Canonical standalone fetch (empty seenStoryTopics) populates the pure canonical cache with all valid items
@@ -8721,7 +8721,7 @@ test('Track Wikipedia redirect to album article is rejected (not mislabeled Trac
   // Pre-populate cached album stories that have already been seen earlier in the album session
   const albumStoriesKey = buildVersionedCacheKey(
     'anecdotesAlbum',
-    'gemini-4-hydrogen:en',
+    'gemini-helium:en',
     'Paul McCartney',
     'McCartney III Imagined',
     ''
@@ -8735,7 +8735,7 @@ test('Track Wikipedia redirect to album article is rejected (not mislabeled Trac
         scope: 'album'
       }
     ],
-    modelLabel: 'gemini-4-hydrogen',
+    modelLabel: 'gemini-helium',
     savedAt: Date.now()
   }, 90);
 
@@ -11461,26 +11461,26 @@ test('Gemini per-model 429 cooldown & flash-lite fallback: isolates cooldowns pe
   assert.equal(r10.ok, true);
   assert.equal(geminiCalls, 9);
 
-  // 4. Per-model isolation across all 4 models: 4-hydrogen (RPD 429) -> 3.8-flash (RPD 429) -> 3.5-flash-lite (RPM 429) -> 3.1-flash-lite
+  // 4. Per-model isolation across all 4 models: helium (RPD 429) -> 3.8-flash (RPD 429) -> 3.5-flash-lite (RPM 429) -> 3.1-flash-lite
   calledModels.length = 0;
-  modelModes = { 'gemini-4-hydrogen': 'rpd429' };
-  const p0 = await engine._callGemini('p0', { model: 'gemini-4-hydrogen' });
+  modelModes = { 'gemini-helium': 'rpd429' };
+  const p0 = await engine._callGemini('p0', { model: 'gemini-helium' });
   assert.equal(p0.ok, true);
   assert.equal(p0.model, 'gemini-3.8-flash');
-  assert.deepEqual(calledModels, ['gemini-4-hydrogen', 'gemini-3.8-flash']);
+  assert.deepEqual(calledModels, ['gemini-helium', 'gemini-3.8-flash']);
 
-  // Next call skips cooled 4-hydrogen directly to 3.8-flash
+  // Next call skips cooled helium directly to 3.8-flash
   calledModels.length = 0;
   modelModes = { 'gemini-3.8-flash': 'rpd429' };
-  const p1 = await engine._callGemini('p1', { model: 'gemini-4-hydrogen' });
+  const p1 = await engine._callGemini('p1', { model: 'gemini-helium' });
   assert.equal(p1.ok, true);
   assert.equal(p1.model, 'gemini-3.5-flash-lite');
   assert.deepEqual(calledModels, ['gemini-3.8-flash', 'gemini-3.5-flash-lite']);
 
-  // Next call skips both cooled 4-hydrogen and 3.8-flash, starting directly on 3.5-flash-lite
+  // Next call skips both cooled helium and 3.8-flash, starting directly on 3.5-flash-lite
   calledModels.length = 0;
   modelModes = {};
-  const p2 = await engine._callGemini('p2', { model: 'gemini-4-hydrogen' });
+  const p2 = await engine._callGemini('p2', { model: 'gemini-helium' });
   assert.equal(p2.ok, true);
   assert.equal(p2.model, 'gemini-3.5-flash-lite');
   assert.deepEqual(calledModels, ['gemini-3.5-flash-lite']);
@@ -11488,51 +11488,51 @@ test('Gemini per-model 429 cooldown & flash-lite fallback: isolates cooldowns pe
   // 3.5-flash-lite hits RPM 429 -> falls back to 3.1-flash-lite
   calledModels.length = 0;
   modelModes = { 'gemini-3.5-flash-lite': 'rpm429' };
-  const p3 = await engine._callGemini('p3', { model: 'gemini-4-hydrogen' });
+  const p3 = await engine._callGemini('p3', { model: 'gemini-helium' });
   assert.equal(p3.ok, true);
   assert.equal(p3.model, 'gemini-3.1-flash-lite');
   assert.deepEqual(calledModels, ['gemini-3.5-flash-lite', 'gemini-3.1-flash-lite']);
 
-  // +10s: 4-hydrogen (15m RPD), 3.8 (15m RPD), and 3.5 (25s RPM) all skipped -> goes straight to 3.1-flash-lite
+  // +10s: helium (15m RPD), 3.8 (15m RPD), and 3.5 (25s RPM) all skipped -> goes straight to 3.1-flash-lite
   fakeNow += 10000;
   calledModels.length = 0;
   modelModes = {};
-  const p4 = await engine._callGemini('p4', { model: 'gemini-4-hydrogen' });
+  const p4 = await engine._callGemini('p4', { model: 'gemini-helium' });
   assert.equal(p4.ok, true);
   assert.equal(p4.model, 'gemini-3.1-flash-lite');
   assert.deepEqual(calledModels, ['gemini-3.1-flash-lite']);
 
-  // +16s (past 25s RPM on 3.5, still inside 15m RPD on 4-hydrogen & 3.8): skips both and resumes 3.5-flash-lite
+  // +16s (past 25s RPM on 3.5, still inside 15m RPD on helium & 3.8): skips both and resumes 3.5-flash-lite
   fakeNow += 16000;
   calledModels.length = 0;
-  const p5 = await engine._callGemini('p5', { model: 'gemini-4-hydrogen' });
+  const p5 = await engine._callGemini('p5', { model: 'gemini-helium' });
   assert.equal(p5.ok, true);
   assert.equal(p5.model, 'gemini-3.5-flash-lite');
   assert.deepEqual(calledModels, ['gemini-3.5-flash-lite']);
 
-  // Selective reset of only gemini-3.8-flash restores 3.8-flash while keeping 4-hydrogen cooled
+  // Selective reset of only gemini-3.8-flash restores 3.8-flash while keeping helium cooled
   engine.resetGeminiCooldown('gemini-3.8-flash');
   calledModels.length = 0;
-  const p6 = await engine._callGemini('p6', { model: 'gemini-4-hydrogen' });
+  const p6 = await engine._callGemini('p6', { model: 'gemini-helium' });
   assert.equal(p6.ok, true);
   assert.equal(p6.model, 'gemini-3.8-flash');
   assert.deepEqual(calledModels, ['gemini-3.8-flash']);
 
-  // Selective reset of gemini-4-hydrogen restores 4-hydrogen immediately
-  engine.resetGeminiCooldown('gemini-4-hydrogen');
+  // Selective reset of gemini-helium restores helium immediately
+  engine.resetGeminiCooldown('gemini-helium');
   calledModels.length = 0;
-  const p7 = await engine._callGemini('p7', { model: 'gemini-4-hydrogen' });
+  const p7 = await engine._callGemini('p7', { model: 'gemini-helium' });
   assert.equal(p7.ok, true);
-  assert.equal(p7.model, 'gemini-4-hydrogen');
-  assert.deepEqual(calledModels, ['gemini-4-hydrogen']);
+  assert.equal(p7.model, 'gemini-helium');
+  assert.deepEqual(calledModels, ['gemini-helium']);
 
   const decs = logger.getCurrentSession().decisions.filter((d) => d.scope === 'metadata.gemini');
   assert.ok(decs.some((d) => d.decision === 'cooldown_activated' && d.detail.reason === 'rpm'));
   assert.ok(decs.some((d) => d.decision === 'cooldown_activated' && d.detail.reason === 'rpd'));
   assert.ok(decs.some((d) => d.decision === 'cooldown_skipped'));
-  assert.ok(decs.some((d) => d.decision === 'fallback_after_429' && d.detail.fromModel === 'gemini-4-hydrogen' && d.detail.toModel === 'gemini-3.8-flash'));
+  assert.ok(decs.some((d) => d.decision === 'fallback_after_429' && d.detail.fromModel === 'gemini-helium' && d.detail.toModel === 'gemini-3.8-flash'));
   assert.ok(decs.some((d) => d.decision === 'fallback_after_429' && d.detail.fromModel === 'gemini-3.8-flash' && d.detail.toModel === 'gemini-3.5-flash-lite'));
-  assert.ok(decs.some((d) => d.decision === 'cooldown_fallback_selected' && d.detail.primaryModel === 'gemini-4-hydrogen'));
+  assert.ok(decs.some((d) => d.decision === 'cooldown_fallback_selected' && d.detail.primaryModel === 'gemini-helium'));
 });
 
 test('Multi-performer classical & soundtrack queue matching: full tracklist for both, Album Session only for shared performers', () => {
@@ -11748,13 +11748,13 @@ test('Multi-performer classical & soundtrack queue matching: full tracklist for 
   }), null);
 });
 
-test('Gemini model tiering: routes structured tasks (album summary, crossovers, LB-backed related, unstructured credits) to flash-lite while keeping stories and LB-empty related on gemini-4-hydrogen with thinkingLevel LOW', async () => {
+test('Gemini model tiering: routes structured tasks (album summary, crossovers, LB-backed related, unstructured credits) to flash-lite while keeping stories and LB-empty related on gemini-helium with thinkingLevel LOW', async () => {
   const storage = createMemoryStorage();
   Config.saveSettings({
     demo: { enabled: false },
     apis: {
       geminiApiKey: 'test-key-tier',
-      geminiModel: 'gemini-4-hydrogen',
+      geminiModel: 'gemini-helium',
       listenbrainzToken: '',
       theAudioDbApiKey: '',
       enableRelatedBlurbs: true
@@ -11946,21 +11946,21 @@ test('Gemini model tiering: routes structured tasks (album summary, crossovers, 
   assert.equal(geminiCalls.at(-1).model, 'gemini-3.5-flash-lite');
 
   await engine.fetchAnecdotes(track);
-  assert.equal(geminiCalls.at(-1).model, 'gemini-4-hydrogen');
+  assert.equal(geminiCalls.at(-1).model, 'gemini-helium');
 
   lbReturnsData = false;
   await engine.fetchRelatedMusic({ title: 'Obscure Track', artist: 'The Echo Band', album: 'Echoes LP' });
-  assert.equal(geminiCalls.at(-1).model, 'gemini-4-hydrogen');
+  assert.equal(geminiCalls.at(-1).model, 'gemini-helium');
 
   assert.ok(geminiCalls.length >= 6);
   assert.ok(geminiCalls.every((c) => c.thinkingConfig && c.thinkingConfig.thinkingLevel === 'LOW'));
 });
 
-test('Gemini cache TTL degradation: uses 7d TTL when rich tasks fall back to flash-lite, reserving full TTL for gemini-4-hydrogen and gemini-3.8-flash', async () => {
+test('Gemini cache TTL degradation: uses 7d TTL when rich tasks fall back to flash-lite, reserving full TTL for gemini-helium and gemini-3.8-flash', async () => {
   const { resolveRichGeminiCacheTtlDays } = require('../js/metadata-utils.js');
 
   // 1. Direct helper checks
-  assert.equal(resolveRichGeminiCacheTtlDays('gemini-4-hydrogen', 90), 90);
+  assert.equal(resolveRichGeminiCacheTtlDays('gemini-helium', 90), 90);
   assert.equal(resolveRichGeminiCacheTtlDays('gemini-3.8-flash', 90), 90);
   assert.equal(resolveRichGeminiCacheTtlDays('gemini-3.5-flash-lite', 90), 7);
   assert.equal(resolveRichGeminiCacheTtlDays('gemini-3.1-flash-lite', 90), 7);
@@ -11972,7 +11972,7 @@ test('Gemini cache TTL degradation: uses 7d TTL when rich tasks fall back to fla
     demo: { enabled: false },
     apis: {
       geminiApiKey: 'test-key-ttl',
-      geminiModel: 'gemini-4-hydrogen',
+      geminiModel: 'gemini-helium',
       listenbrainzToken: '',
       theAudioDbApiKey: '',
       enableRelatedBlurbs: true
@@ -12040,7 +12040,7 @@ test('Gemini cache TTL degradation: uses 7d TTL when rich tasks fall back to fla
       if (u.includes('generativelanguage.googleapis.com')) {
         const m = u.match(/models\/([^:]+):generateContent/);
         const modelName = m ? decodeURIComponent(m[1]) : '';
-        if (richModelsRateLimited && (modelName === 'gemini-4-hydrogen' || modelName === 'gemini-3.8-flash')) {
+        if (richModelsRateLimited && (modelName === 'gemini-helium' || modelName === 'gemini-3.8-flash')) {
           return {
             ok: false,
             status: 429,
@@ -12088,7 +12088,7 @@ test('Gemini cache TTL degradation: uses 7d TTL when rich tasks fall back to fla
     }
   });
 
-  // 2. Full TTL (90d stories/whispers, 30d LB-empty related) when served by gemini-4-hydrogen
+  // 2. Full TTL (90d stories/whispers, 30d LB-empty related) when served by gemini-helium
   const trackRich = { title: 'Foghorn', artist: 'The Harbor Quartet', album: 'Harbor Nights' };
   await engine.fetchAnecdotes(trackRich);
   await engine.fetchShowcaseWhispers(trackRich, {});
@@ -13068,8 +13068,8 @@ test('Hebrew regression (אביתר בנאי / יהונתן / שיחות שלו�
   assert.ok(res && res.items.length >= 1);
   assert.equal(res.items[0].title, 'מחווה ליהונתן גפן');
   assert.ok(capturedTrackCall, 'Track Gemini call must run');
-  assert.equal(capturedTrackCall.model, 'gemini-4-hydrogen', 'Stories must prefer rich model even when flash-lite is configured');
-  assert.deepEqual(geminiModels, ['gemini-4-hydrogen', 'gemini-4-hydrogen']);
+  assert.equal(capturedTrackCall.model, 'gemini-helium', 'Stories must prefer rich model even when flash-lite is configured');
+  assert.deepEqual(geminiModels, ['gemini-helium', 'gemini-helium']);
   assert.equal(capturedTrackCall.body.tools, undefined, 'Google Search tool must NOT be attached when album wikitext already grounds the track');
   assert.equal(capturedTrackCall.body.generationConfig.responseMimeType, 'application/json');
   assert.ok(capturedTrackCall.prompt.includes('Share 1 to 3 genuine, track-specific music anecdotes'));
@@ -13116,8 +13116,8 @@ test('Stories & Whispers: rich-model priority + fallback, inverted prompt fix (0
         if (prompt.includes('about the album')) {
           return { ok: true, status: 200, headers: new Headers({ 'content-type': 'application/json' }), text: async () => JSON.stringify({ candidates: [{ content: { parts: [{ text: '[]' }] } }] }) };
         }
-        // Force 503 on gemini-4-hydrogen to verify rich fallback chain -> gemini-3.8-flash
-        if (modelName === 'gemini-4-hydrogen') {
+        // Force 503 on gemini-helium to verify rich fallback chain -> gemini-3.8-flash
+        if (modelName === 'gemini-helium') {
           return { ok: false, status: 503, headers: new Headers({ 'content-type': 'application/json' }), text: async () => '{"error":{"code":503}}' };
         }
         return {
@@ -13149,7 +13149,7 @@ test('Stories & Whispers: rich-model priority + fallback, inverted prompt fix (0
   assert.equal(groundedRes.modelLabel, 'gemini-3.8-flash');
 
   const trackCalls = callRecords.filter((c) => !c.prompt.includes('about the album'));
-  assert.deepEqual(trackCalls.map((c) => c.model), ['gemini-4-hydrogen', 'gemini-3.8-flash']);
+  assert.deepEqual(trackCalls.map((c) => c.model), ['gemini-helium', 'gemini-3.8-flash']);
   assert.deepEqual(trackCalls[0].body.tools, [{ google_search: {} }]);
   assert.equal(trackCalls[0].body.generationConfig.responseMimeType, undefined, 'responseMimeType must be omitted when google_search tool is active');
   assert.ok(trackCalls[0].prompt.includes('Share 0 to 3 genuine, track-specific music anecdotes'));
@@ -13179,7 +13179,7 @@ test('Stories & Whispers: rich-model priority + fallback, inverted prompt fix (0
   let saw400Retry = false;
   const retryEngine = new MetadataEngine({
     cache: new TTLIndexedDBCache({ indexedDB: null }),
-    getSettings: () => ({ apis: { geminiApiKey: 'test-gem', geminiModel: 'gemini-4-hydrogen', enableGeminiSearchGrounding: true } }),
+    getSettings: () => ({ apis: { geminiApiKey: 'test-gem', geminiModel: 'gemini-helium', enableGeminiSearchGrounding: true } }),
     fetchFn: async (_url, init) => {
       const body = JSON.parse(init.body);
       if (body.tools) {
@@ -13203,7 +13203,7 @@ test('Stories & Whispers: rich-model priority + fallback, inverted prompt fix (0
   // 4. Empty-search grounding guard: when Google Search runs (webSearchQueries.length > 0) with 0 groundingChunks, drop ungrounded track items
   Config.saveSettings({
     demo: { enabled: false },
-    apis: { geminiApiKey: 'test-gem', geminiModel: 'gemini-4-hydrogen', enableGeminiSearchGrounding: true }
+    apis: { geminiApiKey: 'test-gem', geminiModel: 'gemini-helium', enableGeminiSearchGrounding: true }
   }, storage);
   const emptyChunkEngine = new MetadataEngine({
     cache: new TTLIndexedDBCache({ indexedDB: null }),
@@ -13301,7 +13301,7 @@ test('Gemini rich-model timeout fallback: degrades down chain on timeout while e
   const storage = createMemoryStorage();
   Config.saveSettings({
     demo: { enabled: false },
-    apis: { geminiApiKey: 'test-gem', geminiModel: 'gemini-4-hydrogen' }
+    apis: { geminiApiKey: 'test-gem', geminiModel: 'gemini-helium' }
   }, storage);
   const cache = new TTLIndexedDBCache({ indexedDB: null });
   await cache.init();
@@ -13319,7 +13319,7 @@ test('Gemini rich-model timeout fallback: degrades down chain on timeout while e
       const m = String(url).match(/models\/([^:]+):generateContent/);
       const modelName = m ? decodeURIComponent(m[1]) : '';
       calledModels.push(modelName);
-      if (modelName === 'gemini-4-hydrogen') {
+      if (modelName === 'gemini-helium') {
         return {
           ok: false,
           status: 503,
@@ -13349,11 +13349,11 @@ test('Gemini rich-model timeout fallback: degrades down chain on timeout while e
     }
   });
 
-  // 1. 503 on gemini-4-hydrogen + timeout on gemini-3.8-flash -> falls back to gemini-3.5-flash-lite and succeeds
+  // 1. 503 on gemini-helium + timeout on gemini-3.8-flash -> falls back to gemini-3.5-flash-lite and succeeds
   const res = await engine._callGemini('Test rich timeout fallback', { responseMimeType: 'application/json' });
   assert.equal(res.ok, true);
   assert.equal(res.model, 'gemini-3.5-flash-lite');
-  assert.deepEqual(calledModels, ['gemini-4-hydrogen', 'gemini-3.8-flash', 'gemini-3.5-flash-lite']);
+  assert.deepEqual(calledModels, ['gemini-helium', 'gemini-3.8-flash', 'gemini-3.5-flash-lite']);
   const dec = logger.getCurrentSession().decisions.find((d) => d.scope === 'metadata.gemini' && d.decision === 'fallback_after_timeout');
   assert.ok(dec);
   assert.equal(dec.detail.fromModel, 'gemini-3.8-flash');
@@ -13385,7 +13385,7 @@ test('Gemini rich-model timeout fallback: degrades down chain on timeout while e
   });
   const abortedRes = await abortEngine._callGemini('Test external abort', { signal: externalController.signal });
   assert.equal(abortedRes.ok, false);
-  assert.deepEqual(calledModels, ['gemini-4-hydrogen']);
+  assert.deepEqual(calledModels, ['gemini-helium']);
 });
 
 

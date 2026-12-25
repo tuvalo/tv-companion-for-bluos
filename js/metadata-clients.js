@@ -10,7 +10,7 @@
  * - Implements deduplicated Wikipedia REST summary, MediaWiki search fallback, and
  *   batched wikitext revision fetchers (`_fetchWikipediaSummary`, `_searchWikipediaSummary`,
  *   `_fetchWikipediaWikitext`), plus `_callGemini` (with 429 & 503 fallback chain
- *   `gemini-4-hydrogen` -> `gemini-3.8-flash` -> `gemini-3.5-flash-lite` -> `gemini-3.1-flash-lite`,
+ *   `gemini-helium` -> `gemini-3.8-flash` -> `gemini-3.5-flash-lite` -> `gemini-3.1-flash-lite`,
  *   `tier: 'structured'` routing to `gemini-3.5-flash-lite` -> `gemini-3.1-flash-lite`,
  *   per-model 429 cooldowns, and `thinkingLevel: 'LOW'` on all Gemini requests)
  *   and `_getMockSection` (Demo Mode).

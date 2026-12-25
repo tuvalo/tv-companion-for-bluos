@@ -81,6 +81,25 @@ test('Config: handles corrupt storage, throwing Storage, prototype pollution, re
   assert.equal(partialViews.gallery, false);
   assert.equal(partialViews.credits, true);
   assert.equal(partialViews.tracklist, true);
+
+  // gemini-4-hydrogen -> gemini-helium migration (case-insensitive & trimmed) while preserving explicit choices
+  const modelStorage = createMemoryStorage();
+  assert.equal(Config.loadSettings(modelStorage).apis.geminiModel, 'gemini-helium');
+
+  modelStorage.setItem(Config.STORAGE_KEY, JSON.stringify({ apis: { geminiModel: ' Gemini-4-Hydrogen ' } }));
+  assert.equal(Config.loadSettings(modelStorage).apis.geminiModel, 'gemini-helium');
+
+  const savedMigrated = Config.saveSettings({ apis: { geminiModel: 'gemini-4-hydrogen' } }, modelStorage);
+  assert.equal(savedMigrated.apis.geminiModel, 'gemini-helium');
+  assert.equal(JSON.parse(modelStorage.getItem(Config.STORAGE_KEY)).apis.geminiModel, 'gemini-helium');
+
+  const savedExplicit38 = Config.saveSettings({ apis: { geminiModel: 'gemini-3.8-flash' } }, modelStorage);
+  assert.equal(savedExplicit38.apis.geminiModel, 'gemini-3.8-flash');
+  assert.equal(Config.loadSettings(modelStorage).apis.geminiModel, 'gemini-3.8-flash');
+
+  const savedExplicitLite = Config.saveSettings({ apis: { geminiModel: 'gemini-3.5-flash-lite' } }, modelStorage);
+  assert.equal(savedExplicitLite.apis.geminiModel, 'gemini-3.5-flash-lite');
+  assert.equal(Config.loadSettings(modelStorage).apis.geminiModel, 'gemini-3.5-flash-lite');
 });
 
 // ============================================================================

@@ -5,8 +5,8 @@
  * - Holds DEFAULT_SETTINGS and loads/merges persisted JSON from localStorage
  *   (`bluos_tv_settings_v1`) with an in-memory fallback for restricted contexts.
  * - Handles one-time migrations (e.g., legacy `progressAdaptiveColor` ->
- *   `adaptiveAccentColor`, initial `volumeControlsInitialized` flag, and pruning
- *   retired UI keys).
+ *   `adaptiveAccentColor`, `gemini-4-hydrogen` -> `gemini-helium`, initial
+ *   `volumeControlsInitialized` flag, and pruning retired UI keys).
  *
  * Dependencies: None (loaded first).
  * Exports: `window.BluOSTV.Config` / `module.exports`
@@ -32,7 +32,7 @@
     },
     apis: {
       geminiApiKey: '',
-      geminiModel: 'gemini-4-hydrogen',
+      geminiModel: 'gemini-helium',
       listenbrainzToken: '',
       enableListenBrainzScrobble: false,
       theAudioDbApiKey: '123',
@@ -208,6 +208,20 @@
   }
 
   /**
+   * Migrates persisted `gemini-4-hydrogen` (or blank) model selections to `gemini-helium`
+   * while preserving explicit choices such as `gemini-3.8-flash` or `gemini-3.5-flash-lite`.
+   */
+  function normalizeGeminiModel(apisObj) {
+    if (!isPlainObject(apisObj)) {
+      return;
+    }
+    var raw = typeof apisObj.geminiModel === 'string' ? apisObj.geminiModel.trim() : '';
+    if (!raw || raw.toLowerCase() === 'gemini-4-hydrogen') {
+      apisObj.geminiModel = 'gemini-helium';
+    }
+  }
+
+  /**
    * Loads settings from storage, deep-merged over DEFAULT_SETTINGS, applying
    * backward-compatible key migrations and pruning obsolete UI properties.
    *
@@ -240,6 +254,7 @@
     }
     if (isPlainObject(merged.apis)) {
       delete merged.apis.lastfmApiKey;
+      normalizeGeminiModel(merged.apis);
     }
     return merged;
   }
@@ -266,6 +281,7 @@
     }
     if (isPlainObject(merged.apis)) {
       delete merged.apis.lastfmApiKey;
+      normalizeGeminiModel(merged.apis);
     }
     writeRaw(JSON.stringify(merged), storage);
     return merged;
