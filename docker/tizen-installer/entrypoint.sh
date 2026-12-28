@@ -110,26 +110,61 @@ if [[ "${PACKAGE_ONLY}" -eq 0 ]]; then
   fi
 fi
 
-# Configure certificate profile (custom mounted Samsung certs OR auto-generated Tizen cert)
+# Helper to escape XML attribute values (for passwords containing &, <, >, ")
+xml_escape() {
+  local s="$1"
+  s="${s//&/&amp;}"
+  s="${s//</&lt;}"
+  s="${s//>/&gt;}"
+  s="${s//\"/&quot;}"
+  printf '%s' "$s"
+}
+
+# Configure certificate profile directly at Tizen CLI's default profiles.xml path
+# with plaintext password attributes so headless containers never fail on missing
+# desktop keyrings (gnome-keyring / libsecret).
+PROFILES_DIR="${HOME}/tizen-studio-data/profile"
+PROFILES_XML="${PROFILES_DIR}/profiles.xml"
+mkdir -p "${PROFILES_DIR}"
 ACTIVE_PROFILE="${PROFILE_NAME}"
+
+DEFAULT_DIST_CA="${TIZEN_HOME}/tools/certificate-generator/certificates/distributor/tizen-distributor-ca.cer"
+DEFAULT_DIST_P12="${TIZEN_HOME}/tools/certificate-generator/certificates/distributor/tizen-distributor-signer.p12"
+DEFAULT_DIST_PASS="tizenpkcs12passfordsigner"
+
 if [[ -f "${CERT_DIR}/profiles.xml" ]]; then
   echo "[tizen-installer] Using mounted ${CERT_DIR}/profiles.xml."
-  tizen cli-config -g "default.profiles.path=${CERT_DIR}/profiles.xml"
-  ACTIVE_PROFILE="$(grep -oE 'name="[^"]+"' "${CERT_DIR}/profiles.xml" | head -n 1 | sed 's/name="//;s/"//' || echo "${PROFILE_NAME}")"
+  cp -f "${CERT_DIR}/profiles.xml" "${PROFILES_XML}"
+  ACTIVE_PROFILE="$(grep -oE 'active="[^"]+"' "${PROFILES_XML}" | head -n 1 | sed 's/active="//;s/"//' || true)"
+  if [[ -z "${ACTIVE_PROFILE}" ]]; then
+    ACTIVE_PROFILE="$(grep -oE 'name="[^"]+"' "${PROFILES_XML}" | head -n 1 | sed 's/name="//;s/"//' || echo "${PROFILE_NAME}")"
+  fi
 elif [[ -f "${CERT_DIR}/author.p12" && -f "${CERT_DIR}/distributor.p12" ]]; then
   if [[ -z "${CERT_PASS}" ]]; then
     echo "Error: Certificate password is required when mounting author.p12 and distributor.p12." >&2
     exit 2
   fi
   echo "[tizen-installer] Registering mounted Samsung .p12 certificates..."
-  tizen security-profiles add \
-    -n "${PROFILE_NAME}" \
-    -a "${CERT_DIR}/author.p12" \
-    -p "${CERT_PASS}" \
-    -d "${CERT_DIR}/distributor.p12" \
-    -dp "${CERT_PASS}"
+  ESC_PASS="$(xml_escape "${CERT_PASS}")"
+  DIST_CA_ATTR=""
+  if [[ -f "${CERT_DIR}/distributor.cer" ]]; then
+    DIST_CA_ATTR="${CERT_DIR}/distributor.cer"
+  elif [[ -f "${CERT_DIR}/vd_tizen_dev_public2.crt" ]]; then
+    DIST_CA_ATTR="${CERT_DIR}/vd_tizen_dev_public2.crt"
+  fi
+  cat <<EOF > "${PROFILES_XML}"
+<?xml version="1.0" encoding="UTF-8" standalone="no"?>
+<profiles active="${ACTIVE_PROFILE}" version="3.1">
+<profile name="${ACTIVE_PROFILE}">
+<profileitem ca="" distributor="0" key="${CERT_DIR}/author.p12" password="${ESC_PASS}" rootca=""/>
+<profileitem ca="${DIST_CA_ATTR}" distributor="1" key="${CERT_DIR}/distributor.p12" password="${ESC_PASS}" rootca=""/>
+<profileitem ca="" distributor="2" key="" password="" rootca=""/>
+</profile>
+</profiles>
+EOF
 else
   PASS_TO_USE="${CERT_PASS:-${DEFAULT_CERT_PASS}}"
+  ESC_PASS="$(xml_escape "${PASS_TO_USE}")"
   echo "[tizen-installer] Generating local Tizen author certificate (Tizen 5.0-7.0)..."
   tizen certificate \
     -a "${PROFILE_NAME}" \
@@ -143,10 +178,16 @@ else
     -n "TV Companion for BluOS" \
     -e "dev@example.invalid" \
     -- "${WORK_DIR}/certs"
-  tizen security-profiles add \
-    -n "${PROFILE_NAME}" \
-    -a "${WORK_DIR}/certs/author.p12" \
-    -p "${PASS_TO_USE}"
+  cat <<EOF > "${PROFILES_XML}"
+<?xml version="1.0" encoding="UTF-8" standalone="no"?>
+<profiles active="${ACTIVE_PROFILE}" version="3.1">
+<profile name="${ACTIVE_PROFILE}">
+<profileitem ca="" distributor="0" key="${WORK_DIR}/certs/author.p12" password="${ESC_PASS}" rootca=""/>
+<profileitem ca="${DEFAULT_DIST_CA}" distributor="1" key="${DEFAULT_DIST_P12}" password="${DEFAULT_DIST_PASS}" rootca=""/>
+<profileitem ca="" distributor="2" key="" password="" rootca=""/>
+</profile>
+</profiles>
+EOF
 fi
 
 echo "[tizen-installer] Packaging & signing .wgt with profile '${ACTIVE_PROFILE}'..."
@@ -155,6 +196,12 @@ tizen package -t wgt -s "${ACTIVE_PROFILE}" -o "${WORK_DIR}/pkg" -- "${WORK_DIR}
 WGT_FILE="$(find "${WORK_DIR}/pkg" -maxdepth 1 -name '*.wgt' | head -n 1)"
 if [[ -z "${WGT_FILE}" || ! -f "${WGT_FILE}" ]]; then
   echo "Error: Failed to locate packaged .wgt file." >&2
+  exit 1
+fi
+
+# Verify both W3C XML signatures were actually embedded
+if ! unzip -l "${WGT_FILE}" | grep -q "author-signature.xml" || ! unzip -l "${WGT_FILE}" | grep -q "signature1.xml"; then
+  echo "Error: Packaged .wgt is missing author-signature.xml or signature1.xml." >&2
   exit 1
 fi
 
