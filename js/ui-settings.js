@@ -28,6 +28,26 @@
       document.body.classList.contains('is-web-demo');
   }
 
+  function isTizenRuntime() {
+    var Platform = root.BluOSTV && root.BluOSTV.Platform;
+    return Boolean(Platform && typeof Platform.isTizen === 'function' && Platform.isTizen());
+  }
+
+  function syncViewChipCheckedClasses(scope) {
+    var doc = scope || (typeof document !== 'undefined' ? document : null);
+    if (!doc || typeof doc.querySelectorAll !== 'function') {
+      return;
+    }
+    var chips = doc.querySelectorAll('.view-chip');
+    for (var i = 0; i < chips.length; i += 1) {
+      var chip = chips[i];
+      var input = typeof chip.querySelector === 'function' ? chip.querySelector('.view-chip-input') : null;
+      if (chip && chip.classList && input) {
+        chip.classList.toggle('is-checked', Boolean(input.checked));
+      }
+    }
+  }
+
   function bindSettingsDialogBackdropAndClose(self, dialog, byId) {
     // Mandatory fallback for browsers without native <dialog closedby="any">
     if (typeof HTMLDialogElement !== 'undefined' && !('closedBy' in HTMLDialogElement.prototype)) {
@@ -89,6 +109,9 @@
           self.setSettingsFeedback('Enter a valid IPv4 address (e.g. 192.168.1.50).', true);
           return;
         }
+      }
+      if (event && event.target && event.target.classList && event.target.classList.contains('view-chip-input')) {
+        syncViewChipCheckedClasses(settingsForm);
       }
       self._submitSettingsForm({ isAutoSave: true });
       if (targetId === 'set-gemini-key' || targetId === 'set-gemini-model') {
@@ -242,6 +265,24 @@
     var h = helpers || {};
     var byId = h.byId;
 
+    UIManager.prototype._applySettingsPlatformUI = function () {
+      var tizen = isTizenRuntime();
+      var legend = byId('settings-system-legend');
+      if (legend && tizen) {
+        legend.textContent = '5. System & Maintenance';
+      }
+      if (typeof document !== 'undefined' && typeof document.querySelectorAll === 'function') {
+        var renewalRows = document.querySelectorAll('.settings-renewal-row');
+        for (var i = 0; i < renewalRows.length; i += 1) {
+          renewalRows[i].hidden = tizen;
+        }
+      }
+      var renewalStatus = byId('webos-renewal-status');
+      if (renewalStatus && tizen) {
+        renewalStatus.hidden = true;
+      }
+    };
+
     UIManager.prototype._bindSettingsDialog = function () {
       var dialog = byId('settings-dialog');
       if (!dialog) {
@@ -250,6 +291,7 @@
       bindSettingsDialogBackdropAndClose(this, dialog, byId);
       bindSettingsFormListeners(this, byId);
       bindSettingsActionButtons(this, byId);
+      this._applySettingsPlatformUI();
     };
 
     UIManager.prototype.isSettingsOpen = function () {
@@ -284,12 +326,16 @@
         : (root.BluOSTV.Config ? root.BluOSTV.Config.loadSettings() : {});
 
       this.populateSettingsForm(currentSettings);
+      this._applySettingsPlatformUI();
       this.refreshSettingsOnboardingBanner(currentSettings);
       this.verifyAllApiKeys();
       this.setSettingsFeedback('', false);
 
-      if (typeof this._handlers.getRenewalStatus === 'function') {
+      if (typeof this._handlers.getRenewalStatus === 'function' && !isTizenRuntime()) {
         this.setRenewalStatus(this._handlers.getRenewalStatus());
+      }
+      if (typeof this._handlers.getDiagnosticsSummary === 'function') {
+        this.setDiagnosticsSummary(this._handlers.getDiagnosticsSummary());
       }
 
       if (!dialog.open) {
@@ -560,6 +606,7 @@
       setChecked('set-enable-artist', enabledViews.artist !== false);
       setChecked('set-enable-gallery', enabledViews.gallery !== false);
       setChecked('set-enable-related', enabledViews.related !== false);
+      syncViewChipCheckedClasses(typeof document !== 'undefined' ? document : null);
 
       setVal('set-gemini-key', apis.geminiApiKey || '');
       setVal('set-gemini-model', apis.geminiModel || 'gemini-helium');
@@ -777,7 +824,10 @@
         return;
       }
       var onboardingMod = root.BluOSTV && root.BluOSTV.UIOnboarding;
-      var isWebOS = Boolean(onboardingMod && typeof onboardingMod.isWebOSAppRuntime === 'function' && onboardingMod.isWebOSAppRuntime());
+      var Platform = root.BluOSTV && root.BluOSTV.Platform;
+      var isWebOS = Platform && typeof Platform.isWebOS === 'function'
+        ? Platform.isWebOS()
+        : Boolean(onboardingMod && typeof onboardingMod.isWebOSAppRuntime === 'function' && onboardingMod.isWebOSAppRuntime());
       var ctxOpts = {
         isWebDemo: isWebDemoRuntime(),
         isWebOSApp: isWebOS
@@ -846,6 +896,16 @@
         parts.push('Last OK: ' + status.lastSuccessAt);
       }
       node.textContent = parts.join(' \u2022 ');
+    };
+
+    UIManager.prototype.setDiagnosticsSummary = function (text) {
+      var node = byId('settings-diagnostics-line');
+      if (!node) {
+        return;
+      }
+      var clean = typeof text === 'string' ? text.trim() : '';
+      node.textContent = clean;
+      node.hidden = !clean;
     };
 
     UIManager.prototype._runManualScan = function () {

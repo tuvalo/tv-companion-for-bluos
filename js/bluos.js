@@ -668,13 +668,168 @@
     return rawImage;
   };
 
+  function xhrFetchWithTimeout(url, timeoutMs, parentSignal) {
+    return new Promise(function (resolve, reject) {
+      if (parentSignal && parentSignal.aborted) {
+        var alreadyAborted = new Error('Request aborted');
+        alreadyAborted.name = 'AbortError';
+        reject(alreadyAborted);
+        return;
+      }
+
+      var xhr = new XMLHttpRequest();
+      var settled = false;
+
+      function cleanup() {
+        if (parentSignal && typeof parentSignal.removeEventListener === 'function') {
+          parentSignal.removeEventListener('abort', onParentAbort);
+        }
+      }
+
+      function onParentAbort() {
+        if (settled) {
+          return;
+        }
+        settled = true;
+        cleanup();
+        try {
+          xhr.abort();
+        } catch (_err) {
+          // Ignore abort errors
+        }
+        var abortErr = new Error('Request aborted');
+        abortErr.name = 'AbortError';
+        reject(abortErr);
+      }
+
+      if (parentSignal && typeof parentSignal.addEventListener === 'function') {
+        parentSignal.addEventListener('abort', onParentAbort, { once: true });
+      }
+
+      xhr.open('GET', url, true);
+      if (timeoutMs > 0) {
+        xhr.timeout = timeoutMs;
+      }
+
+      xhr.onload = function () {
+        if (settled) {
+          return;
+        }
+        settled = true;
+        cleanup();
+        var body = typeof xhr.responseText === 'string' ? xhr.responseText : '';
+        resolve({
+          ok: xhr.status >= 200 && xhr.status < 300,
+          status: xhr.status,
+          statusText: xhr.statusText || '',
+          text: function () {
+            return Promise.resolve(body);
+          }
+        });
+      };
+
+      xhr.ontimeout = function () {
+        if (settled) {
+          return;
+        }
+        settled = true;
+        cleanup();
+        try {
+          xhr.abort();
+        } catch (_err) {
+          // Ignore abort errors
+        }
+        var tErr = new Error('BluOS request timed out after ' + timeoutMs + 'ms');
+        tErr.name = 'TimeoutError';
+        reject(tErr);
+      };
+
+      xhr.onerror = function () {
+        if (settled) {
+          return;
+        }
+        settled = true;
+        cleanup();
+        reject(new Error('Network error fetching BluOS endpoint'));
+      };
+
+      xhr.onabort = function () {
+        if (settled) {
+          return;
+        }
+        settled = true;
+        cleanup();
+        var abortErr = new Error('Request aborted');
+        abortErr.name = 'AbortError';
+        reject(abortErr);
+      };
+
+      try {
+        xhr.send();
+      } catch (sendErr) {
+        if (!settled) {
+          settled = true;
+          cleanup();
+          reject(sendErr);
+        }
+      }
+    });
+  }
+
   BluOSController.prototype._fetchWithTimeout = async function (url, timeoutMs, parentSignal, settings) {
     var fetchImpl = this.getActiveFetch(settings);
     if (!fetchImpl) {
       throw new Error('Fetch API unavailable');
     }
 
-    var controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    var s = settings || this._safeGetSettings();
+    var isCustomOrMock = Boolean(
+      this._customFetchFn ||
+      this._mockServer ||
+      (s && s.demo && s.demo.enabled)
+    );
+    var hasAbortController = typeof AbortController !== 'undefined';
+
+    // Chrome 63 (Samsung Tizen 5.0) lacks AbortController; use XHR so timed-out LAN scan
+    // sockets actually abort instead of hanging or exhausting the TV connection pool.
+    if (!hasAbortController && !isCustomOrMock) {
+      if (typeof XMLHttpRequest !== 'undefined') {
+        return xhrFetchWithTimeout(url, timeoutMs, parentSignal);
+      }
+      var fallbackTimerId = null;
+      var fallbackTimedOut = false;
+      var racePromise = fetchImpl(url, { method: 'GET' });
+      if (timeoutMs > 0) {
+        racePromise = Promise.race([
+          racePromise,
+          new Promise(function (_resolve, reject) {
+            fallbackTimerId = setTimeout(function () {
+              fallbackTimedOut = true;
+              var tErr = new Error('BluOS request timed out after ' + timeoutMs + 'ms');
+              tErr.name = 'TimeoutError';
+              reject(tErr);
+            }, timeoutMs);
+            if (fallbackTimerId && typeof fallbackTimerId.unref === 'function') {
+              fallbackTimerId.unref();
+            }
+          })
+        ]);
+      }
+      try {
+        return await racePromise;
+      } catch (raceErr) {
+        if (fallbackTimedOut) {
+          throw raceErr;
+        }
+        throw raceErr;
+      } finally {
+        if (fallbackTimerId !== null) {
+          clearTimeout(fallbackTimerId);
+        }
+      }
+    }
+
+    var controller = hasAbortController ? new AbortController() : null;
     var timedOut = false;
     var timerId = null;
 
@@ -781,6 +936,12 @@
       ? targetWin.location.hostname
       : '';
     addPrefix(extractIpv4Prefix(winHost));
+
+    // On Samsung Tizen TVs, query webapis.network.getIp() to scan the TV's actual /24 first
+    var Platform = root.BluOSTV && root.BluOSTV.Platform;
+    if (Platform && typeof Platform.getLocalIp === 'function') {
+      addPrefix(extractIpv4Prefix(Platform.getLocalIp(targetWin)));
+    }
 
     var defaults = ['192.168.1.', '192.168.0.', '192.168.50.'];
     for (var i = 0; i < defaults.length; i += 1) {

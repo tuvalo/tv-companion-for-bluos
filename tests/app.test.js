@@ -5997,7 +5997,7 @@ test('Wing Whisper Discrete Fade, LG TV CSS & Cross-Track Album Gallery Continui
   const stylesCss = fs.readFileSync(path.join(__dirname, '..', 'css', 'styles.css'), 'utf8');
   assert.equal(stylesCss.includes('data-whisper-position'), false, 'Side margin whisper styles should be removed');
   assert.ok(stylesCss.includes('transition-behavior: allow-discrete') && stylesCss.includes('@starting-style'), 'Showcase wing items must fade in/out discretely via @starting-style and allow-discrete');
-  assert.ok(stylesCss.includes('.showcase-wing-item:where([hidden], [data-closing])') && stylesCss.includes('@media (prefers-reduced-motion: reduce)'));
+  assert.ok(stylesCss.includes('.showcase-wing-item[hidden]') && stylesCss.includes('.showcase-wing-item[data-closing]') && stylesCss.includes('@media (prefers-reduced-motion: reduce)'));
   assert.ok(stylesCss.includes('scrollbar-width: none') && stylesCss.includes('body.is-lg-tv::-webkit-scrollbar'), 'LG TV root document scrollbar must be hidden to avoid right-edge grey line');
   assert.ok(stylesCss.includes('.album-mode-pill') && stylesCss.includes('rgba(var(--accent-rgb), 0.38)'), 'Album mode chip must use selected accent palette');
   assert.ok(stylesCss.includes('justify-content: center;') && stylesCss.includes('.header-btn .btn-icon'));

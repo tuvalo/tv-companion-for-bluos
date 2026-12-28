@@ -607,7 +607,7 @@
             </fieldset>
 
             <fieldset id="settings-section-webos" class="settings-section">
-              <legend>5. System &amp; LG webOS Renewal</legend>
+              <legend id="settings-system-legend">5. System &amp; LG webOS Renewal</legend>
               <div class="settings-section-meta-row">
                 <span id="settings-byok-summary" class="settings-byok-summary"></span>
               </div>
@@ -619,6 +619,7 @@
                 <button type="button" id="btn-renew-webos" class="btn-secondary">Renew Session Now</button>
               </div>
               <div id="webos-renewal-status" class="renewal-status-line demo-hide-field" aria-live="polite"></div>
+              <div id="settings-diagnostics-line" class="renewal-status-line settings-diagnostics-line demo-hide-field" aria-live="polite"></div>
 
               <div class="dialog-actions">
                 <!-- RUN_ONBOARDING_BTN_START -->
@@ -661,7 +662,22 @@
   </dialog>
   <!-- ONBOARDING_DIALOG_END -->
 
-  <!-- Strict dependency-ordered classic deferred scripts (works on both http:// and file:// .ipk) -->
+  <!-- EXIT_CONFIRM_DIALOG_START -->
+  <dialog id="exit-confirm-dialog" class="exit-confirm-dialog" aria-labelledby="exit-confirm-title">
+    <div class="exit-confirm-shell">
+      <h2 id="exit-confirm-title" class="exit-confirm-title">Exit TV Companion for BluOS?</h2>
+      <p class="exit-confirm-subtitle">Press Cancel to stay on the music display, or Exit to close the app.</p>
+      <p id="exit-confirm-note" class="exit-confirm-note" role="status" aria-live="polite" hidden></p>
+      <div class="exit-confirm-actions">
+        <button type="button" id="btn-exit-cancel" class="btn-secondary">Cancel</button>
+        <button type="button" id="btn-exit-confirm" class="btn-danger-ghost">Exit</button>
+      </div>
+    </div>
+  </dialog>
+  <!-- EXIT_CONFIRM_DIALOG_END -->
+
+  <!-- Strict dependency-ordered classic deferred scripts (works on both http:// and file:// .ipk/.wgt) -->
+  <script defer src="./js/platform.js?v=1.1.0"></script>
   <script defer src="./js/config.js?v=1.1.0"></script>
   <script defer src="./js/logger.js?v=1.1.0"></script>
   <script defer src="./js/cache.js?v=1.1.0"></script>
@@ -683,6 +699,7 @@
   <script defer src="./js/ui.js?v=1.1.0"></script>
   <script defer src="./js/album-session.js?v=1.1.0"></script>
   <script defer src="./js/scrobbler.js?v=1.1.0"></script>
+  <script defer src="./js/tizen-nav.js?v=1.1.0"></script>
   <script defer src="./js/app.js?v=1.1.0"></script>
 </body>
 </html>

@@ -46,10 +46,11 @@ function buildDemoHtml(rawIndexHtml) {
     '  <script defer src="./js/demo-bootstrap.js?v=1.1.0"></script>\n' + appTag
   );
 
-  // Strip onboarding wizard dialog, Settings banner, Run Wizard button, and script tag from Interactive Demo
+  // Strip onboarding wizard dialog, Settings banner, Run Wizard button, exit confirm dialog, and script tag from Interactive Demo
   html = html.replace(/\s*<!-- SETTINGS_ONBOARDING_BANNER_START -->[\s\S]*?<!-- SETTINGS_ONBOARDING_BANNER_END -->/g, '');
   html = html.replace(/\s*<!-- RUN_ONBOARDING_BTN_START -->[\s\S]*?<!-- RUN_ONBOARDING_BTN_END -->/g, '');
   html = html.replace(/\s*<!-- ONBOARDING_DIALOG_START -->[\s\S]*?<!-- ONBOARDING_DIALOG_END -->/g, '');
+  html = html.replace(/\s*<!-- EXIT_CONFIRM_DIALOG_START -->[\s\S]*?<!-- EXIT_CONFIRM_DIALOG_END -->/g, '');
   html = html.replace(/\s*<script defer src="\.\/js\/ui-onboarding\.js\?v=1\.1\.0"><\/script>/g, '');
 
   return html;

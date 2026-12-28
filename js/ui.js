@@ -114,6 +114,10 @@
   }
 
   function isLgTvDevice() {
+    var Platform = root.BluOSTV && root.BluOSTV.Platform;
+    if (Platform && typeof Platform.isWebOS === 'function') {
+      return Platform.isWebOS();
+    }
     if (typeof window === 'undefined' || typeof navigator === 'undefined') {
       return false;
     }
@@ -123,6 +127,14 @@
       typeof window.webOS !== 'undefined' ||
       typeof window.PalmSystem !== 'undefined'
     );
+  }
+
+  function isTvDevice() {
+    var Platform = root.BluOSTV && root.BluOSTV.Platform;
+    if (Platform && typeof Platform.isTv === 'function') {
+      return Platform.isTv();
+    }
+    return isLgTvDevice();
   }
 
   var TV_SVG_PATHS = {
@@ -161,7 +173,7 @@
     if (!targetEl) {
       return;
     }
-    if (isLgTvDevice()) {
+    if (isTvDevice()) {
       clearElement(targetEl);
       var svg = createTvIconSvg(svgName);
       if (svg) {
@@ -361,6 +373,12 @@
       return;
     }
     this._keepAwakeActive = wantActive;
+    var Platform = root.BluOSTV && root.BluOSTV.Platform;
+    if (Platform && typeof Platform.setNativeScreenSaverDisabled === 'function') {
+      if (Platform.setNativeScreenSaverDisabled(wantActive)) {
+        return;
+      }
+    }
     if (wantActive) {
       this._acquireWakeLock();
       this._startKeepAwakeVideo();
@@ -554,11 +572,14 @@
   };
 
   UIManager.prototype._initDeviceVisuals = function () {
-    if (!isLgTvDevice()) {
-      return;
-    }
-    if (typeof document !== 'undefined' && document.body) {
+    var Platform = root.BluOSTV && root.BluOSTV.Platform;
+    if (Platform && typeof Platform.applyPlatformClasses === 'function' && typeof document !== 'undefined') {
+      Platform.applyPlatformClasses(document);
+    } else if (isLgTvDevice() && typeof document !== 'undefined' && document.body) {
       document.body.classList.add('is-lg-tv');
+    }
+    if (!isTvDevice()) {
+      return;
     }
     var prevSpan = document.querySelector('#btn-prev span');
     var nextSpan = document.querySelector('#btn-next span');

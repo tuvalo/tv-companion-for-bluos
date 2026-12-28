@@ -23,6 +23,8 @@
   var LISTENBRAINZ_TOKEN_URL = 'https://listenbrainz.org/settings';
   var THINQ_IOS_URL = 'https://apps.apple.com/app/lg-thinq/id993504342';
   var THINQ_ANDROID_URL = 'https://play.google.com/store/apps/details?id=com.lge.thinq';
+  var SMARTTHINGS_IOS_URL = 'https://apps.apple.com/app/smartthings/id1222822904';
+  var SMARTTHINGS_ANDROID_URL = 'https://play.google.com/store/apps/details?id=com.samsung.android.oneconnect';
 
   // ============================================================================
   // 1. Pure ES5 Offline ISO/IEC 18004 Byte-Mode QR Encoder (EC Level M, V1-V6)
@@ -632,7 +634,32 @@
       document.body.classList.contains('is-web-demo');
   }
 
+  function isTizenAppRuntime() {
+    var Platform = root.BluOSTV && root.BluOSTV.Platform;
+    if (Platform && typeof Platform.isTizen === 'function') {
+      return Platform.isTizen();
+    }
+    try {
+      if (typeof window !== 'undefined' && (window.tizen || window.webapis)) {
+        return true;
+      }
+      if (typeof navigator !== 'undefined' && /Tizen/i.test(String(navigator.userAgent || ''))) {
+        return true;
+      }
+    } catch (_err) {
+      // Ignore runtime detection errors
+    }
+    return false;
+  }
+
   function isWebOSAppRuntime() {
+    var Platform = root.BluOSTV && root.BluOSTV.Platform;
+    if (Platform && typeof Platform.isWebOS === 'function') {
+      return Platform.isWebOS();
+    }
+    if (isTizenAppRuntime()) {
+      return false;
+    }
     if (typeof window !== 'undefined' && window.webOS) {
       return true;
     }
@@ -729,9 +756,22 @@
       return btn;
     }
 
+    function resolveIsTizen(options) {
+      if (options && typeof options.isTizenApp === 'boolean') {
+        return options.isTizenApp;
+      }
+      if (options && options.isWebOSApp === true) {
+        return false;
+      }
+      return isTizenAppRuntime();
+    }
+
     function resolveIsWebOS(options) {
       if (options && typeof options.isWebOSApp === 'boolean') {
         return options.isWebOSApp;
+      }
+      if (options && options.isTizenApp === true) {
+        return false;
       }
       return isWebOSAppRuntime();
     }
@@ -771,24 +811,28 @@
       return { row: row, input: input };
     }
 
-    function buildThinqFooter(self, isWebOS) {
-      if (!isWebOS) {
+    function buildThinqFooter(self, isWebOS, isTizen) {
+      if (!isWebOS && !isTizen) {
         return null;
       }
       var st = self._onboardingState;
       var wrap = el('div', 'onboarding-thinq-footer');
+      var appName = isTizen ? 'Samsung SmartThings' : 'LG ThinQ';
+      var shortName = isTizen ? 'SmartThings' : 'ThinQ';
+      var iosUrl = isTizen ? SMARTTHINGS_IOS_URL : THINQ_IOS_URL;
+      var androidUrl = isTizen ? SMARTTHINGS_ANDROID_URL : THINQ_ANDROID_URL;
 
       var line = el('div', 'onboarding-thinq-line');
       line.appendChild(createMixedTextParagraph('onboarding-thinq-hint', [
         'Paste easily with the ',
-        { tag: 'strong', text: 'LG ThinQ' },
+        { tag: 'strong', text: appName },
         ' app keyboard on your phone.'
       ]));
 
       var toggleBtn = buildToggleButton(
         'btn-onboarding-quiet onboarding-thinq-toggle',
         'btn-onboarding-thinq-qr',
-        st.thinqQrOpen ? 'Hide ThinQ QR' : 'Get ThinQ QR',
+        st.thinqQrOpen ? ('Hide ' + shortName + ' QR') : ('Get ' + shortName + ' QR'),
         st.thinqQrOpen
       );
       toggleBtn.addEventListener('click', function () {
@@ -801,14 +845,14 @@
       if (st.thinqQrOpen) {
         var drawer = el('div', 'onboarding-thinq-drawer');
         var stores = [
-          { title: 'iPhone / iPad', store: 'App Store', url: THINQ_IOS_URL },
-          { title: 'Android', store: 'Google Play', url: THINQ_ANDROID_URL }
+          { title: 'iPhone / iPad', store: 'App Store', url: iosUrl },
+          { title: 'Android', store: 'Google Play', url: androidUrl }
         ];
         var i;
         for (i = 0; i < stores.length; i += 1) {
           var item = stores[i];
           var box = el('div', 'onboarding-thinq-store');
-          box.appendChild(createQrSvgElement(item.url, 'onboarding-qr-svg is-sm', 'QR code to download LG ThinQ from ' + item.store));
+          box.appendChild(createQrSvgElement(item.url, 'onboarding-qr-svg is-sm', 'QR code to download ' + appName + ' from ' + item.store));
           var meta = el('div', 'onboarding-thinq-meta');
           meta.appendChild(el('div', 'onboarding-thinq-platform', item.title));
           meta.appendChild(el('div', 'onboarding-thinq-store-name', item.store));
@@ -1053,10 +1097,13 @@
       var webos = (current && current.webos) || {};
 
       var isWebOS = resolveIsWebOS(opts);
+      var isTizen = resolveIsTizen(opts);
       var steps = getOnboardingSteps(isWebOS);
       var st = this._onboardingState;
 
       st.isWebOS = isWebOS;
+      st.isTizen = isTizen;
+      st.isTv = Boolean(isWebOS || isTizen);
       st.steps = steps;
       st.thinqQrOpen = false;
       st.bluosIp = trimStr(bluos.ip);
@@ -1629,12 +1676,12 @@
 
       var surface = el('div', 'onboarding-surface');
       var actionRow = el('div', 'onboarding-qr-action-row');
-      if (st.isWebOS) {
+      if (st.isTv || st.isWebOS) {
         actionRow.appendChild(createQrSvgElement(GEMINI_KEY_URL, 'onboarding-qr-svg', 'QR code for aistudio.google.com/apikey'));
       }
 
       var inputCol = el('div', 'onboarding-qr-input-col');
-      if (st.isWebOS) {
+      if (st.isTv || st.isWebOS) {
         inputCol.appendChild(el('div', 'onboarding-url-text', 'aistudio.google.com/apikey'));
       } else {
         var gemLink = el('a', 'onboarding-url-link', 'aistudio.google.com/apikey \u203A');
@@ -1683,7 +1730,7 @@
       actionRow.appendChild(inputCol);
       surface.appendChild(actionRow);
 
-      var thinqFooter = buildThinqFooter(this, st.isWebOS);
+      var thinqFooter = buildThinqFooter(this, st.isWebOS, st.isTizen);
       if (thinqFooter) {
         surface.appendChild(thinqFooter);
       }
@@ -1707,12 +1754,12 @@
 
       var surface = el('div', 'onboarding-surface');
       var actionRow = el('div', 'onboarding-qr-action-row');
-      if (st.isWebOS) {
+      if (st.isTv || st.isWebOS) {
         actionRow.appendChild(createQrSvgElement(LISTENBRAINZ_TOKEN_URL, 'onboarding-qr-svg', 'QR code for listenbrainz.org/settings'));
       }
 
       var inputCol = el('div', 'onboarding-qr-input-col');
-      if (st.isWebOS) {
+      if (st.isTv || st.isWebOS) {
         inputCol.appendChild(el('div', 'onboarding-url-text', 'listenbrainz.org/settings'));
       } else {
         var lbLink = el('a', 'onboarding-url-link', 'listenbrainz.org/settings \u203A');
@@ -1791,7 +1838,7 @@
       surface.appendChild(actionRow);
       surface.appendChild(scrobbleSwitch.row);
 
-      var thinqFooter = buildThinqFooter(this, st.isWebOS);
+      var thinqFooter = buildThinqFooter(this, st.isWebOS, st.isTizen);
       if (thinqFooter) {
         surface.appendChild(thinqFooter);
       }
@@ -1900,7 +1947,7 @@
       inputGroup.appendChild(statusEl);
       surface.appendChild(inputGroup);
 
-      var thinqFooter = buildThinqFooter(this, st.isWebOS);
+      var thinqFooter = buildThinqFooter(this, st.isWebOS, st.isTizen);
       if (thinqFooter) {
         surface.appendChild(thinqFooter);
       }
@@ -2127,9 +2174,12 @@
     LISTENBRAINZ_TOKEN_URL: LISTENBRAINZ_TOKEN_URL,
     THINQ_IOS_URL: THINQ_IOS_URL,
     THINQ_ANDROID_URL: THINQ_ANDROID_URL,
+    SMARTTHINGS_IOS_URL: SMARTTHINGS_IOS_URL,
+    SMARTTHINGS_ANDROID_URL: SMARTTHINGS_ANDROID_URL,
     generateQrMatrix: generateQrMatrix,
     renderQrSvg: renderQrSvg,
     isWebOSAppRuntime: isWebOSAppRuntime,
+    isTizenAppRuntime: isTizenAppRuntime,
     getOnboardingSteps: getOnboardingSteps,
     attach: attach
   };

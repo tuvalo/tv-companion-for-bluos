@@ -233,6 +233,8 @@
     this.scrobbler = null;
     this.bluosController = null;
     this.renewalHandle = null;
+    this.tizenNav = null;
+    this._lastRuntimeError = '';
     this._tickTimer = null;
     this._pinnedHoldTimer = null;
     this._pinnedHoldTimeoutMs = PINNED_VIEW_HOLD_TIMEOUT_MS;
@@ -266,8 +268,18 @@
     var MockBluOS = root.BluOSTV.MockBluOS;
     var Metadata = root.BluOSTV.Metadata;
     var WebOSRenewal = root.BluOSTV.WebOSRenewal;
+    var Platform = root.BluOSTV.Platform;
+    var TizenNav = root.BluOSTV.TizenNav;
     var UI = root.BluOSTV.UI;
     var self = this;
+
+    // 0. Register platform remote keys (Samsung Tizen media keys; no-op on LG/browser)
+    if (Platform && typeof Platform.applyPlatformClasses === 'function' && typeof document !== 'undefined') {
+      Platform.applyPlatformClasses(document);
+    }
+    if (Platform && typeof Platform.initRemoteKeys === 'function') {
+      Platform.initRemoteKeys();
+    }
 
     // 1. Load settings from TV localStorage; always boot in Split-Screen Editorial mode
     this.state.settings = Config ? Config.loadSettings() : null;
@@ -285,8 +297,9 @@
       this._scheduleStartupCachePrune(3000);
     }
 
-    // 3. Initialize LG webOS Developer Mode 24h Session Auto-Renewal
-    if (WebOSRenewal && typeof WebOSRenewal.initWebOSDevSessionRenewal === 'function') {
+    // 3. Initialize LG webOS Developer Mode 24h Session Auto-Renewal (LG only; skipped on Tizen)
+    var isTizen = Boolean(Platform && typeof Platform.isTizen === 'function' && Platform.isTizen());
+    if (!isTizen && WebOSRenewal && typeof WebOSRenewal.initWebOSDevSessionRenewal === 'function') {
       this.renewalHandle = WebOSRenewal.initWebOSDevSessionRenewal(
         function () { return self.state.settings; },
         {
@@ -322,6 +335,16 @@
     // 5. Initialize BluOS Long-Polling Controller & UI
     this._initBluOSController();
     this._initUserInterface();
+
+    // 5b. Initialize Option B D-pad focus controller (Samsung Tizen only; dormant on LG/browser)
+    if (Platform && typeof Platform.isDpadOnly === 'function' && Platform.isDpadOnly() && TizenNav && TizenNav.TizenNavController) {
+      this.tizenNav = new TizenNav.TizenNavController({
+        enabled: true,
+        isShowcaseLocked: function () { return Boolean(self.state.userLockedShowcase); },
+        isExploring: function () { return Boolean(self.state.exploreTrail && self.state.exploreTrail.length > 0); },
+        isSignalPathOpen: function () { return Boolean(UI && typeof UI.isSignalPathOpen === 'function' && UI.isSignalPathOpen()); }
+      });
+    }
 
     this._bindGlobalInput();
     this._startHousekeepingLoop();
@@ -550,6 +573,34 @@
       },
       onSendDebugLog: function () {
         return self.sendDebugLog();
+      },
+      getDiagnosticsSummary: function () {
+        var Plat = root.BluOSTV && root.BluOSTV.Platform;
+        var diag = Plat && typeof Plat.getRuntimeDiagnostics === 'function' ? Plat.getRuntimeDiagnostics() : null;
+        var parts = [];
+        if (diag) {
+          parts.push('Platform: ' + diag.platform + (diag.simulated ? ' (simulated)' : ''));
+          if (diag.chromeVersion) {
+            parts.push('Chromium ' + diag.chromeVersion);
+          }
+          if (diag.localIp) {
+            parts.push('TV IP ' + diag.localIp);
+          }
+          if (!diag.hasAbortController) {
+            parts.push('XHR fallback');
+          }
+          if (!diag.hasFlexGap) {
+            parts.push('flex-gap fallback');
+          }
+        }
+        var conn = self.state.connectionState;
+        if (conn && conn.state === 'error' && conn.message) {
+          parts.push('BluOS err: ' + String(conn.message).slice(0, 60));
+        }
+        if (self._lastRuntimeError) {
+          parts.push('Last JS err: ' + String(self._lastRuntimeError).slice(0, 60));
+        }
+        return parts.join(' \u2022 ');
       }
     });
 
@@ -3577,9 +3628,10 @@
   // 5. GLOBAL REMOTE, POINTER & HOUSEKEEPING LOOP
   // =========================================================================
 
-  /** Handles LG TV Magic Remote / keyboard shortcuts while preserving Settings form input behavior. */
+  /** Handles LG TV Magic Remote / Samsung Tizen D-pad / keyboard shortcuts while preserving Settings form input behavior. */
   AppController.prototype._handleGlobalKeyDown = function (event, blurPointerFocusedControl) {
     var UI = root.BluOSTV.UI;
+    var Platform = root.BluOSTV.Platform;
     var wasScreensaver = this.state.isScreensaverActive;
     this._markActivity();
     if (wasScreensaver) {
@@ -3587,11 +3639,22 @@
       return;
     }
 
+    // Samsung Tizen Option B D-pad focus controller (no-op / null on LG webOS & desktop browser)
+    if (this.tizenNav && this.tizenNav.handleKeyDown(event)) {
+      return;
+    }
+
     var key = event.key || '';
     var code = event.keyCode || 0;
+    var isBack = Platform && typeof Platform.isBackKey === 'function'
+      ? Platform.isBackKey(event)
+      : (code === 461 || code === 10009 || key === 'BrowserBack' || key === 'Escape');
+    var isHwBack = Platform && typeof Platform.isHardwareBackKey === 'function'
+      ? Platform.isHardwareBackKey(event)
+      : (code === 461 || code === 10009 || key === 'BrowserBack');
 
-    // LG webOS Back key (461) / Escape closes Onboarding / Settings Modal, Signal Path popover, pops Explore depth, or exits Showcase
-    if (code === 461 || key === 'BrowserBack' || key === 'Escape') {
+    // LG webOS Back (461) / Tizen Return (10009) / Escape closes modals, Signal Path popover, pops Explore depth, or exits Showcase
+    if (isBack) {
       if (UI && typeof UI.isOnboardingOpen === 'function' && UI.isOnboardingOpen()) {
         if (typeof UI.handleOnboardingBackKey === 'function') {
           event.preventDefault();
@@ -3600,7 +3663,7 @@
         return;
       }
       if (UI && UI.isSettingsOpen()) {
-        if (code === 461 || key === 'BrowserBack') {
+        if (isHwBack) {
           event.preventDefault();
           UI.closeSettingsModal();
         }
@@ -3617,9 +3680,15 @@
         this.popExploreLevel();
         return;
       }
-      if (this.state.userLockedShowcase && (code === 461 || key === 'BrowserBack')) {
+      if (this.state.userLockedShowcase && isHwBack) {
         event.preventDefault();
         this.toggleUserShowcase();
+        return;
+      }
+      // On Samsung Tizen, root Back opens the Exit Confirmation dialog
+      if (this.tizenNav && isHwBack) {
+        event.preventDefault();
+        this.tizenNav.openExitConfirmDialog();
         return;
       }
     }
@@ -3675,18 +3744,22 @@
       return;
     }
 
-    // BluOS Media Transport Keys
-    if (
-      key === 'MediaPlayPause' ||
-      key === 'Play' ||
-      key === 'Pause' ||
-      key === 'PlayPause' ||
-      key === 'AudioPlay' ||
-      key === 'AudioPause' ||
-      code === 415 ||
-      code === 19 ||
-      code === 413
-    ) {
+    // BluOS Media Transport Keys (LG webOS + Samsung Tizen 10252/10233/10232)
+    var isPlayPause = Platform && typeof Platform.isPlayPauseKey === 'function'
+      ? Platform.isPlayPauseKey(event)
+      : (
+        key === 'MediaPlayPause' ||
+        key === 'Play' ||
+        key === 'Pause' ||
+        key === 'PlayPause' ||
+        key === 'AudioPlay' ||
+        key === 'AudioPause' ||
+        code === 415 ||
+        code === 19 ||
+        code === 413 ||
+        code === 10252
+      );
+    if (isPlayPause) {
       event.preventDefault();
       if (this.bluosController) {
         Promise.resolve(this.bluosController.togglePlayPause()).catch(function () {});
@@ -3694,7 +3767,10 @@
       return;
     }
 
-    if (key === 'MediaTrackNext' || key === 'MediaFastForward' || code === 417) {
+    var isNext = Platform && typeof Platform.isNextKey === 'function'
+      ? Platform.isNextKey(event)
+      : (key === 'MediaTrackNext' || key === 'MediaFastForward' || code === 417 || code === 10233);
+    if (isNext) {
       event.preventDefault();
       if (this.bluosController) {
         Promise.resolve(this.bluosController.nextTrack()).catch(function () {});
@@ -3702,7 +3778,10 @@
       return;
     }
 
-    if (key === 'MediaTrackPrevious' || key === 'MediaRewind' || code === 412) {
+    var isPrev = Platform && typeof Platform.isPrevKey === 'function'
+      ? Platform.isPrevKey(event)
+      : (key === 'MediaTrackPrevious' || key === 'MediaRewind' || code === 412 || code === 10232);
+    if (isPrev) {
       event.preventDefault();
       if (this.bluosController) {
         Promise.resolve(this.bluosController.previousTrack()).catch(function () {});
@@ -3751,13 +3830,17 @@
         }
       });
       window.addEventListener('error', function (evt) {
+        var msg = (evt && evt.error && evt.error.message) || (evt && evt.message) || 'Unknown script error';
+        self._lastRuntimeError = String(msg).slice(0, 120);
         if (root.BluOSTV.DebugLogger) {
           root.BluOSTV.DebugLogger.logError('window.error', (evt && evt.error) || (evt && evt.message) || 'Unknown script error');
         }
       });
       window.addEventListener('unhandledrejection', function (evt) {
+        var reason = evt && evt.reason;
+        self._lastRuntimeError = String((reason && reason.message) || reason || 'Unhandled promise rejection').slice(0, 120);
         if (root.BluOSTV.DebugLogger) {
-          root.BluOSTV.DebugLogger.logError('window.unhandledrejection', evt && evt.reason ? evt.reason : 'Unhandled promise rejection');
+          root.BluOSTV.DebugLogger.logError('window.unhandledrejection', reason ? reason : 'Unhandled promise rejection');
         }
       });
     }
