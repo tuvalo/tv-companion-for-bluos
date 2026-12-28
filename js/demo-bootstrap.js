@@ -29,7 +29,12 @@
     return null;
   }
 
-  function applyBodyClass(doc) {
+  function applyBodyClass(doc, platformMod) {
+    // On Samsung Tizen --with-demo builds (Remote Test Lab), keep TV dialogs,
+    // onboarding wizard, and diagnostics visible instead of hiding them as web demo.
+    if (platformMod && typeof platformMod.isTizen === 'function' && platformMod.isTizen()) {
+      return;
+    }
     if (doc && doc.body && doc.body.classList) {
       doc.body.classList.add('is-web-demo');
     }
@@ -39,10 +44,11 @@
     var opts = options || {};
     var doc = opts.document || (typeof document !== 'undefined' ? document : null);
     var cfg = opts.Config || (root.BluOSTV && root.BluOSTV.Config) || null;
+    var plat = opts.Platform || (root.BluOSTV && root.BluOSTV.Platform) || null;
     var localStore = opts.storage;
     var sessionStore = getSessionStorage(opts.sessionStorage);
 
-    applyBodyClass(doc);
+    applyBodyClass(doc, plat);
 
     if (cfg && typeof cfg.loadSettings === 'function' && typeof cfg.saveSettings === 'function') {
       var current = cfg.loadSettings(localStore);

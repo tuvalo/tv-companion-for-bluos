@@ -718,3 +718,43 @@ test('scripts/build-tizen.js stages prod & --with-demo bundles, injects $WEBAPIS
     fs.rmSync(tmpRoot, { recursive: true, force: true });
   }
 });
+
+test('DemoBootstrap.initWebDemo skips is-web-demo class on Tizen while still enabling Demo Mode', () => {
+  const { initWebDemo } = require('../js/demo-bootstrap.js');
+  const Config = require('../js/config.js');
+
+  function makeStorage() {
+    const m = new Map();
+    return {
+      getItem: (k) => (m.has(k) ? m.get(k) : null),
+      setItem: (k, v) => m.set(k, String(v)),
+      removeItem: (k) => m.delete(k)
+    };
+  }
+
+  // Tizen --with-demo build: demo enabled, NO is-web-demo class
+  const tizenClasses = new Set();
+  const tizenLocal = makeStorage();
+  initWebDemo({
+    document: { body: { classList: { add: (c) => tizenClasses.add(c) } } },
+    Config,
+    Platform: { isTizen: () => true },
+    storage: tizenLocal,
+    sessionStorage: makeStorage()
+  });
+  assert.equal(tizenClasses.has('is-web-demo'), false);
+  assert.equal(Config.loadSettings(tizenLocal).demo.enabled, true);
+
+  // Regular web browser demo: adds is-web-demo class
+  const webClasses = new Set();
+  const webLocal = makeStorage();
+  initWebDemo({
+    document: { body: { classList: { add: (c) => webClasses.add(c) } } },
+    Config,
+    Platform: { isTizen: () => false },
+    storage: webLocal,
+    sessionStorage: makeStorage()
+  });
+  assert.equal(webClasses.has('is-web-demo'), true);
+  assert.equal(Config.loadSettings(webLocal).demo.enabled, true);
+});
