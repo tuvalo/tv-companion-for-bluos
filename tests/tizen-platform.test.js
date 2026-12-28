@@ -490,3 +490,148 @@ test('BluOSController.scanSubnetForBluOS deduplicates concurrent scans, replays 
   assert.equal(resC.ip, '192.168.50.30');
   assert.equal(ipFetchCounts.get('192.168.50.30'), 2);
 });
+
+test('serve.js getLanSubnets filters RFC1918 subnets and /api/network-info serves JSON', async () => {
+  const { createServer, getLanSubnets } = require('../scripts/serve.js');
+  const filtered = getLanSubnets([
+    '169.254.12.34',
+    '8.8.8.8',
+    '172.20.10.5',
+    '10.0.0.15',
+    '192.168.50.100',
+    '192.168.50.200',
+    '172.32.0.1'
+  ]);
+  assert.deepEqual(filtered, ['192.168.50.', '10.0.0.', '172.20.10.']);
+
+  const server = createServer({ quiet: true });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  try {
+    const origin = `http://127.0.0.1:${server.address().port}`;
+    const res = await fetch(`${origin}/api/network-info`);
+    assert.equal(res.status, 200);
+    assert.equal(res.headers.get('cache-control'), 'no-store');
+    const data = await res.json();
+    assert.equal(data.ok, true);
+    assert.ok(Array.isArray(data.subnets));
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+  }
+});
+
+test('Platform.getWebOSLocalIpAsync & getLocalSubnetsAsync follow Tizen -> webOS Luna -> /api/network-info priority', async () => {
+  const webosWin = {
+    webOS: {
+      service: {
+        request: (_uri, opts) => {
+          opts.onSuccess({
+            wired: { state: 'disconnected', ipAddress: '' },
+            wifi: { state: 'connected', ipAddress: '192.168.50.42' }
+          });
+        }
+      }
+    }
+  };
+  assert.equal(await Platform.getWebOSLocalIpAsync(webosWin, 200), '192.168.50.42');
+
+  const failingWebosWin = {
+    webOS: {
+      service: {
+        request: (_uri, opts) => opts.onFailure({ errorText: 'denied' })
+      }
+    }
+  };
+  assert.equal(await Platform.getWebOSLocalIpAsync(failingWebosWin, 200), '');
+
+  // Priority 1: Tizen getIp() wins over Luna & HTTP
+  let httpCalled = false;
+  const tizenSubnets = await Platform.getLocalSubnetsAsync({
+    window: {
+      tizen: {},
+      webapis: { network: { getIp: () => '10.10.20.30' } },
+      webOS: webosWin.webOS
+    },
+    location: { protocol: 'http:', search: '' },
+    fetchFn: async () => { httpCalled = true; return { ok: true, json: async () => ({ subnets: ['192.168.1.'] }) }; }
+  });
+  assert.deepEqual(tizenSubnets, ['10.10.20.']);
+  assert.equal(httpCalled, false);
+
+  // Priority 2: LG webOS Luna wins over HTTP
+  const webosSubnets = await Platform.getLocalSubnetsAsync({
+    window: webosWin,
+    location: { protocol: 'http:', search: '' },
+    fetchFn: async () => { httpCalled = true; return { ok: true, json: async () => ({ subnets: ['192.168.1.'] }) }; }
+  });
+  assert.deepEqual(webosSubnets, ['192.168.50.']);
+  assert.equal(httpCalled, false);
+
+  // Priority 3: /api/network-info fallback on plain HTTP browser
+  const serverSubnets = await Platform.getLocalSubnetsAsync({
+    window: {},
+    location: { protocol: 'http:', search: '' },
+    fetchFn: async (url) => {
+      assert.equal(url, '/api/network-info');
+      httpCalled = true;
+      return { ok: true, json: async () => ({ ok: true, subnets: ['192.168.50.', '10.0.0.'] }) };
+    }
+  });
+  assert.equal(httpCalled, true);
+  assert.deepEqual(serverSubnets, ['192.168.50.', '10.0.0.']);
+});
+
+test('BluOSController.probeGatewaySubnets ranks responding router first and scanSubnetForBluOS deduplicates during async resolution', async () => {
+  const ctrl = new BluOS.BluOSController({ getSettings: () => ({ bluos: {} }) });
+  const winners = await ctrl.probeGatewaySubnets(
+    ['192.168.1.', '192.168.50.', '10.0.0.'],
+    120,
+    async (url) => {
+      if (url === 'http://192.168.50.1/') {
+        return { type: 'opaque' };
+      }
+      throw new Error('unreachable');
+    }
+  );
+  assert.deepEqual(winners, ['192.168.50.']);
+
+  let releaseDetect;
+  const detectGate = new Promise((resolve) => { releaseDetect = resolve; });
+  const origGetLocal = Platform.getLocalSubnetsAsync;
+  Platform.getLocalSubnetsAsync = async () => {
+    await detectGate;
+    return ['192.168.50.'];
+  };
+
+  const scannedOrder = [];
+  const scanCtrl = new BluOS.BluOSController({
+    getSettings: () => ({ bluos: { port: 11000 } }),
+    saveSettings: () => {},
+    window: { location: { hostname: 'localhost' } },
+    fetchFn: async (url) => {
+      const m = String(url).match(/^http:\/\/([^:]+):/);
+      const ip = m ? m[1] : url;
+      scannedOrder.push(ip);
+      if (ip === '192.168.50.7') {
+        return {
+          ok: true,
+          status: 200,
+          text: async () => '<SyncStatus mac="11:22:33:44:55:66" name="Study" model="NODE" brand="Bluesound" volume="30" mute="0" etag="2"/>'
+        };
+      }
+      return { ok: false, status: 404, text: async () => '' };
+    }
+  });
+
+  try {
+    const p1 = scanCtrl.scanSubnetForBluOS({ port: 11000, batchSize: 16, timeoutMs: 200 });
+    const p2 = scanCtrl.scanSubnetForBluOS({ port: 11000, batchSize: 16, timeoutMs: 200 });
+    assert.equal(p1, p2, 'Concurrent auto-subnet scans must deduplicate before async detection resolves');
+    releaseDetect();
+    const [r1, r2] = await Promise.all([p1, p2]);
+    assert.equal(r1.ip, '192.168.50.7');
+    assert.equal(r2.ip, '192.168.50.7');
+    assert.ok(scannedOrder[0].startsWith('192.168.50.'), `Expected 192.168.50.x to be scanned first, got ${scannedOrder[0]}`);
+  } finally {
+    Platform.getLocalSubnetsAsync = origGetLocal;
+  }
+});

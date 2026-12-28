@@ -45,6 +45,40 @@ function getLanAddresses() {
   return addresses;
 }
 
+function getLanSubnets(addresses) {
+  const list = Array.isArray(addresses) ? addresses : getLanAddresses();
+  const seen = new Set();
+  const group192 = [];
+  const group10 = [];
+  const group172 = [];
+
+  for (const ip of list) {
+    if (typeof ip !== 'string') continue;
+    const match = ip.trim().match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
+    if (!match) continue;
+    const a = Number(match[1]);
+    const b = Number(match[2]);
+    const c = Number(match[3]);
+    const d = Number(match[4]);
+    if (a > 255 || b > 255 || c > 255 || d > 255) continue;
+    const prefix = `${a}.${b}.${c}.`;
+    if (seen.has(prefix)) continue;
+
+    if (a === 192 && b === 168) {
+      seen.add(prefix);
+      group192.push(prefix);
+    } else if (a === 10) {
+      seen.add(prefix);
+      group10.push(prefix);
+    } else if (a === 172 && b >= 16 && b <= 31) {
+      seen.add(prefix);
+      group172.push(prefix);
+    }
+  }
+
+  return [...group192, ...group10, ...group172];
+}
+
 function resolveStaticPath(pathname) {
   const decoded = decodeURIComponent(pathname === '/' ? '/index.html' : pathname);
   const normalized = path.posix.normalize(decoded).replace(/^(\.\.(\/|\\|$))+/, '');
@@ -218,6 +252,25 @@ function createServer(options) {
       return;
     }
 
+    if (reqUrl.pathname === '/api/network-info') {
+      if (req.method === 'GET' || req.method === 'HEAD') {
+        const body = JSON.stringify({ ok: true, subnets: getLanSubnets() });
+        res.writeHead(200, {
+          'Content-Type': 'application/json; charset=utf-8',
+          'Cache-Control': 'no-store'
+        });
+        if (req.method === 'HEAD') {
+          res.end();
+        } else {
+          res.end(body);
+        }
+        return;
+      }
+      res.writeHead(405, { 'Content-Type': 'text/plain; charset=utf-8' });
+      res.end('Method Not Allowed');
+      return;
+    }
+
     if (reqUrl.pathname === '/demo' || reqUrl.pathname === '/demo.html') {
       fs.readFile(path.join(ROOT_DIR, 'index.html'), 'utf8', (err, rawHtml) => {
         if (err) {
@@ -318,4 +371,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { createServer, getLanAddresses, resolveStaticPath, isDebugLogFlagEnabled };
+module.exports = { createServer, getLanAddresses, getLanSubnets, resolveStaticPath, isDebugLogFlagEnabled };

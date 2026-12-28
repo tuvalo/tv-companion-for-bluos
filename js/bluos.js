@@ -21,6 +21,18 @@
   var DEFAULT_LONG_POLL_TIMEOUT_SEC = 30;
   var DEFAULT_PROGRESS_INTERVAL_MS = 200;
   var DEFAULT_EARLY_SYNC_DELAY_MS = 3000;
+  var COMMON_ROUTER_SUBNETS = [
+    '192.168.1.',
+    '192.168.0.',
+    '192.168.50.',
+    '10.0.0.',
+    '192.168.68.',
+    '192.168.86.',
+    '192.168.2.',
+    '192.168.4.',
+    '192.168.10.',
+    '172.16.0.'
+  ];
   var CLOCK_DRIFT_CLAMP_MAX_SEC = 1.5;
   var CLOCK_SOFT_OVERSHOOT_MAX_SEC = 0.25;
   var CLOCK_UPPER_EDGE_SEC = 0.9;
@@ -952,21 +964,169 @@
     return candidates;
   };
 
+  BluOSController.prototype.probeGatewaySubnets = async function (subnets, timeoutMs, fetchFn) {
+    var list = Array.isArray(subnets) && subnets.length > 0 ? subnets : COMMON_ROUTER_SUBNETS;
+    var limitMs = typeof timeoutMs === 'number' && timeoutMs > 0 ? timeoutMs : 400;
+    var activeFetch = typeof fetchFn === 'function' ? fetchFn : resolveBaseFetch(this._customFetchFn);
+    if (!activeFetch) {
+      return [];
+    }
+
+    var nowFn = this._nowMs;
+    var probes = list.map(function (prefix) {
+      var startAt = nowFn();
+      var hasAbort = typeof AbortController !== 'undefined';
+      var controller = hasAbort ? new AbortController() : null;
+      var timerId = null;
+      var opts = { method: 'GET', mode: 'no-cors' };
+      if (controller) {
+        opts.signal = controller.signal;
+      }
+
+      var fetchPromise = Promise.resolve().then(function () {
+        return activeFetch('http://' + prefix + '1/', opts);
+      }).then(
+        function () {
+          return { prefix: prefix, ok: true, elapsedMs: Math.max(0, nowFn() - startAt) };
+        },
+        function () {
+          return { prefix: prefix, ok: false, elapsedMs: limitMs };
+        }
+      );
+
+      var timeoutPromise = new Promise(function (resolve) {
+        timerId = setTimeout(function () {
+          if (controller) {
+            try {
+              controller.abort();
+            } catch (_err) {
+              // Ignore abort errors
+            }
+          }
+          resolve({ prefix: prefix, ok: false, elapsedMs: limitMs });
+        }, limitMs);
+        if (timerId && typeof timerId.unref === 'function') {
+          timerId.unref();
+        }
+      });
+
+      return Promise.race([fetchPromise, timeoutPromise]).then(function (result) {
+        if (timerId !== null) {
+          clearTimeout(timerId);
+          timerId = null;
+        }
+        return result;
+      });
+    });
+
+    try {
+      var settled = await Promise.all(probes);
+      var winners = [];
+      for (var i = 0; i < settled.length; i += 1) {
+        if (settled[i] && settled[i].ok) {
+          winners.push(settled[i]);
+        }
+      }
+      winners.sort(function (a, b) {
+        return a.elapsedMs - b.elapsedMs;
+      });
+      var out = [];
+      for (var j = 0; j < winners.length; j += 1) {
+        if (out.indexOf(winners[j].prefix) === -1) {
+          out.push(winners[j].prefix);
+        }
+      }
+      return out;
+    } catch (_err) {
+      return [];
+    }
+  };
+
+  BluOSController.prototype.resolveCandidateSubnetsAsync = async function (settings, options) {
+    var s = settings || this._safeGetSettings();
+    var opts = options || {};
+    var targetWin = opts.window || this._win;
+    var candidates = [];
+    var hasConcreteHint = false;
+
+    function addPrefix(prefix, isConcrete) {
+      if (prefix && candidates.indexOf(prefix) === -1) {
+        candidates.push(prefix);
+      }
+      if (prefix && isConcrete) {
+        hasConcreteHint = true;
+      }
+    }
+
+    var savedIp = s && s.bluos && s.bluos.ip ? s.bluos.ip : '';
+    addPrefix(extractIpv4Prefix(savedIp), true);
+
+    var winHost = targetWin && targetWin.location && targetWin.location.hostname
+      ? targetWin.location.hostname
+      : '';
+    addPrefix(extractIpv4Prefix(winHost), true);
+
+    var Platform = root.BluOSTV && root.BluOSTV.Platform;
+    if (Platform && typeof Platform.getLocalIp === 'function') {
+      addPrefix(extractIpv4Prefix(Platform.getLocalIp(targetWin)), true);
+    }
+
+    if (!hasConcreteHint && Platform && typeof Platform.getLocalSubnetsAsync === 'function') {
+      try {
+        var detected = await Platform.getLocalSubnetsAsync({
+          window: targetWin,
+          fetchFn: opts.networkInfoFetchFn,
+          isDemo: Boolean(s && s.demo && s.demo.enabled)
+        });
+        if (Array.isArray(detected)) {
+          for (var d = 0; d < detected.length; d += 1) {
+            addPrefix(detected[d], true);
+          }
+        }
+      } catch (_errDetect) {
+        // Ignore subnet detection errors and fall through to gateway probe
+      }
+    }
+
+    var isCustomOrMock = Boolean(
+      this._customFetchFn ||
+      this._mockServer ||
+      (s && s.demo && s.demo.enabled)
+    );
+    if (!hasConcreteHint && !isCustomOrMock && typeof window !== 'undefined') {
+      try {
+        var probed = await this.probeGatewaySubnets(COMMON_ROUTER_SUBNETS, 400, opts.gatewayFetchFn);
+        for (var g = 0; g < probed.length; g += 1) {
+          addPrefix(probed[g], true);
+        }
+      } catch (_errProbe) {
+        // Ignore gateway probe errors and fall through to defaults
+      }
+    }
+
+    var defaults = ['192.168.1.', '192.168.0.', '192.168.50.'];
+    for (var i = 0; i < defaults.length; i += 1) {
+      addPrefix(defaults[i], false);
+    }
+
+    return candidates;
+  };
+
   BluOSController.prototype.scanSubnetForBluOS = function (options) {
     var opts = options || {};
     var settings = this._safeGetSettings();
     var port = Number(opts.port) || (settings.bluos && Number(settings.bluos.port)) || 11000;
     var expectedMac = typeof opts.expectedMac === 'string' ? opts.expectedMac.trim().toLowerCase() : '';
     var expectedName = typeof opts.expectedName === 'string' ? opts.expectedName.trim().toLowerCase() : '';
-    var prefixes = Array.isArray(opts.prefixes) && opts.prefixes.length > 0
-      ? opts.prefixes
-      : this.deriveCandidateSubnets(settings, this._win);
+    var explicitPrefixes = Array.isArray(opts.prefixes) && opts.prefixes.length > 0
+      ? opts.prefixes.slice()
+      : null;
     var batchSize = typeof opts.batchSize === 'number' && opts.batchSize > 0 ? Math.floor(opts.batchSize) : 24;
     var timeoutMs = typeof opts.timeoutMs === 'number' && opts.timeoutMs > 0 ? opts.timeoutMs : 1200;
     var onProgress = typeof opts.onProgress === 'function' ? opts.onProgress : null;
     var signal = opts.signal || (this._loopController ? this._loopController.signal : null);
 
-    var scanKey = [port, expectedMac, expectedName, prefixes.join(',')].join('|');
+    var scanKey = [port, expectedMac, expectedName, explicitPrefixes ? explicitPrefixes.join(',') : 'auto'].join('|');
     if (this._activeScan && this._activeScan.key === scanKey) {
       if (onProgress) {
         this._activeScan.listeners.push(onProgress);
@@ -1000,16 +1160,22 @@
       }
     };
 
-    entry.promise = this._runSubnetScan(
-      prefixes,
-      port,
-      expectedMac,
-      expectedName,
-      batchSize,
-      timeoutMs,
-      signal,
-      emitProgress
-    ).then(
+    var resolvePrefixesPromise = explicitPrefixes
+      ? Promise.resolve(explicitPrefixes)
+      : this.resolveCandidateSubnetsAsync(settings, opts);
+
+    entry.promise = resolvePrefixesPromise.then(function (prefixes) {
+      return self._runSubnetScan(
+        prefixes,
+        port,
+        expectedMac,
+        expectedName,
+        batchSize,
+        timeoutMs,
+        signal,
+        emitProgress
+      );
+    }).then(
       function (result) {
         if (self._activeScan === entry) {
           self._activeScan = null;
@@ -1544,6 +1710,7 @@
   };
 
   var BluOS = {
+    COMMON_ROUTER_SUBNETS: COMMON_ROUTER_SUBNETS,
     parseXmlAttributes: parseXmlAttributes,
     parseXmlTagText: parseXmlTagText,
     parseSyncStatusXml: parseSyncStatusXml,

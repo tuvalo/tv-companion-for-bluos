@@ -439,6 +439,234 @@
     return m[0] !== '0.0.0.0';
   }
 
+  function extractSubnetPrefix(ip) {
+    if (!isValidIpv4(ip)) {
+      return '';
+    }
+    var parts = ip.trim().split('.');
+    return parts[0] + '.' + parts[1] + '.' + parts[2] + '.';
+  }
+
+  function extractConnectedWebOSIp(res) {
+    if (!res || typeof res !== 'object') {
+      return '';
+    }
+    var wired = res.wired;
+    var wifi = res.wifi;
+    if (wired && wired.state === 'connected' && isValidIpv4(wired.ipAddress)) {
+      return wired.ipAddress.trim();
+    }
+    if (wifi && wifi.state === 'connected' && isValidIpv4(wifi.ipAddress)) {
+      return wifi.ipAddress.trim();
+    }
+    if (wired && isValidIpv4(wired.ipAddress)) {
+      return wired.ipAddress.trim();
+    }
+    if (wifi && isValidIpv4(wifi.ipAddress)) {
+      return wifi.ipAddress.trim();
+    }
+    return '';
+  }
+
+  function getWebOSLocalIpAsync(win, timeoutMs) {
+    var targetWin = win || (typeof window !== 'undefined' ? window : root);
+    var limitMs = typeof timeoutMs === 'number' && timeoutMs > 0 ? timeoutMs : 500;
+    var hasServiceReq = Boolean(
+      targetWin &&
+      targetWin.webOS &&
+      targetWin.webOS.service &&
+      typeof targetWin.webOS.service.request === 'function'
+    );
+    var PalmBridgeCtor = targetWin && typeof targetWin.PalmServiceBridge === 'function'
+      ? targetWin.PalmServiceBridge
+      : null;
+
+    if (!hasServiceReq && !PalmBridgeCtor) {
+      return Promise.resolve('');
+    }
+
+    return new Promise(function (resolve) {
+      var settled = false;
+      var timerId = null;
+
+      function finish(ip) {
+        if (settled) {
+          return;
+        }
+        settled = true;
+        if (timerId !== null) {
+          clearTimeout(timerId);
+          timerId = null;
+        }
+        resolve(isValidIpv4(ip) ? ip.trim() : '');
+      }
+
+      timerId = setTimeout(function () {
+        finish('');
+      }, limitMs);
+      if (timerId && typeof timerId.unref === 'function') {
+        timerId.unref();
+      }
+
+      if (hasServiceReq) {
+        try {
+          targetWin.webOS.service.request('luna://com.webos.service.connectionmanager', {
+            method: 'getStatus',
+            parameters: {},
+            onSuccess: function (res) {
+              finish(extractConnectedWebOSIp(res));
+            },
+            onFailure: function () {
+              finish('');
+            }
+          });
+        } catch (_err) {
+          finish('');
+        }
+        return;
+      }
+
+      try {
+        var bridge = new PalmBridgeCtor();
+        bridge.onservicecallback = function (msg) {
+          try {
+            var parsed = typeof msg === 'string' ? JSON.parse(msg) : msg;
+            finish(extractConnectedWebOSIp(parsed));
+          } catch (_parseErr) {
+            finish('');
+          }
+        };
+        bridge.call('luna://com.webos.service.connectionmanager/getStatus', '{}');
+      } catch (_bridgeErr) {
+        finish('');
+      }
+    });
+  }
+
+  function fetchNetworkInfoSubnets(fetchFn, timeoutMs) {
+    if (typeof fetchFn !== 'function') {
+      return Promise.resolve([]);
+    }
+    var limitMs = typeof timeoutMs === 'number' && timeoutMs > 0 ? timeoutMs : 500;
+    var hasAbort = typeof AbortController !== 'undefined';
+    var controller = hasAbort ? new AbortController() : null;
+    var timerId = null;
+    var opts = { method: 'GET', cache: 'no-store' };
+    if (controller) {
+      opts.signal = controller.signal;
+    }
+
+    var reqPromise = Promise.resolve().then(function () {
+      return fetchFn('/api/network-info', opts);
+    });
+
+    var timeoutPromise = new Promise(function (resolve) {
+      timerId = setTimeout(function () {
+        if (controller) {
+          try {
+            controller.abort();
+          } catch (_err) {
+            // Ignore abort errors
+          }
+        }
+        resolve(null);
+      }, limitMs);
+      if (timerId && typeof timerId.unref === 'function') {
+        timerId.unref();
+      }
+    });
+
+    return Promise.race([reqPromise, timeoutPromise])
+      .then(function (res) {
+        if (!res || !res.ok || typeof res.json !== 'function') {
+          return [];
+        }
+        return res.json();
+      })
+      .then(function (data) {
+        if (!data || !Array.isArray(data.subnets)) {
+          return [];
+        }
+        var out = [];
+        for (var i = 0; i < data.subnets.length; i += 1) {
+          var raw = data.subnets[i];
+          if (typeof raw === 'string' && /^\d{1,3}\.\d{1,3}\.\d{1,3}\.$/.test(raw.trim())) {
+            var clean = raw.trim();
+            if (out.indexOf(clean) === -1) {
+              out.push(clean);
+            }
+          }
+        }
+        return out;
+      })
+      .catch(function () {
+        return [];
+      })
+      .then(function (subnets) {
+        if (timerId !== null) {
+          clearTimeout(timerId);
+          timerId = null;
+        }
+        return subnets;
+      });
+  }
+
+  function getLocalSubnetsAsync(options) {
+    var opts = options || {};
+    var resolved = resolveEnv(opts);
+    var targetWin = resolved.win;
+    var targetLoc = resolved.loc;
+    var timeoutMs = typeof opts.timeoutMs === 'number' && opts.timeoutMs > 0 ? opts.timeoutMs : 500;
+    var fetchFn = typeof opts.fetchFn === 'function'
+      ? opts.fetchFn
+      : (typeof fetch === 'function' ? fetch : (targetWin && typeof targetWin.fetch === 'function' ? targetWin.fetch.bind(targetWin) : null));
+    var prefixes = [];
+
+    function addPrefix(prefix) {
+      if (prefix && prefixes.indexOf(prefix) === -1) {
+        prefixes.push(prefix);
+      }
+    }
+
+    // 1. Samsung Tizen synchronous IP via webapis.network.getIp()
+    addPrefix(extractSubnetPrefix(getLocalIp(targetWin)));
+    if (prefixes.length > 0) {
+      return Promise.resolve(prefixes);
+    }
+
+    // 2. LG webOS asynchronous IP via Luna connectionmanager service
+    var hasWebOSService = Boolean(
+      targetWin &&
+      ((targetWin.webOS && targetWin.webOS.service && typeof targetWin.webOS.service.request === 'function') ||
+       typeof targetWin.PalmServiceBridge === 'function')
+    );
+    var webosStep = (isWebOS(opts) || hasWebOSService)
+      ? getWebOSLocalIpAsync(targetWin, timeoutMs)
+      : Promise.resolve('');
+
+    return webosStep.then(function (webosIp) {
+      addPrefix(extractSubnetPrefix(webosIp));
+      if (prefixes.length > 0) {
+        return prefixes;
+      }
+
+      // 3. Local LAN HTTP server hint (/api/network-info)
+      var isHttp = Boolean(targetLoc && (targetLoc.protocol === 'http:' || targetLoc.protocol === 'https:'));
+      if (!opts.isDemo && isHttp && fetchFn) {
+        return fetchNetworkInfoSubnets(fetchFn, timeoutMs).then(function (serverSubnets) {
+          for (var i = 0; i < serverSubnets.length; i += 1) {
+            addPrefix(serverSubnets[i]);
+          }
+          return prefixes;
+        });
+      }
+
+      return prefixes;
+    }).catch(function () {
+      return prefixes;
+    });
+  }
+
   function getLocalIp(win) {
     var targetWin = win || (typeof window !== 'undefined' ? window : root);
     var network = targetWin && targetWin.webapis && targetWin.webapis.network;
@@ -493,7 +721,10 @@
     isPrevKey: isPrevKey,
     setNativeScreenSaverDisabled: setNativeScreenSaverDisabled,
     exitApp: exitApp,
+    extractSubnetPrefix: extractSubnetPrefix,
     getLocalIp: getLocalIp,
+    getWebOSLocalIpAsync: getWebOSLocalIpAsync,
+    getLocalSubnetsAsync: getLocalSubnetsAsync,
     getRuntimeDiagnostics: getRuntimeDiagnostics
   };
 
