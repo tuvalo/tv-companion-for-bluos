@@ -582,10 +582,12 @@ test('Platform.getWebOSLocalIpAsync & getLocalSubnetsAsync follow Tizen -> webOS
 
 test('BluOSController.probeGatewaySubnets ranks responding router first and scanSubnetForBluOS deduplicates during async resolution', async () => {
   const ctrl = new BluOS.BluOSController({ getSettings: () => ({ bluos: {} }) });
+  const probeOpts = [];
   const winners = await ctrl.probeGatewaySubnets(
     ['192.168.1.', '192.168.50.', '10.0.0.'],
     120,
-    async (url) => {
+    async (url, opts) => {
+      probeOpts.push(opts);
       if (url === 'http://192.168.50.1/') {
         return { type: 'opaque' };
       }
@@ -593,6 +595,7 @@ test('BluOSController.probeGatewaySubnets ranks responding router first and scan
     }
   );
   assert.deepEqual(winners, ['192.168.50.']);
+  assert.ok(probeOpts.length === 3 && probeOpts.every((o) => o && o.redirect === 'manual' && o.mode === 'no-cors'));
 
   let releaseDetect;
   const detectGate = new Promise((resolve) => { releaseDetect = resolve; });

@@ -966,7 +966,7 @@
 
   BluOSController.prototype.probeGatewaySubnets = async function (subnets, timeoutMs, fetchFn) {
     var list = Array.isArray(subnets) && subnets.length > 0 ? subnets : COMMON_ROUTER_SUBNETS;
-    var limitMs = typeof timeoutMs === 'number' && timeoutMs > 0 ? timeoutMs : 400;
+    var limitMs = typeof timeoutMs === 'number' && timeoutMs > 0 ? timeoutMs : 800;
     var activeFetch = typeof fetchFn === 'function' ? fetchFn : resolveBaseFetch(this._customFetchFn);
     if (!activeFetch) {
       return [];
@@ -978,7 +978,7 @@
       var hasAbort = typeof AbortController !== 'undefined';
       var controller = hasAbort ? new AbortController() : null;
       var timerId = null;
-      var opts = { method: 'GET', mode: 'no-cors' };
+      var opts = { method: 'GET', mode: 'no-cors', redirect: 'manual' };
       if (controller) {
         opts.signal = controller.signal;
       }
@@ -1095,7 +1095,7 @@
     );
     if (!hasConcreteHint && !isCustomOrMock && typeof window !== 'undefined') {
       try {
-        var probed = await this.probeGatewaySubnets(COMMON_ROUTER_SUBNETS, 400, opts.gatewayFetchFn);
+        var probed = await this.probeGatewaySubnets(COMMON_ROUTER_SUBNETS, 800, opts.gatewayFetchFn);
         for (var g = 0; g < probed.length; g += 1) {
           addPrefix(probed[g], true);
         }
@@ -1122,7 +1122,7 @@
       ? opts.prefixes.slice()
       : null;
     var batchSize = typeof opts.batchSize === 'number' && opts.batchSize > 0 ? Math.floor(opts.batchSize) : 24;
-    var timeoutMs = typeof opts.timeoutMs === 'number' && opts.timeoutMs > 0 ? opts.timeoutMs : 1200;
+    var timeoutMs = typeof opts.timeoutMs === 'number' && opts.timeoutMs > 0 ? opts.timeoutMs : 1500;
     var onProgress = typeof opts.onProgress === 'function' ? opts.onProgress : null;
     var signal = opts.signal || (this._loopController ? this._loopController.signal : null);
 
