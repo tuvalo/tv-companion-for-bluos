@@ -52,6 +52,7 @@
   var parseJsonSafely = U.parseJsonSafely;
   var stripEditionSuffix = U.stripEditionSuffix;
   var buildSearchTitleVariants = U.buildSearchTitleVariants;
+  var isAiRefusalOrErrorText = U.isAiRefusalOrErrorText;
   var isMusicRelatedWikipediaSummary = U.isMusicRelatedWikipediaSummary;
   var isValidTrackWikipediaSummary = U.isValidTrackWikipediaSummary;
   var isValidAlbumWikipediaSummary = U.isValidAlbumWikipediaSummary;
@@ -745,6 +746,7 @@
     sanitizeCrossoverSummary: Stories.sanitizeCrossoverSummary,
     isCreativeCrossoverRole: Stories.isCreativeCrossoverRole,
     inspectShowcaseWhisperCandidate: Stories.inspectShowcaseWhisperCandidate,
+    isAiRefusalOrErrorText: isAiRefusalOrErrorText,
     isMusicRelatedWikipediaSummary: isMusicRelatedWikipediaSummary,
     isValidTrackWikipediaSummary: isValidTrackWikipediaSummary,
     isValidAlbumWikipediaSummary: isValidAlbumWikipediaSummary,

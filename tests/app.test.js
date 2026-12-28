@@ -27,6 +27,7 @@ const {
   parseJsonSafely,
   parseWikipediaCredits,
   extractTrackContextFromAlbumWikitext,
+  isAiRefusalOrErrorText,
   isMusicRelatedWikipediaSummary,
   isValidTrackWikipediaSummary,
   isValidAlbumWikipediaSummary,
@@ -3016,14 +3017,14 @@ test('Wikipedia validation (Layer 1): rejects wrong-band song articles and artis
     }
   });
 
-  // 1. Album lookup rejects Bryan Adams discography redirect -> returns null and never calls Gemini with discography text
+  // 1. Album lookup rejects Bryan Adams discography redirect -> returns null and never sends discography text to Gemini
   const albumRes = await engine.fetchAlbumDeepDive({
     title: '51st State',
     artist: 'Bryan Adams',
     album: "How's It Goin'"
   });
   assert.equal(albumRes, null);
-  assert.equal(geminiPrompts.some((p) => p.includes("How's It Goin'")), false);
+  assert.equal(geminiPrompts.some((p) => p.includes('discography') || p.includes('16 studio releases')), false);
   const decs = logger.getCurrentSession().decisions;
   assert.ok(decs.some((d) => d.scope === 'metadata.album' && d.decision === 'rejected_wikipedia_mismatch' && d.detail.wikiTitle === 'Bryan Adams discography'));
 
@@ -4543,9 +4544,10 @@ test('MusicBrainz 503 backoff retry (2 retries) & credits-discovered release-gro
 
 test('TheAudioDB v1 live fields (strBiography, strDescription, strReview): extraction, cache v4, and 10-foot UI formatting', async () => {
   assert.equal(CACHE_VERSIONS.artist, 4);
-  assert.equal(CACHE_VERSIONS.album, 4);
+  assert.ok(CACHE_VERSIONS.album >= 5);
   assert.equal(isObsoleteCacheKey(buildTrackCacheKey('artist:v3', 'Avishai Cohen', '', '')), true);
   assert.equal(isObsoleteCacheKey(buildTrackCacheKey('album:v3', 'George Harrison', 'Cloud Nine', '')), true);
+  assert.equal(isObsoleteCacheKey(buildTrackCacheKey('album:v4', 'George Harrison', 'Cloud Nine', '')), true);
 
   const storage = createMemoryStorage();
   Config.saveSettings({ demo: { enabled: false }, apis: { theAudioDbApiKey: '123', geminiApiKey: '' } }, storage);
@@ -13245,6 +13247,328 @@ test('Stories & Whispers: rich-model priority + fallback, inverted prompt fix (0
   assert.equal(Config.DEFAULT_SETTINGS.apis.enableGeminiSearchGrounding, true);
   const html = fs.readFileSync(path.join(__dirname, '..', 'index.html'), 'utf8');
   assert.match(html, /id="set-gemini-search-grounding" type="checkbox" checked/);
+});
+
+test('Snarky Puppy "Bet" regression: rejects homonymous Wikipedia matches, blocks AI refusals, and uses Search Grounding for Album Deep-Dive', async () => {
+  assert.ok(CACHE_VERSIONS.album >= 5);
+  assert.ok(CACHE_VERSIONS.anecdotesAlbum >= 3);
+  assert.equal(isObsoleteCacheKey(buildTrackCacheKey('album:v4', 'Snarky Puppy', 'Bet', '')), true);
+  assert.equal(isObsoleteCacheKey(buildTrackCacheKey('anecdotes:album:v2', 'Snarky Puppy', 'Bet', '')), true);
+
+  // 1. Wikipedia validators reject exact false positives from logs/latest.json
+  const octavianBetSong = {
+    title: 'Bet (song)',
+    description: '2019 single by Octavian featuring Skepta and Michael Phantom',
+    extract: '"Bet" is a song performed by French-British rapper, singer and songwriter Octavian, featuring vocals from English rapper Skepta and Michael Phantom.'
+  };
+  const soulTrainAwards = {
+    title: '2014 Soul Train Music Awards',
+    description: 'Music awards ceremony in Las Vegas, US',
+    extract: 'The 2014 Soul Train Music Awards was held at the Orleans Arena in Las Vegas, Nevada, on Centric and BET on November 30, 2014.'
+  };
+  const daIceBio = {
+    title: 'Da-ice',
+    description: 'Japanese male vocal and dance group',
+    extract: 'Da-ice is a Japanese boy band. The group consists of five members.'
+  };
+  const billMuterBio = {
+    title: 'Bill Muter',
+    description: 'Musical artist',
+    extract: 'Bill Muter, also known as Tubavisionary, is an American tuba player, educator and author from South Florida.'
+  };
+  const snarkyBandBio = {
+    title: 'Snarky Puppy',
+    description: 'American jazz ensemble',
+    extract: 'Snarky Puppy is an American jazz fusion band led by bassist Michael League.'
+  };
+
+  for (const bad of [octavianBetSong, soulTrainAwards, daIceBio, billMuterBio]) {
+    assert.equal(isMusicRelatedWikipediaSummary(bad, 'Snarky Puppy', 'Bet'), false, `Should reject ${bad.title} in isMusicRelatedWikipediaSummary`);
+    assert.equal(isValidAlbumWikipediaSummary(bad, 'Snarky Puppy', 'Bet'), false, `Should reject ${bad.title} in isValidAlbumWikipediaSummary`);
+  }
+  assert.equal(isValidTrackWikipediaSummary(octavianBetSong, 'Bet', 'Snarky Puppy', 'Bet'), false);
+  assert.equal(isValidAlbumWikipediaSummary(snarkyBandBio, 'Snarky Puppy', 'Bet'), false);
+
+  // Valid albums & nickname redirect still pass
+  assert.equal(isValidAlbumWikipediaSummary({
+    title: 'Reckless (Bryan Adams album)',
+    description: '1984 studio album by Bryan Adams',
+    extract: 'Reckless is the fourth studio album by Canadian musician Bryan Adams, released in 1984.'
+  }, 'Bryan Adams', 'Reckless'), true);
+  assert.equal(isValidAlbumWikipediaSummary({
+    title: 'Lux (Rosalía album)',
+    description: '2025 studio album by Rosalía',
+    extract: 'Lux is the fourth studio album by Spanish singer Rosalía, released in 2025.'
+  }, 'ROSALÍA', 'LUX'), true);
+  assert.equal(isValidAlbumWikipediaSummary({
+    title: 'Pulp Fiction (soundtrack)',
+    description: '1994 soundtrack album',
+    extract: 'Music from the Motion Picture Pulp Fiction is the soundtrack album to the 1994 film.'
+  }, 'Various Artists', 'Pulp Fiction'), true);
+  assert.equal(isValidAlbumWikipediaSummary({
+    title: 'The Beatles (album)',
+    description: '1968 studio album by the Beatles',
+    extract: 'The Beatles, commonly known as the White Album, is the ninth studio album by the English rock band the Beatles.'
+  }, 'The Beatles', 'White Album'), true);
+
+  // 2. isAiRefusalOrErrorText rejects refusals, Hebrew refusals, and raw JSON while keeping valid prose
+  assert.equal(isAiRefusalOrErrorText('Based on the provided Wikipedia context, there is no information available regarding an album titled *"Bet"* or the musical collective Snarky Puppy. Therefore, a summary cannot be generated while remaining strictly grounded in the provided text.'), true);
+  assert.equal(isAiRefusalOrErrorText('על סמך הטקסט שסופק, אין מידע זמין על האלבום המבוקש ולכן לא ניתן לסכם.'), true);
+  assert.equal(isAiRefusalOrErrorText('{"summary": ""}'), true);
+  assert.equal(isAiRefusalOrErrorText('[]'), true);
+  assert.equal(isAiRefusalOrErrorText('Too short.'), true);
+  assert.equal(isAiRefusalOrErrorText('Bet is a 2022 single by Snarky Puppy from their Grammy-winning live-in-studio album Empire Central.'), false);
+
+  function makeWikiFetch(geminiHandler) {
+    return async (url, init) => {
+      const u = decodeURIComponent(String(url));
+      if (u.includes('theaudiodb.com')) {
+        return { ok: true, status: 200, headers: new Headers({ 'content-type': 'application/json' }), text: async () => JSON.stringify({ album: null }) };
+      }
+      if (u.endsWith('/page/summary/Bet_(album)')) {
+        return { ok: true, status: 200, headers: new Headers({ 'content-type': 'application/json' }), text: async () => JSON.stringify(daIceBio) };
+      }
+      if (u.endsWith('/page/summary/Bet_(song)')) {
+        return { ok: true, status: 200, headers: new Headers({ 'content-type': 'application/json' }), text: async () => JSON.stringify(octavianBetSong) };
+      }
+      if (u.endsWith('/page/summary/2014_Soul_Train_Music_Awards')) {
+        return { ok: true, status: 200, headers: new Headers({ 'content-type': 'application/json' }), text: async () => JSON.stringify(soulTrainAwards) };
+      }
+      if (u.endsWith('/page/summary/Snarky_Puppy')) {
+        return { ok: true, status: 200, headers: new Headers({ 'content-type': 'application/json' }), text: async () => JSON.stringify(snarkyBandBio) };
+      }
+      if (u.includes('en.wikipedia.org/w/api.php') && u.includes('list=search')) {
+        return {
+          ok: true,
+          status: 200,
+          headers: new Headers({ 'content-type': 'application/json' }),
+          text: async () => JSON.stringify({
+            query: { search: [{ title: '2014 Soul Train Music Awards' }, { title: 'Bill Muter' }] }
+          })
+        };
+      }
+      if (u.includes('generativelanguage.googleapis.com')) {
+        const bodyObj = JSON.parse(init.body);
+        return geminiHandler(bodyObj);
+      }
+      return { ok: false, status: 404, headers: new Headers({ 'content-type': 'application/json' }), text: async () => '{}' };
+    };
+  }
+
+  // 3. Search-grounded Album Deep-Dive succeeds when Wikipedia misses and Search Grounding returns chunks
+  const storage = createMemoryStorage();
+  Config.saveSettings({
+    demo: { enabled: false },
+    apis: { geminiApiKey: 'test-gem', geminiModel: 'gemini-3.5-flash-lite', enableGeminiSearchGrounding: true }
+  }, storage);
+  const cache = new TTLIndexedDBCache({ indexedDB: null });
+  await cache.init();
+  const logger = new DebugLogger.TrackDebugLogger();
+  logger.startTrack('bet::snarky puppy::bet', { title: 'Bet', artist: 'Snarky Puppy', album: 'Bet' });
+
+  const albumCalls = [];
+  const groundedEngine = new MetadataEngine({
+    cache,
+    logger,
+    getSettings: () => Config.loadSettings(storage),
+    fetchFn: makeWikiFetch((bodyObj) => {
+      albumCalls.push(bodyObj);
+      return {
+        ok: true,
+        status: 200,
+        headers: new Headers({ 'content-type': 'application/json' }),
+        text: async () => JSON.stringify({
+          candidates: [{
+            content: {
+              parts: [{
+                text: JSON.stringify({
+                  summary: 'Bet is a 2022 single by **Snarky Puppy** previewing their Grammy-winning album *Empire Central*. Written by Michael League and dedicated to Dallas musician RC Williams, it blends gospel, soul, and Brazilian funk grooves recorded live in studio.',
+                  year: '2022',
+                  label: 'GroundUP Music',
+                  genre: 'Jazz Fusion'
+                })
+              }]
+            },
+            groundingMetadata: {
+              webSearchQueries: ['Snarky Puppy Bet Empire Central'],
+              groundingChunks: [{ web: { uri: 'https://en.wikipedia.org/wiki/Empire_Central', title: 'Empire Central' } }]
+            }
+          }]
+        })
+      };
+    })
+  });
+
+  const albumOk = await groundedEngine.fetchAlbumDeepDive({ title: 'Bet', artist: 'Snarky Puppy', album: 'Bet' });
+  assert.ok(albumOk && albumOk.source === 'gemini');
+  assert.equal(albumOk.year, '2022');
+  assert.equal(albumOk.label, 'GroundUP Music');
+  assert.equal(albumOk.genre, 'Jazz Fusion');
+  assert.equal(albumOk.review.includes('*'), false, 'Markdown emphasis asterisks should be stripped');
+  assert.ok(albumOk.review.includes('Empire Central'));
+  assert.equal(albumCalls.length, 1);
+  assert.deepEqual(albumCalls[0].tools, [{ google_search: {} }]);
+  assert.equal(albumCalls[0].contents[0].parts[0].text.includes('Soul Train'), false);
+  assert.equal(albumCalls[0].contents[0].parts[0].text.includes('Da-ice'), false);
+  const viewsOk = buildAvailableViews({ album: albumOk });
+  assert.ok(viewsOk.views.some((v) => v.id === 'album'));
+
+  // 4. Refusal text, empty JSON {"summary":""}, 0 chunks, and searchGroundingRejected all return null & omit album view without caching
+  const failureCases = [
+    {
+      name: 'refusal text',
+      expectedDecision: 'rejected_gemini_refusal',
+      response: {
+        candidates: [{
+          content: { parts: [{ text: 'Based on the provided Wikipedia context, there is no information available regarding an album titled "Bet".' }] },
+          groundingMetadata: { webSearchQueries: ['Snarky Puppy Bet'], groundingChunks: [{ web: { uri: 'https://example.com', title: 'Test' } }] }
+        }]
+      }
+    },
+    {
+      name: 'empty json summary',
+      expectedDecision: 'rejected_gemini_refusal',
+      response: {
+        candidates: [{
+          content: { parts: [{ text: '{"summary": ""}' }] },
+          groundingMetadata: { webSearchQueries: ['Snarky Puppy Bet'], groundingChunks: [{ web: { uri: 'https://example.com', title: 'Test' } }] }
+        }]
+      }
+    },
+    {
+      name: '0 grounding chunks',
+      expectedDecision: 'rejected_gemini_ungrounded',
+      response: {
+        candidates: [{
+          content: { parts: [{ text: '{"summary": "Bet is a 2022 single by Snarky Puppy recorded live in studio in Dallas, Texas."}' }] },
+          groundingMetadata: { webSearchQueries: ['Snarky Puppy Bet'], groundingChunks: [] }
+        }]
+      }
+    }
+  ];
+
+  for (const tc of failureCases) {
+    const tcCache = new TTLIndexedDBCache({ indexedDB: null });
+    await tcCache.init();
+    const tcLogger = new DebugLogger.TrackDebugLogger();
+    tcLogger.startTrack('bet::snarky puppy::bet', {});
+    let gemCallCount = 0;
+    const tcEngine = new MetadataEngine({
+      cache: tcCache,
+      logger: tcLogger,
+      getSettings: () => Config.loadSettings(storage),
+      fetchFn: makeWikiFetch(() => {
+        gemCallCount += 1;
+        return {
+          ok: true,
+          status: 200,
+          headers: new Headers({ 'content-type': 'application/json' }),
+          text: async () => JSON.stringify(tc.response)
+        };
+      })
+    });
+    const res1 = await tcEngine.fetchAlbumDeepDive({ title: 'Bet', artist: 'Snarky Puppy', album: 'Bet' });
+    assert.equal(res1, null, `Case "${tc.name}" must return null`);
+    assert.equal(buildAvailableViews({ album: res1 }).views.some((v) => v.id === 'album'), false);
+    assert.ok(tcLogger.getCurrentSession().decisions.some((d) => d.scope === 'metadata.album' && d.decision === tc.expectedDecision), `Expected ${tc.expectedDecision} for ${tc.name}`);
+    // Confirm failure was NOT cached
+    await tcEngine.fetchAlbumDeepDive({ title: 'Bet', artist: 'Snarky Puppy', album: 'Bet' });
+    assert.equal(gemCallCount, 2, `Case "${tc.name}" must not be cached`);
+  }
+
+  // 5. searchGroundingRejected (HTTP 400 on google_search) returns null and logs rejected_gemini_ungrounded
+  const rejCache = new TTLIndexedDBCache({ indexedDB: null });
+  await rejCache.init();
+  const rejLogger = new DebugLogger.TrackDebugLogger();
+  rejLogger.startTrack('bet::snarky puppy::bet', {});
+  const rejEngine = new MetadataEngine({
+    cache: rejCache,
+    logger: rejLogger,
+    getSettings: () => Config.loadSettings(storage),
+    fetchFn: makeWikiFetch((bodyObj) => {
+      if (bodyObj.tools) {
+        return { ok: false, status: 400, headers: new Headers({ 'content-type': 'application/json' }), text: async () => '{"error":{"code":400}}' };
+      }
+      return {
+        ok: true,
+        status: 200,
+        headers: new Headers({ 'content-type': 'application/json' }),
+        text: async () => JSON.stringify({
+          candidates: [{ content: { parts: [{ text: '{"summary": "Bet is a 2022 single by Snarky Puppy recorded live in studio in Dallas."}' }] } }]
+        })
+      };
+    })
+  });
+  const rejRes = await rejEngine.fetchAlbumDeepDive({ title: 'Bet', artist: 'Snarky Puppy', album: 'Bet' });
+  assert.equal(rejRes, null);
+  assert.ok(rejLogger.getCurrentSession().decisions.some((d) => d.scope === 'metadata.album' && d.decision === 'rejected_gemini_ungrounded'));
+
+  // 6. When enableGeminiSearchGrounding is false and Wikipedia misses, 0 Gemini calls are made
+  const noGroundStorage = createMemoryStorage();
+  Config.saveSettings({
+    demo: { enabled: false },
+    apis: { geminiApiKey: 'test-gem', geminiModel: 'gemini-3.5-flash-lite', enableGeminiSearchGrounding: false }
+  }, noGroundStorage);
+  let noGroundGemCalls = 0;
+  const noGroundEngine = new MetadataEngine({
+    cache: new TTLIndexedDBCache({ indexedDB: null }),
+    getSettings: () => Config.loadSettings(noGroundStorage),
+    fetchFn: makeWikiFetch(() => {
+      noGroundGemCalls += 1;
+      return { ok: true, status: 200, headers: new Headers({ 'content-type': 'application/json' }), text: async () => '{}' };
+    })
+  });
+  const noGroundRes = await noGroundEngine.fetchAlbumDeepDive({ title: 'Bet', artist: 'Snarky Puppy', album: 'Bet' });
+  assert.equal(noGroundRes, null);
+  assert.equal(noGroundGemCalls, 0);
+
+  // 7. fetchAnecdotes for Snarky Puppy / Bet rejects Octavian & Soul Train Awards and enables Search Grounding for track stories
+  const storyCache = new TTLIndexedDBCache({ indexedDB: null });
+  await storyCache.init();
+  const storyLogger = new DebugLogger.TrackDebugLogger();
+  storyLogger.startTrack('bet::snarky puppy::bet', { title: 'Bet', artist: 'Snarky Puppy', album: 'Bet' });
+  const storyCalls = [];
+  const storyEngine = new MetadataEngine({
+    cache: storyCache,
+    logger: storyLogger,
+    getSettings: () => Config.loadSettings(storage),
+    fetchFn: makeWikiFetch((bodyObj) => {
+      storyCalls.push(bodyObj);
+      const prompt = bodyObj.contents[0].parts[0].text;
+      if (prompt.includes('about the album')) {
+        return { ok: true, status: 200, headers: new Headers({ 'content-type': 'application/json' }), text: async () => JSON.stringify({ candidates: [{ content: { parts: [{ text: '[]' }] } }] }) };
+      }
+      return {
+        ok: true,
+        status: 200,
+        headers: new Headers({ 'content-type': 'application/json' }),
+        text: async () => JSON.stringify({
+          candidates: [{
+            content: {
+              parts: [{
+                text: JSON.stringify([
+                  { title: 'Dedicated to RC Williams', category: 'Songwriting', body: 'Michael League wrote Bet as a tribute to Dallas musician RC Williams.', scope: 'track', confidence: 'high', sourceHint: 'Bass Magazine' }
+                ])
+              }]
+            },
+            groundingMetadata: {
+              webSearchQueries: ['Snarky Puppy Bet RC Williams'],
+              groundingChunks: [{ web: { uri: 'https://bassmagazine.com/snarky-puppy-bet', title: 'Bass Magazine' } }]
+            }
+          }]
+        })
+      };
+    })
+  });
+  const storyRes = await storyEngine.fetchAnecdotes({ title: 'Bet', artist: 'Snarky Puppy', album: 'Bet' });
+  assert.ok(storyRes && storyRes.items.length === 1);
+  assert.equal(storyRes.items[0].title, 'Dedicated to RC Williams');
+  const trackStoryCall = storyCalls.find((c) => !c.contents[0].parts[0].text.includes('about the album'));
+  const albumStoryCall = storyCalls.find((c) => c.contents[0].parts[0].text.includes('about the album'));
+  assert.ok(trackStoryCall && albumStoryCall);
+  assert.deepEqual(trackStoryCall.tools, [{ google_search: {} }]);
+  assert.equal(trackStoryCall.contents[0].parts[0].text.includes('Octavian'), false);
+  assert.equal(albumStoryCall.contents[0].parts[0].text.includes('Soul Train'), false);
 });
 
 test('UI Stories card titles use scope-aware Hebrew labels and minimal album indicator', () => {

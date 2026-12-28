@@ -182,9 +182,9 @@
     lyrics: 3,
     lyricsArtistAlias: 1,
     artist: 4,
-    album: 4,
+    album: 5,
     anecdotesAi: 9,
-    anecdotesAlbum: 2,
+    anecdotesAlbum: 3,
     anecdotesWiki: 4,
     credits: 8,
     gallery: 2,
@@ -1019,10 +1019,36 @@
     return str;
   }
 
+  function containsWholePhrase(haystack, needle) {
+    var h = trimStr(haystack);
+    var n = trimStr(needle);
+    if (!h || !n) {
+      return false;
+    }
+    var escaped = n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    var re = new RegExp('(?:^|[^a-z0-9\\u0590-\\u05ff])' + escaped + '(?=$|[^a-z0-9\\u0590-\\u05ff])', 'i');
+    return re.test(h);
+  }
+
+  function isAiRefusalOrErrorText(text) {
+    var clean = trimStr(text);
+    if (!clean || clean.length < 30) {
+      return true;
+    }
+    var firstChar = clean.charAt(0);
+    if (firstChar === '[' || firstChar === '{') {
+      return true;
+    }
+    var enRefusalRe = /\b(?:based on the provided (?:wikipedia |reference )?(?:context|text|information|excerpt)|from the provided (?:context|text|information|excerpt)|in the provided (?:context|text|wikipedia)|the provided (?:context|text|wikipedia) does not (?:contain|mention|include|provide)|there is no information available|no information (?:is )?available (?:regarding|about|for)|cannot (?:be generated|generate a summary|provide a summary|summarize|verify)|unable to (?:generate|provide|summarize|find|verify)|i (?:do not|don't) have (?:enough |sufficient |any )?information|i cannot (?:generate|provide|summarize|verify)|insufficient information|while remaining strictly grounded)\b/i;
+    var heRefusalRe = /(?:\u05D0\u05D9\u05DF \u05DE\u05D9\u05D3\u05E2|\u05DC\u05D0 \u05E0\u05D9\u05EA\u05DF \u05DC\u05E1\u05DB\u05DD|\u05DC\u05D0 \u05E0\u05D9\u05EA\u05DF \u05DC\u05D9\u05E6\u05D5\u05E8|\u05E2\u05DC \u05E1\u05DE\u05DA \u05D4\u05D8\u05E7\u05E1\u05D8 \u05E9\u05E1\u05D5\u05E4\u05E7|\u05D4\u05D8\u05E7\u05E1\u05D8 \u05E9\u05E1\u05D5\u05E4\u05E7 \u05D0\u05D9\u05E0\u05D5 \u05DB\u05D5\u05DC\u05DC|\u05D0\u05D9\u05DF \u05DC\u05D9 \u05DE\u05D9\u05D3\u05E2)/;
+    return enRefusalRe.test(clean) || heRefusalRe.test(clean);
+  }
+
   function isMusicRelatedWikipediaSummary(wikiObj, artist, album) {
     if (!wikiObj || !trimStr(wikiObj.extract)) {
       return false;
     }
+    var wikiTitleFold = foldLatinDiacritics(trimStr(wikiObj.title)).toLowerCase();
     var haystack = foldLatinDiacritics(trimStr(wikiObj.title) + ' ' + trimStr(wikiObj.extract)).toLowerCase();
     var cleanArtist = foldLatinDiacritics(trimStr(artist)).toLowerCase();
     var cleanAlbum = foldLatinDiacritics(trimStr(stripEditionSuffix(album) || album)).toLowerCase();
@@ -1036,7 +1062,8 @@
           return tok.length >= 3 && tok !== 'band' && tok !== 'with' && tok !== 'feat' && tok !== 'featuring';
         });
         for (var i = 0; i < artistTokens.length; i += 1) {
-          if (haystack.indexOf(artistTokens[i]) !== -1) {
+          var tok = artistTokens[i];
+          if (tok.length <= 4 ? containsWholePhrase(haystack, tok) : haystack.indexOf(tok) !== -1) {
             artistMatched = true;
             break;
           }
@@ -1044,7 +1071,7 @@
       }
     }
 
-    var albumMatched = Boolean(cleanAlbum && cleanAlbum.length >= 3 && haystack.indexOf(cleanAlbum) !== -1);
+    var albumMatched = Boolean(cleanAlbum && cleanAlbum.length >= 3 && containsWholePhrase(haystack, cleanAlbum));
     var musicKeywords = /\b(song|single|track|album|ep|extended play|recorded|recording|musician|band|singer|vocalist|guitarist|bassist|drummer|pianist|composer|songwriter|studio|soundtrack|ballad|instrumental|billboard|music|melody|chorus|lyrics|discography)\b|\u05E9\u05D9\u05E8|\u05E1\u05D9\u05E0\u05D2\u05DC|\u05D0\u05DC\u05D1\u05D5\u05DD|\u05DC\u05D4\u05E7\u05D4|\u05D6\u05DE\u05E8|\u05D6\u05DE\u05E8\u05EA|\u05DE\u05D5\u05D6\u05D9\u05E7\u05D0\u05D9|\u05D4\u05D5\u05E7\u05DC\u05D8|\u05DE\u05D5\u05D6\u05D9\u05E7\u05D4|\u05DE\u05D9\u05DC\u05D9\u05DD|\u05DC\u05D7\u05DF/i.test(haystack);
     var nonMusicalWork = /\b(is a (?:\d{4}\s+)?(?:novel|book|novella|film|movie|television series|tv series|video game|stage play|comic|manga|short story)|is a novel by|is a book by|is a film directed by|is an American film|is a British film)\b/i.test(wikiObj.extract);
     if (nonMusicalWork && !artistMatched) {
@@ -1055,15 +1082,20 @@
       return true;
     }
 
-    if (albumMatched && musicKeywords) {
-      return true;
+    // When a concrete non-placeholder artist is known (same script), reject articles about a
+    // different artist/band or event unless it is an explicitly compilation/soundtrack release matching the album title.
+    var isCrossScriptFallback = Boolean(cleanArtist && containsHebrewScript(cleanArtist) && !containsHebrewScript(haystack));
+    var hasConcreteArtist = Boolean(cleanArtist && !isPlaceholderArtist(artist) && !isCrossScriptFallback);
+    if (hasConcreteArtist) {
+      var isCompilationLike = /\b(?:soundtrack|compilation|various\s+artists|tribute\s+album|original\s+(?:motion\s+picture|cast))\b/i.test(haystack);
+      if (albumMatched && isCompilationLike && containsWholePhrase(wikiTitleFold, cleanAlbum)) {
+        return true;
+      }
+      return false;
     }
 
-    // When a concrete non-placeholder artist is known (same script), reject generic music articles
-    // about a different artist/band (e.g. another band's song sharing the same title).
-    var isCrossScriptFallback = Boolean(cleanArtist && containsHebrewScript(cleanArtist) && !containsHebrewScript(haystack));
-    if (cleanArtist && !isPlaceholderArtist(artist) && !isCrossScriptFallback) {
-      return false;
+    if (albumMatched && musicKeywords) {
+      return true;
     }
 
     return musicKeywords && !nonMusicalWork;
@@ -1149,27 +1181,79 @@
       return false;
     }
     var rawAlbum = trimStr(album);
-    if (isDiscographyWikipediaTitle(wikiObj.title) && !isDiscographyWikipediaTitle(rawAlbum)) {
+    var rawWikiTitle = trimStr(wikiObj.title);
+    if (isDiscographyWikipediaTitle(rawWikiTitle) && !isDiscographyWikipediaTitle(rawAlbum)) {
       return false;
     }
     if (!isMusicRelatedWikipediaSummary(wikiObj, artist, album)) {
       return false;
     }
+
+    var desc = trimStr(wikiObj.description);
+    var firstSentence = trimStr(wikiObj.extract).split(/[.!?](?:\s|$)/)[0] || '';
+    var hasAlbumTitleDisambig = /\((?:[^)]*\b(?:album|ep|soundtrack|mixtape|compilation|box\s*set|single)\b[^)]*|\u05D0\u05DC\u05D1\u05D5\u05DD)\)\s*$/i.test(rawWikiTitle);
+    var isReleaseArticle = Boolean(
+      hasAlbumTitleDisambig ||
+      /\b(?:studio\s+album|live\s+album|debut\s+album|compilation\s+album|soundtrack\s+album|remix\s+album|extended\s+play|mixtape|box\s+set|album\s+by|ep\s+by|single\s+by|song\s+by|song\s+performed\s+by)\b|\u05D0\u05DC\u05D1\u05D5\u05DD|\u05DE\u05D9\u05E0\u05D9-?\u05D0\u05DC\u05D1\u05D5\u05DD/i.test(desc + ' ' + firstSentence)
+    );
+
+    if (!hasAlbumTitleDisambig && !isReleaseArticle) {
+      if (/\b(?:awards?\s+ceremony|music\s+awards?|grammy\s+award|brit\s+award|soul\s+train|mtv\s+video)\b/i.test(rawWikiTitle + ' ' + desc + ' ' + firstSentence)) {
+        return false;
+      }
+      if (
+        /\b(?:is|was)\s+(?:an?\s+)?(?:[\w-]+\s+){0,5}(?:band|group|duo|trio|ensemble|musician|singer|songwriter|singer-songwriter|vocalist|rapper|dj|composer|pianist|guitarist|bassist|drummer|tuba\s+player|saxophonist|trumpeter|multi-instrumentalist|boy\s+band)\b/i.test(firstSentence) ||
+        /^(?:[\w\s,-]*\b)?(?:band|musical\s+artist|musician|singer|songwriter|jazz\s+ensemble|rock\s+band|boy\s+band|vocal\s+and\s+dance\s+group|american\s+musician)\b/i.test(desc)
+      ) {
+        return false;
+      }
+      if (/\b(?:concert\s+tour|music\s+festival|television\s+series|tv\s+series|record\s+label)\b/i.test(desc + ' ' + firstSentence)) {
+        return false;
+      }
+    }
+
     if (!rawAlbum) {
       return true;
     }
-    var normAlbum = normalizeTrackComparisonTitle(rawAlbum);
-    var normAlbumBase = normalizeTrackComparisonTitle(stripEditionSuffix(rawAlbum));
-    var normWikiTitle = normalizeTrackComparisonTitle(wikiObj.title);
-    var normWikiExtract = normalizeTrackComparisonTitle(wikiObj.extract);
-    var isCrossScript = Boolean(containsHebrewScript(rawAlbum) && !containsHebrewScript(wikiObj.title + ' ' + wikiObj.extract));
+    var isCrossScript = Boolean(containsHebrewScript(rawAlbum) && !containsHebrewScript(rawWikiTitle + ' ' + wikiObj.extract));
     if (isCrossScript) {
       return true;
     }
-    if (normAlbum && normAlbum.length >= 2 && (normWikiTitle.indexOf(normAlbum) !== -1 || normWikiExtract.indexOf(normAlbum) !== -1)) {
+
+    var normAlbum = normalizeTrackComparisonTitle(rawAlbum);
+    var normAlbumBase = normalizeTrackComparisonTitle(stripEditionSuffix(rawAlbum));
+    var normWikiTitleBase = normalizeTrackComparisonTitle(rawWikiTitle.replace(/\s*\([^)]*\)\s*$/, ''));
+    var normWikiExtract = normalizeTrackComparisonTitle(wikiObj.extract);
+
+    var titleMatchesAlbum = false;
+    if (normWikiTitleBase && (normWikiTitleBase === normAlbum || (normAlbumBase && normWikiTitleBase === normAlbumBase))) {
+      titleMatchesAlbum = true;
+    } else if (normWikiTitleBase && normAlbumBase && normAlbumBase.length >= 3 && containsWholePhrase(normWikiTitleBase, normAlbumBase)) {
+      titleMatchesAlbum = true;
+    } else if (normWikiTitleBase && normAlbumBase && normWikiTitleBase.length >= 3 && containsWholePhrase(normAlbumBase, normWikiTitleBase)) {
+      titleMatchesAlbum = true;
+    } else if (normWikiTitleBase && normAlbumBase) {
+      var albumTokens = normAlbumBase.split(' ').filter(function (t) { return t.length >= 2; });
+      var wikiTokens = normWikiTitleBase.split(' ').filter(function (t) { return t.length >= 2; });
+      var minLen = Math.min(albumTokens.length, wikiTokens.length);
+      if (minLen >= 2) {
+        var overlap = 0;
+        for (var i = 0; i < wikiTokens.length; i += 1) {
+          if (albumTokens.indexOf(wikiTokens[i]) !== -1) {
+            overlap += 1;
+          }
+        }
+        if (overlap >= 2 && (overlap / minLen) >= 0.7) {
+          titleMatchesAlbum = true;
+        }
+      }
+    }
+
+    if (titleMatchesAlbum) {
       return true;
     }
-    if (normAlbumBase && normAlbumBase.length >= 2 && (normWikiTitle.indexOf(normAlbumBase) !== -1 || normWikiExtract.indexOf(normAlbumBase) !== -1)) {
+
+    if (isReleaseArticle && normAlbumBase && normAlbumBase.length >= 4 && containsWholePhrase(normWikiExtract, normAlbumBase)) {
       return true;
     }
     return false;
@@ -1562,6 +1646,7 @@
     buildArtistWikiCandidates: buildArtistWikiCandidates,
     isValidArtistWikipediaSummary: isValidArtistWikipediaSummary,
     sanitizeStoryTextLanguage: sanitizeStoryTextLanguage,
+    isAiRefusalOrErrorText: isAiRefusalOrErrorText,
     isMusicRelatedWikipediaSummary: isMusicRelatedWikipediaSummary,
     isValidTrackWikipediaSummary: isValidTrackWikipediaSummary,
     isValidAlbumWikipediaSummary: isValidAlbumWikipediaSummary,
