@@ -1,0 +1,76 @@
+name: Publish Samsung Tizen Docker Installer
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: 'Push image to GHCR'
+        required: false
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  build-and-publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Use Node.js 24
+        uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+
+      - name: Run unit and integration tests
+        run: npm test
+
+      - name: Verify Tizen staging build
+        run: npm run build:tizen
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Determine GHCR image name and tags
+        id: meta
+        run: |
+          OWNER="$(echo "${GITHUB_REPOSITORY_OWNER}" | tr '[:upper:]' '[:lower:]')"
+          IMAGE="ghcr.io/${OWNER}/tv-companion-for-bluos-tizen"
+          echo "image=${IMAGE}" >> "${GITHUB_OUTPUT}"
+          if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            TAG="${GITHUB_REF_NAME}"
+            echo "tags=${IMAGE}:${TAG},${IMAGE}:latest" >> "${GITHUB_OUTPUT}"
+            echo "push=true" >> "${GITHUB_OUTPUT}"
+          else
+            PUSH_VAL="${{ inputs.publish }}"
+            if [[ "${PUSH_VAL}" == "false" ]]; then
+              echo "push=false" >> "${GITHUB_OUTPUT}"
+            else
+              echo "push=true" >> "${GITHUB_OUTPUT}"
+            fi
+            echo "tags=${IMAGE}:edge" >> "${GITHUB_OUTPUT}"
+          fi
+
+      - name: Log in to GitHub Container Registry
+        if: steps.meta.outputs.push == 'true'
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build and push Tizen installer Docker image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: docker/tizen-installer/Dockerfile
+          platforms: linux/amd64
+          push: ${{ steps.meta.outputs.push == 'true' }}
+          tags: ${{ steps.meta.outputs.tags }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max

@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<widget xmlns="http://www.w3.org/ns/widgets"
+        xmlns:tizen="http://tizen.org/ns/widgets"
+        id="http://tuvalo.github.io/tv-companion-for-bluos"
+        version="1.1.0"
+        viewmodes="maximized">
+
+    <!-- Application identity & Samsung Tizen 5.0+ floor (2019 Q60R through 2026+) -->
+    <name>TV Companion for BluOS</name>
+    <content src="index.html"/>
+    <icon src="icon.png"/>
+
+    <tizen:application id="BluOSComp1.TVCompanion"
+                       package="BluOSComp1"
+                       required_version="5.0"/>
+
+    <tizen:profile name="tv-samsung"/>
+
+    <!-- Public-level privileges only (compatible with standard / self-signed certs) -->
+    <tizen:privilege name="http://tizen.org/privilege/internet"/>
+    <tizen:privilege name="http://tizen.org/privilege/tv.inputdevice"/>
+    <tizen:privilege name="http://developer.samsung.com/privilege/network.public"/>
+    <tizen:privilege name="http://tizen.org/privilege/application.launch"/>
+
+    <tizen:setting screen-orientation="landscape"
+                   context-menu="enable"
+                   background-support="disable"
+                   encryption="disable"
+                   install-location="auto"
+                   hwkey-event="enable"/>
+
+    <!-- Allow LAN HTTP polling to BluOS players (:11000) and external metadata APIs -->
+    <access origin="*" subdomains="true"/>
+    <tizen:allow-navigation href="*"/>
+
+    <tizen:content-security-policy>default-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; img-src 'self' data: blob: http: https:; media-src 'self' data: blob:; connect-src 'self' http: https:;</tizen:content-security-policy>
+
+</widget>

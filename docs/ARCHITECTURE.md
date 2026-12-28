@@ -25,7 +25,8 @@ Files are loaded in [index.html](../index.html) in this dependency order:
 
 | Layer | File(s) | `window.BluOSTV.*` | Responsibility |
 | :--- | :--- | :--- | :--- |
-| **Config & Logging** | `js/config.js` | `Config` | `localStorage` settings persistence (`bluos_tv_settings_v1`), legacy setting migrations, and defaults. |
+| **Config & Platform** | `js/platform.js` | `Platform` | Runtime detection (`tizen` / `webos` / `browser`), Chrome 63 polyfills (`Promise.allSettled`, `finally`), Tizen media key registration, native screensaver/exit/IP hooks, and LG Luna IP lookup. |
+| | `js/config.js` | `Config` | `localStorage` settings persistence (`bluos_tv_settings_v1`), legacy setting migrations, and defaults. |
 | | `js/logger.js` | `DebugLogger` | In-memory ring buffer for the *current* track's events, decisions, API calls, and errors; redacts secrets before `POST /api/debug-log`. |
 | **Storage & Parsers** | `js/cache.js` | `Cache` | `TTLIndexedDBCache` with automatic in-memory fallback and key-cursor expiration/version pruning. |
 | | `js/lrc-parser.js` | `LrcParser` | `.lrc` lyric parser (supports `[offset:]`, multi-timestamps, eLRC strip) and binary-search line matcher. |
@@ -48,7 +49,8 @@ Files are loaded in [index.html](../index.html) in this dependency order:
 | **Session & App** | `js/album-session.js` | `AlbumSession` | `AlbumSessionTracker` heuristics for contiguous album sessions, seen-story/whisper deduplication, and album-wide vs. per-track credits delta grouping. |
 | | `js/scrobbler.js` | `Scrobbler` | Opt-in ListenBrainz scrobbler (`playing_now`, `single`, offline `import` queue) with honest accumulated playback timing, Repeat-1 detection, and radio/passthrough exclusions. |
 | | `js/demo-bootstrap.js` *(Demo only)* | `DemoBootstrap` | Interactive web demo bootstrap: activates Demo Mode immediately and manages the dismissible tour banner. |
-| | `js/app.js` | `App` | `AppController` orchestrator: wires BluOS polling, track changes, progressive metadata updates, auto-cycling, OLED protection, and LG Magic Remote keys. |
+| | `js/tizen-nav.js` | `TizenNav` | Samsung Tizen Option B D-pad focus controller (Lean-Back default, `OK` Focus Mode, spatial modal nav, and Exit Confirmation dialog; dormant on LG/browser). |
+| | `js/app.js` | `App` | `AppController` orchestrator: wires BluOS polling, track changes, progressive metadata updates, auto-cycling, OLED protection, and LG Magic Remote / Tizen keys. |
 
 ---
 
@@ -90,6 +92,7 @@ BluOSController (js/bluos.js)
 ## 5. Testing & Packaging
 
 - **Unit & Integration Tests:** `npm test` runs `node --test tests/*.test.js` (zero external dependencies), including source contract tests (`tests/app.test.js`) and webOS ES5 compatibility + build hygiene checks (`tests/build-and-hygiene.test.js`).
-- **LAN HTTP Server:** `npm start` runs `scripts/serve.js` on port `8080` (read-only by default, also serves `/demo.html`; pass `--debug-log` or `ENABLE_DEBUG_LOG=1` to enable `POST /api/debug-log` writing sanitized JSON reports to `logs/`).
+- **LAN HTTP Server:** `npm start` runs `scripts/serve.js` on port `8080` (read-only by default, serves `/demo.html` and read-only `GET /api/network-info` for subnet discovery; pass `--debug-log` or `ENABLE_DEBUG_LOG=1` to enable `POST /api/debug-log` writing sanitized JSON reports to `logs/`).
 - **webOS Package:** `npm run build:ipk` builds `dist/io.github.tuvalo.bluoscompanion_1.1.0_all.ipk` (excluding `js/mock-bluos.js` and `js/demo-bootstrap.js`) using `ares-package` if available, or a built-in pure-Node `ar` + `tar.gz` packager.
+- **Samsung Tizen Package:** `npm run build:tizen` stages `dist/tizen/` (injecting `$WEBAPIS/webapis/webapis.js` and `tizen/config.xml` with `required_version="5.0"`) and builds an unsigned `.wgt` archive; `npm run build:tizen:demo` includes demo playback for Samsung Remote Test Lab. `docker/tizen-installer/` wraps headless Tizen Studio CLI + `sdb` for one-command sideloading.
 - **Interactive Demo Bundle:** `npm run build:demo` outputs a standalone GitHub Pages bundle into `dist/demo/`.

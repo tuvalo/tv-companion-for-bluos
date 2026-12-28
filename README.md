@@ -6,6 +6,7 @@
 [![CI](https://github.com/tuvalo/tv-companion-for-bluos/actions/workflows/ci.yml/badge.svg)](https://github.com/tuvalo/tv-companion-for-bluos/actions/workflows/ci.yml)
 [![Zero Dependencies](https://img.shields.io/badge/dependencies-0-success.svg)](#architecture--ai-pipeline)
 [![LG webOS](https://img.shields.io/badge/platform-LG%20webOS%20TV-a50034.svg)](./docs/SETUP_WEBOS.md)
+[![Samsung Tizen](https://img.shields.io/badge/platform-Samsung%20Tizen%205.0%2B-1428a0.svg)](./docs/SETUP_TIZEN.md)
 [![Interactive Demo](https://img.shields.io/badge/demo-Interactive%20Web%20Demo-38bdf8.svg)](https://tuvalo.github.io/tv-companion-for-bluos/)
 
 > **[Try the Interactive Web Demo &rarr;](https://tuvalo.github.io/tv-companion-for-bluos/)**
@@ -113,7 +114,16 @@ Download the latest `io.github.tuvalo.bluoscompanion_<version>_all.ipk` from **[
 
 See **[`docs/SETUP_WEBOS.md`](./docs/SETUP_WEBOS.md)** for full step-by-step instructions, including automatic 1,000-hour Developer Mode session renewal.
 
-### 3. Run Local LAN HTTP Server (No Sideloading)
+### 3. Install on Samsung TV (Tizen 5.0+ — Docker One-Liner)
+Supports **2019 and newer Samsung TVs (Tizen 5.0+ / Chromium 63+)**. Once Developer Mode (`12345` in Apps) is enabled on your TV:
+
+```bash
+docker run --rm ghcr.io/tuvalo/tv-companion-for-bluos-tizen <TV_IP>
+```
+
+Sideloaded Samsung `.wgt` apps **never expire**. See **[`docs/SETUP_TIZEN.md`](./docs/SETUP_TIZEN.md)** for Tizen 8.0+ (One UI) certificate instructions, Option B D-pad controls, SmartThings tips, and Samsung Remote Test Lab testing.
+
+### 4. Run Local LAN HTTP Server (No Sideloading)
 > **Note:** LG webOS Chromium blocks `https://` websites from polling plain `http://<BLUOS_IP>:11000` devices on your LAN (Mixed Content / Private Network Access). Use the `.ipk` above or serve over local plain HTTP:
 
 ```bash
@@ -143,9 +153,10 @@ Open the printed `http://<YOUR_LAN_IP>:8080/` URL in the LG TV browser and bookm
 Requires Node.js `>= 18` with zero `npm install` needed:
 
 ```bash
-npm test         # Run all 132 unit, integration, contract & webOS ES5 compatibility tests
-npm run build:ipk   # Build dist/io.github.tuvalo.bluoscompanion_1.1.0_all.ipk
-npm run build:demo  # Build static Interactive Demo site into dist/demo/
+npm test             # Run all unit, integration, contract & webOS/Tizen ES5 compatibility tests
+npm run build:ipk    # Build dist/io.github.tuvalo.bluoscompanion_1.1.0_all.ipk
+npm run build:demo   # Build static Interactive Demo site into dist/demo/
+npm run build:tizen  # Stage dist/tizen/ and build unsigned .wgt archive
 ```
 
 ---

@@ -29,3 +29,6 @@ jobs:
 
       - name: Build Interactive Demo bundle
         run: npm run build:demo
+
+      - name: Build Samsung Tizen staged package
+        run: npm run build:tizen

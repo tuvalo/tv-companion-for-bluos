@@ -638,3 +638,83 @@ test('BluOSController.probeGatewaySubnets ranks responding router first and scan
     Platform.getLocalSubnetsAsync = origGetLocal;
   }
 });
+
+test('tizen/config.xml targets tv-samsung 5.0+ with public-only privileges and LAN/API CSP', () => {
+  const xmlPath = path.join(ROOT_DIR, 'tizen', 'config.xml');
+  assert.ok(fs.existsSync(xmlPath));
+  const xml = fs.readFileSync(xmlPath, 'utf8');
+  assert.ok(xml.includes('required_version="5.0"'));
+  assert.ok(xml.includes('<tizen:profile name="tv-samsung"/>'));
+  assert.ok(xml.includes('<access origin="*" subdomains="true"/>'));
+  assert.ok(xml.includes('http://tizen.org/privilege/internet'));
+  assert.ok(xml.includes('http://tizen.org/privilege/tv.inputdevice'));
+  assert.ok(xml.includes('http://developer.samsung.com/privilege/network.public'));
+  assert.ok(xml.includes('http://tizen.org/privilege/application.launch'));
+  assert.equal(/partner/i.test(xml), false, 'config.xml must use public-level privileges only');
+  assert.ok(xml.includes('connect-src'));
+  assert.ok(xml.includes('img-src'));
+});
+
+test('scripts/build-tizen.js stages prod & --with-demo bundles, injects $WEBAPIS, emits valid .wgt ZIP, and leaves root index.html untouched', () => {
+  const os = require('node:os');
+  const { execFileSync } = require('node:child_process');
+  const { buildTizenSite } = require('../scripts/build-tizen.js');
+  const pkg = JSON.parse(fs.readFileSync(path.join(ROOT_DIR, 'package.json'), 'utf8'));
+
+  const rootHtml = fs.readFileSync(path.join(ROOT_DIR, 'index.html'), 'utf8');
+  assert.equal(rootHtml.includes('$WEBAPIS'), false, 'Root index.html must not contain $WEBAPIS');
+
+  const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'bluos-tizen-build-'));
+  try {
+    // 1. Production build
+    const prod = buildTizenSite({ outDir: path.join(tmpRoot, 'tizen'), wgtDir: tmpRoot });
+    assert.ok(fs.existsSync(path.join(prod.outDir, 'config.xml')));
+    assert.ok(fs.existsSync(path.join(prod.outDir, 'icon.png')));
+    assert.ok(fs.existsSync(path.join(prod.outDir, 'css', 'styles.css')));
+    assert.ok(fs.existsSync(path.join(prod.outDir, 'js', 'platform.js')));
+    assert.ok(fs.existsSync(path.join(prod.outDir, 'js', 'tizen-nav.js')));
+    assert.ok(fs.existsSync(path.join(prod.outDir, 'js', 'app.js')));
+    assert.equal(fs.existsSync(path.join(prod.outDir, 'js', 'mock-bluos.js')), false);
+    assert.equal(fs.existsSync(path.join(prod.outDir, 'js', 'demo-bootstrap.js')), false);
+    assert.equal(fs.existsSync(path.join(prod.outDir, 'demo-assets')), false);
+
+    const stagedCfg = fs.readFileSync(path.join(prod.outDir, 'config.xml'), 'utf8');
+    assert.ok(stagedCfg.includes(`version="${pkg.version}"`));
+
+    const stagedHtml = fs.readFileSync(path.join(prod.outDir, 'index.html'), 'utf8');
+    const webapisIdx = stagedHtml.indexOf('$WEBAPIS/webapis/webapis.js');
+    const platIdx = stagedHtml.indexOf('./js/platform.js');
+    assert.ok(webapisIdx !== -1 && platIdx !== -1 && webapisIdx < platIdx);
+    assert.equal(stagedHtml.includes('mock-bluos.js'), false);
+
+    const wgtBuf = fs.readFileSync(prod.wgtPath);
+    assert.equal(wgtBuf[0], 0x50);
+    assert.equal(wgtBuf[1], 0x4b);
+    assert.equal(wgtBuf[2], 0x03);
+    assert.equal(wgtBuf[3], 0x04);
+
+    // 2. Demo build (for Samsung Remote Test Lab)
+    const demo = buildTizenSite({ withDemo: true, outDir: path.join(tmpRoot, 'tizen-demo'), wgtDir: tmpRoot });
+    assert.ok(fs.existsSync(path.join(demo.outDir, 'js', 'mock-bluos.js')));
+    assert.ok(fs.existsSync(path.join(demo.outDir, 'js', 'demo-bootstrap.js')));
+    assert.ok(fs.existsSync(path.join(demo.outDir, 'demo-assets', 'cover-northern-telemetry.jpg')));
+    const demoHtml = fs.readFileSync(path.join(demo.outDir, 'index.html'), 'utf8');
+    assert.ok(demoHtml.includes('mock-bluos.js'));
+    assert.ok(demoHtml.includes('demo-bootstrap.js'));
+    assert.ok(demoHtml.includes('id="exit-confirm-dialog"'));
+    assert.equal(/<body[^>]*\bis-web-demo\b/.test(demoHtml), false, 'Tizen demo build must keep TV UI & exit dialog active');
+
+    // 3. Docker installer & workflow files present + shell syntax check
+    const dockerfile = path.join(ROOT_DIR, 'docker', 'tizen-installer', 'Dockerfile');
+    const entrypoint = path.join(ROOT_DIR, 'docker', 'tizen-installer', 'entrypoint.sh');
+    const workflow = path.join(ROOT_DIR, '.github', 'workflows', 'tizen-docker.yml');
+    const guide = path.join(ROOT_DIR, 'docs', 'SETUP_TIZEN.md');
+    assert.ok(fs.existsSync(dockerfile));
+    assert.ok(fs.existsSync(entrypoint));
+    assert.ok(fs.existsSync(workflow));
+    assert.ok(fs.existsSync(guide));
+    execFileSync('bash', ['-n', entrypoint]);
+  } finally {
+    fs.rmSync(tmpRoot, { recursive: true, force: true });
+  }
+});

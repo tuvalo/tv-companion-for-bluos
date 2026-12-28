@@ -18,6 +18,8 @@
     "nad",
     "webos",
     "lg-tv",
+    "tizen",
+    "samsung-tv",
     "oled",
     "now-playing",
     "gemini",
@@ -29,6 +31,8 @@
     "start:debug": "node scripts/serve.js --debug-log",
     "build:ipk": "node scripts/build-ipk.js",
     "build:demo": "node scripts/build-demo.js",
+    "build:tizen": "node scripts/build-tizen.js",
+    "build:tizen:demo": "node scripts/build-tizen.js --with-demo",
     "test": "node --test tests/*.test.js"
   },
   "engines": {
