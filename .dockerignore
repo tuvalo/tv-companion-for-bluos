@@ -5,4 +5,6 @@ logs
 node_modules
 tests
 docs
+out
+tizen-certs
 .DS_Store
