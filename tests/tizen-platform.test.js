@@ -432,3 +432,61 @@ test('css/styles.css has zero Chrome 63-incompatible :has(), :where(), :is(), or
   assert.ok(withoutComments.includes('body.is-lg-tv #tv-shell'));
   assert.ok(withoutComments.includes('.view-chip.is-checked'));
 });
+
+test('BluOSController.scanSubnetForBluOS deduplicates concurrent scans, replays progress, and resets after completion', async () => {
+  const ipFetchCounts = new Map();
+  let releaseFirstBatch;
+  const firstBatchGate = new Promise((resolve) => { releaseFirstBatch = resolve; });
+
+  const mockFetch = async (url) => {
+    const m = String(url).match(/^http:\/\/([^:]+):/);
+    const ip = m ? m[1] : url;
+    ipFetchCounts.set(ip, (ipFetchCounts.get(ip) || 0) + 1);
+    if (ip === '192.168.50.1') {
+      await firstBatchGate;
+    }
+    if (ip === '192.168.50.30') {
+      return {
+        ok: true,
+        status: 200,
+        text: async () => '<SyncStatus mac="AA:BB:CC:DD:EE:FF" name="Living Room" model="POWERNODE" brand="Bluesound" volume="40" mute="0" etag="1"/>'
+      };
+    }
+    return { ok: false, status: 404, text: async () => '' };
+  };
+
+  const ctrl = new BluOS.BluOSController({
+    getSettings: () => ({ bluos: { port: 11000 } }),
+    saveSettings: () => {},
+    fetchFn: mockFetch
+  });
+
+  const progressA = [];
+  const progressB = [];
+  const scanOpts = { prefixes: ['192.168.50.'], port: 11000, batchSize: 16, timeoutMs: 200 };
+
+  const pA = ctrl.scanSubnetForBluOS({ ...scanOpts, onProgress: (p) => progressA.push(p) });
+  // Trigger a second concurrent scan while the first batch is still in flight
+  const pB = ctrl.scanSubnetForBluOS({ ...scanOpts, onProgress: (p) => progressB.push(p) });
+
+  assert.equal(pA, pB, 'Concurrent identical scans must share the exact same promise');
+
+  releaseFirstBatch();
+  const [resA, resB] = await Promise.all([pA, pB]);
+
+  assert.equal(resA.ip, '192.168.50.30');
+  assert.equal(resB.ip, '192.168.50.30');
+  assert.ok(progressA.length > 0 && progressB.length > 0);
+  assert.equal(progressA.length, progressB.length);
+  for (const [ip, count] of ipFetchCounts.entries()) {
+    assert.equal(count, 1, `Expected single fetch per IP during deduplicated scan, got ${count} for ${ip}`);
+  }
+
+  // Subsequent scan after completion executes fresh
+  const progressC = [];
+  const pC = ctrl.scanSubnetForBluOS({ ...scanOpts, onProgress: (p) => progressC.push(p) });
+  assert.notEqual(pC, pA);
+  const resC = await pC;
+  assert.equal(resC.ip, '192.168.50.30');
+  assert.equal(ipFetchCounts.get('192.168.50.30'), 2);
+});

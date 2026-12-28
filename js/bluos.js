@@ -496,6 +496,7 @@
     this._currentSecs = 0;
     this._needsEarlyTrackSync = false;
     this._inEarlyTrackSync = false;
+    this._activeScan = null;
     this._connectionState = { state: 'idle', message: '' };
   }
 
@@ -951,7 +952,7 @@
     return candidates;
   };
 
-  BluOSController.prototype.scanSubnetForBluOS = async function (options) {
+  BluOSController.prototype.scanSubnetForBluOS = function (options) {
     var opts = options || {};
     var settings = this._safeGetSettings();
     var port = Number(opts.port) || (settings.bluos && Number(settings.bluos.port)) || 11000;
@@ -960,11 +961,83 @@
     var prefixes = Array.isArray(opts.prefixes) && opts.prefixes.length > 0
       ? opts.prefixes
       : this.deriveCandidateSubnets(settings, this._win);
-    var batchSize = typeof opts.batchSize === 'number' && opts.batchSize > 0 ? Math.floor(opts.batchSize) : 32;
-    var timeoutMs = typeof opts.timeoutMs === 'number' && opts.timeoutMs > 0 ? opts.timeoutMs : 1000;
+    var batchSize = typeof opts.batchSize === 'number' && opts.batchSize > 0 ? Math.floor(opts.batchSize) : 24;
+    var timeoutMs = typeof opts.timeoutMs === 'number' && opts.timeoutMs > 0 ? opts.timeoutMs : 1200;
     var onProgress = typeof opts.onProgress === 'function' ? opts.onProgress : null;
     var signal = opts.signal || (this._loopController ? this._loopController.signal : null);
 
+    var scanKey = [port, expectedMac, expectedName, prefixes.join(',')].join('|');
+    if (this._activeScan && this._activeScan.key === scanKey) {
+      if (onProgress) {
+        this._activeScan.listeners.push(onProgress);
+        if (this._activeScan.lastProgress) {
+          try {
+            onProgress(this._activeScan.lastProgress);
+          } catch (_errReplay) {
+            // Ignore progress listener error
+          }
+        }
+      }
+      return this._activeScan.promise;
+    }
+
+    var entry = {
+      key: scanKey,
+      listeners: onProgress ? [onProgress] : [],
+      lastProgress: null,
+      promise: null
+    };
+    var self = this;
+
+    var emitProgress = function (progress) {
+      entry.lastProgress = progress;
+      for (var i = 0; i < entry.listeners.length; i += 1) {
+        try {
+          entry.listeners[i](progress);
+        } catch (_err) {
+          // Ignore progress listener error
+        }
+      }
+    };
+
+    entry.promise = this._runSubnetScan(
+      prefixes,
+      port,
+      expectedMac,
+      expectedName,
+      batchSize,
+      timeoutMs,
+      signal,
+      emitProgress
+    ).then(
+      function (result) {
+        if (self._activeScan === entry) {
+          self._activeScan = null;
+        }
+        return result;
+      },
+      function (err) {
+        if (self._activeScan === entry) {
+          self._activeScan = null;
+        }
+        throw err;
+      }
+    );
+
+    this._activeScan = entry;
+    return entry.promise;
+  };
+
+  BluOSController.prototype._runSubnetScan = async function (
+    prefixes,
+    port,
+    expectedMac,
+    expectedName,
+    batchSize,
+    timeoutMs,
+    signal,
+    onProgress
+  ) {
     var candidateIps = [];
     for (var p = 0; p < prefixes.length; p += 1) {
       var prefix = prefixes[p];
@@ -1021,16 +1094,12 @@
       }
 
       if (onProgress) {
-        try {
-          onProgress({
-            scannedHosts: scannedHosts,
-            totalHosts: totalHosts,
-            currentSubnet: batch.length > 0 ? (extractIpv4Prefix(batch[0]) || '') : '',
-            found: matched
-          });
-        } catch (_err) {
-          // Ignore progress listener error
-        }
+        onProgress({
+          scannedHosts: scannedHosts,
+          totalHosts: totalHosts,
+          currentSubnet: batch.length > 0 ? (extractIpv4Prefix(batch[0]) || '') : '',
+          found: matched
+        });
       }
 
       if (matched) {
@@ -1352,6 +1421,7 @@
     this._stopped = true;
     this._needsEarlyTrackSync = false;
     this._inEarlyTrackSync = false;
+    this._activeScan = null;
     this._stopProgressClock();
     if (this._loopController) {
       try {
