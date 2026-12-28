@@ -144,7 +144,7 @@ Requires Node.js `>= 18` with zero `npm install` needed:
 
 ```bash
 npm test         # Run all 132 unit, integration, contract & webOS ES5 compatibility tests
-npm run build:ipk   # Build dist/io.github.tuvalo.bluoscompanion_1.0.0_all.ipk
+npm run build:ipk   # Build dist/io.github.tuvalo.bluoscompanion_1.1.0_all.ipk
 npm run build:demo  # Build static Interactive Demo site into dist/demo/
 ```
 

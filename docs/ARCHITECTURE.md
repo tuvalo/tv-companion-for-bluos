@@ -91,5 +91,5 @@ BluOSController (js/bluos.js)
 
 - **Unit & Integration Tests:** `npm test` runs `node --test tests/*.test.js` (zero external dependencies), including source contract tests (`tests/app.test.js`) and webOS ES5 compatibility + build hygiene checks (`tests/build-and-hygiene.test.js`).
 - **LAN HTTP Server:** `npm start` runs `scripts/serve.js` on port `8080` (read-only by default, also serves `/demo.html`; pass `--debug-log` or `ENABLE_DEBUG_LOG=1` to enable `POST /api/debug-log` writing sanitized JSON reports to `logs/`).
-- **webOS Package:** `npm run build:ipk` builds `dist/io.github.tuvalo.bluoscompanion_1.0.0_all.ipk` (excluding `js/mock-bluos.js` and `js/demo-bootstrap.js`) using `ares-package` if available, or a built-in pure-Node `ar` + `tar.gz` packager.
+- **webOS Package:** `npm run build:ipk` builds `dist/io.github.tuvalo.bluoscompanion_1.1.0_all.ipk` (excluding `js/mock-bluos.js` and `js/demo-bootstrap.js`) using `ares-package` if available, or a built-in pure-Node `ar` + `tar.gz` packager.
 - **Interactive Demo Bundle:** `npm run build:demo` outputs a standalone GitHub Pages bundle into `dist/demo/`.

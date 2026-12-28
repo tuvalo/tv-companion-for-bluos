@@ -28,29 +28,29 @@ function buildDemoHtml(rawIndexHtml) {
   }
   html = html.replace(/<body(\b[^>]*\bclass=")([^"]*)"/, '<body$1$2 is-web-demo"');
 
-  const bluosTag = '  <script defer src="./js/bluos.js?v=1.0.0"></script>';
+  const bluosTag = '  <script defer src="./js/bluos.js?v=1.1.0"></script>';
   if (!html.includes(bluosTag)) {
     throw new Error('Expected bluos.js script tag in index.html');
   }
   html = html.replace(
     bluosTag,
-    '  <script defer src="./js/mock-bluos.js?v=1.0.0"></script>\n' + bluosTag
+    '  <script defer src="./js/mock-bluos.js?v=1.1.0"></script>\n' + bluosTag
   );
 
-  const appTag = '  <script defer src="./js/app.js?v=1.0.0"></script>';
+  const appTag = '  <script defer src="./js/app.js?v=1.1.0"></script>';
   if (!html.includes(appTag)) {
     throw new Error('Expected app.js script tag in index.html');
   }
   html = html.replace(
     appTag,
-    '  <script defer src="./js/demo-bootstrap.js?v=1.0.0"></script>\n' + appTag
+    '  <script defer src="./js/demo-bootstrap.js?v=1.1.0"></script>\n' + appTag
   );
 
   // Strip onboarding wizard dialog, Settings banner, Run Wizard button, and script tag from Interactive Demo
   html = html.replace(/\s*<!-- SETTINGS_ONBOARDING_BANNER_START -->[\s\S]*?<!-- SETTINGS_ONBOARDING_BANNER_END -->/g, '');
   html = html.replace(/\s*<!-- RUN_ONBOARDING_BTN_START -->[\s\S]*?<!-- RUN_ONBOARDING_BTN_END -->/g, '');
   html = html.replace(/\s*<!-- ONBOARDING_DIALOG_START -->[\s\S]*?<!-- ONBOARDING_DIALOG_END -->/g, '');
-  html = html.replace(/\s*<script defer src="\.\/js\/ui-onboarding\.js\?v=1\.0\.0"><\/script>/g, '');
+  html = html.replace(/\s*<script defer src="\.\/js\/ui-onboarding\.js\?v=1\.1\.0"><\/script>/g, '');
 
   return html;
 }

@@ -34,7 +34,7 @@
   var BASE_RETRY_BACKOFF_SEC = 30;
   var MAX_RETRY_BACKOFF_SEC = 300;
   var SUBMISSION_CLIENT = 'BluOS Now Playing';
-  var SUBMISSION_CLIENT_VERSION = '1.0.0';
+  var SUBMISSION_CLIENT_VERSION = '1.1.0';
 
   var UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
   var RADIO_SERVICE_RE = /\b(?:radio|tunein|radioparadise|calmradio|iheartradio|iheart|siriusxm|sirius|customstations|radiotime|shoutcast|icecast|somafm|bbc\s*sounds|fip|wfmu|kexp)\b|radio\s*paradise|calm\s*radio|custom\s*stations/i;

@@ -4,6 +4,23 @@ All notable changes to **TV Companion for BluOS** are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.1.0] - 2026-12-28
+
+### Added
+- **4-Model Gemini Fallback Chain & Per-Model Cooldowns:** Structured tiering with `gemini-helium`, LOW thinking config, per-model `429` cooldowns with `flash-lite` fallback, rich-model timeout fallback, and 7-day cache TTL when rich tasks fall back to `flash-lite`.
+- **Richer Story Grounding:** Grounded track stories and Showcase whispers in album wikitext with optional Google Search grounding and scope-aware album story labels.
+- **Adaptive Accent Highlights:** Applied adaptive album-art accent color to the Related view and interactive stage focus highlights.
+
+### Fixed
+- **"This Track" Credits Delta:** Added hybrid role filtering, Hebrew parsing/role normalization, and structural guards for accurate track-vs-album personnel separation.
+- **Cross-Script LRCLIB Lyrics Lookup:** Improved alias matching across scripts with a 1-day negative cache TTL.
+- **Paused View Continuity:** Preserved the active paused editorial view across track changes with a brief loading hold.
+
+## [1.0.1] - 2026-12-09
+
+### Fixed
+- Fixed onboarding font glyphs, LG Developer Mode renewal status text, and preview controls.
+
 ## [1.0.0] - 2026-12-08
 
 ### Added
