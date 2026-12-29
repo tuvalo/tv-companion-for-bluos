@@ -286,6 +286,110 @@ test('BluOS XML parsers: handle null/invalid XML, CDATA, numeric hex/dec entitie
   assert.equal(syncParsed.master, '192.168.1.50');
 });
 
+test('parseStatusXml: handles Radio Paradise shifted layout without affecting other services', () => {
+  // 1. Real Radio Paradise payload (from logs/latest.json)
+  const rpXml = [
+    '<status etag="56fcbe667b89f1fe0f278d5a8ab88765">',
+    '  <state>stream</state>',
+    '  <serviceName>Radio Paradise</serviceName>',
+    '  <streamUrl>RadioParadise:/1:4/Mellow%20Mix</streamUrl>',
+    '  <title1>Mellow Mix</title1>',
+    '  <title2>On The Road To Find Out</title2>',
+    '  <title3>Cat Stevens &#x2022; Tea for the Tillerman</title3>',
+    '  <artist>Cat Stevens</artist>',
+    '  <album>Tea for the Tillerman</album>',
+    '  <name/>',
+    '  <quality>cd</quality>',
+    '  <streamFormat>FLAC 16/44.1</streamFormat>',
+    '  <secs>28</secs>',
+    '  <totlen>299</totlen>',
+    '</status>'
+  ].join('');
+  const rp = parseStatusXml(rpXml);
+  assert.equal(rp.title, 'On The Road To Find Out');
+  assert.equal(rp.artist, 'Cat Stevens');
+  assert.equal(rp.album, 'Tea for the Tillerman');
+  assert.equal(rp.station, 'Mellow Mix');
+  assert.equal(rp.title1, 'Mellow Mix');
+  assert.equal(rp.title2, 'On The Road To Find Out');
+  assert.equal(rp.title3, 'Cat Stevens \u2022 Tea for the Tillerman');
+
+  // 2. Self-titled song on Radio Paradise (title2 === artist) still resolves title2 and station
+  const rpSelfTitledXml = [
+    '<status etag="rp-2">',
+    '  <state>stream</state>',
+    '  <service>Radio Paradise</service>',
+    '  <streamUrl>RadioParadise:/1:0/Main%20Mix</streamUrl>',
+    '  <title1>Main Mix</title1>',
+    '  <title2>Bad Company</title2>',
+    '  <title3>Bad Company &#x2022; Bad Company</title3>',
+    '  <artist>Bad Company</artist>',
+    '  <album>Bad Company</album>',
+    '</status>'
+  ].join('');
+  const rpSelf = parseStatusXml(rpSelfTitledXml);
+  assert.equal(rpSelf.title, 'Bad Company');
+  assert.equal(rpSelf.artist, 'Bad Company');
+  assert.equal(rpSelf.album, 'Bad Company');
+  assert.equal(rpSelf.station, 'Main Mix');
+
+  // 3. Radio Paradise bumper / missing tags: falls back to title1, does not leak title2/title3 into artist/album
+  const rpBumperXml = [
+    '<status etag="rp-3">',
+    '  <state>stream</state>',
+    '  <serviceName>Radio Paradise</serviceName>',
+    '  <streamUrl>RadioParadise:/1:4/Mellow%20Mix</streamUrl>',
+    '  <title1>Mellow Mix</title1>',
+    '  <title2/>',
+    '  <title3>Cat Stevens &#x2022; Tea for the Tillerman</title3>',
+    '  <artist/>',
+    '  <album/>',
+    '</status>'
+  ].join('');
+  const rpBumper = parseStatusXml(rpBumperXml);
+  assert.equal(rpBumper.title, 'Mellow Mix');
+  assert.equal(rpBumper.artist, '');
+  assert.equal(rpBumper.album, '');
+  assert.equal(rpBumper.station, 'Mellow Mix');
+
+  // 4. Matched solely by streamUrl prefix when service/serviceName is omitted
+  const rpUrlOnlyXml = [
+    '<status etag="rp-4">',
+    '  <state>stream</state>',
+    '  <streamUrl>RadioParadise:/1:0/Main%20Mix</streamUrl>',
+    '  <title1>Main Mix</title1>',
+    '  <title2>Everything In Its Right Place</title2>',
+    '  <title3>Radiohead &#x2022; Kid A</title3>',
+    '  <artist>Radiohead</artist>',
+    '  <album>Kid A</album>',
+    '</status>'
+  ].join('');
+  const rpUrlOnly = parseStatusXml(rpUrlOnlyXml);
+  assert.equal(rpUrlOnly.title, 'Everything In Its Right Place');
+  assert.equal(rpUrlOnly.artist, 'Radiohead');
+  assert.equal(rpUrlOnly.album, 'Kid A');
+  assert.equal(rpUrlOnly.station, 'Main Mix');
+
+  // 5. Non-Radio Paradise service with bullet in title3 (IDAGIO-style) keeps existing behavior
+  const idagioXml = [
+    '<status etag="idagio-1">',
+    '  <state>play</state>',
+    '  <service>IDAGIO</service>',
+    '  <name>I. Cercare</name>',
+    '  <title1>I. Cercare</title1>',
+    '  <title2>Lionel Bringuier, Gautier Capu&#xE7;on, BBC Concert Orchestra</title2>',
+    '  <title3>Danny Elfman &#x2022; Concerto for Violoncello and Orchestra (2022)</title3>',
+    '  <artist>Lionel Bringuier, Gautier Capu&#xE7;on, BBC Concert Orchestra</artist>',
+    '  <album>Danny Elfman: Cello Concerto &amp; Film Music</album>',
+    '</status>'
+  ].join('');
+  const idagio = parseStatusXml(idagioXml);
+  assert.equal(idagio.title, 'I. Cercare');
+  assert.equal(idagio.artist, 'Lionel Bringuier, Gautier Capu\u00E7on, BBC Concert Orchestra');
+  assert.equal(idagio.album, 'Danny Elfman: Cello Concerto & Film Music');
+  assert.equal(idagio.station, '');
+});
+
 // ============================================================================
 // 3. LAN HTTP Server Security, CORS & Error Limits (scripts/serve.js)
 // ============================================================================

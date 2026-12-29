@@ -771,7 +771,39 @@ test('Signal Path popover: builds honest BluOS telemetry nodes, renders DOM, and
     assert.equal(signalChain.children[1].children[1].children[0].textContent, 'Format unreported');
     assert.equal(signalChain.children[1].children[1].children[1].textContent, 'Handled in hardware');
 
-    // 3. Fallback when streamFormat is absent + fixed volume + grouped
+    // 3. Radio Paradise displays station/mix in source badge and Signal Path source node
+    uiMgr.renderNowPlaying({
+      state: 'stream',
+      title: 'On The Road To Find Out',
+      artist: 'Cat Stevens',
+      album: 'Tea for the Tillerman',
+      service: 'Radio Paradise',
+      station: 'Mellow Mix',
+      quality: 'cd',
+      streamFormat: 'FLAC 16/44.1',
+      streamUrl: 'RadioParadise:/1:4/Mellow%20Mix',
+      volume: 12,
+      mute: false
+    }, null, Config.loadSettings());
+    assert.equal(elements['audio-service-name'].textContent, 'Radio Paradise \u2014 Mellow Mix');
+    assert.equal(elements['audio-quality-text'].textContent, 'cd');
+    assert.equal(signalChain.children[0].children[1].children[0].textContent, 'Radio Paradise');
+    assert.equal(signalChain.children[0].children[1].children[1].textContent, 'Mellow Mix \u2022 Network stream');
+
+    // Avoid duplicating station when it matches service name
+    uiMgr.renderNowPlaying({
+      state: 'stream',
+      title: 'On The Road To Find Out',
+      artist: 'Cat Stevens',
+      service: 'Radio Paradise',
+      station: 'Radio Paradise',
+      quality: 'cd',
+      streamUrl: 'RadioParadise:/1:4/Mellow%20Mix'
+    }, null, Config.loadSettings());
+    assert.equal(elements['audio-service-name'].textContent, 'Radio Paradise');
+    assert.equal(signalChain.children[0].children[1].children[1].textContent, 'Network stream');
+
+    // 4. Fallback when streamFormat is absent + fixed volume + grouped
     const tierModel = uiMgr._buildSignalPathModel({
       state: 'play',
       service: 'Qobuz',
@@ -784,7 +816,7 @@ test('Signal Path popover: builds honest BluOS telemetry nodes, renders DOM, and
     assert.equal(tierModel.nodes[2].label, 'Salon (NAD C 399)');
     assert.equal(tierModel.nodes[2].sub, 'Fixed volume • Grouped');
 
-    // 4. Hiding the source chip closes the popover automatically
+    // 5. Hiding the source chip closes the popover automatically
     uiMgr.renderNowPlaying({ state: 'stop', service: '', quality: '' }, null, Config.loadSettings());
     assert.equal(audioFormatBadge.hidden, true);
     assert.equal(uiMgr.isSignalPathOpen(), false);

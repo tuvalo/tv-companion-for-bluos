@@ -303,15 +303,32 @@
       return Boolean(a && b && a.trim().toLowerCase() === b.trim().toLowerCase());
     }
 
-    // Some BluOS services put the artist in <title1> and the track in <name> or <title2>;
-    // promote the non-artist field when <title1> duplicates <artist>.
-    var resolvedTitle = title1 || nameTag || '';
-    if (artistTag) {
-      if (nameTag && !sameMetaText(nameTag, artistTag) && (!title1 || sameMetaText(title1, artistTag))) {
-        resolvedTitle = nameTag;
-      } else if (sameMetaText(title1, artistTag) && title2 && !sameMetaText(title2, artistTag)) {
-        resolvedTitle = title2;
+    var serviceName = parseXmlTagText(xml, 'serviceName', doc) || parseXmlTagText(xml, 'service', doc) || '';
+    var streamUrl = parseXmlTagText(xml, 'streamUrl', doc) || '';
+    var isRadioParadise = /^radio\s*paradise$/i.test(serviceName.trim()) || /^radioparadise:/i.test(streamUrl.trim());
+
+    var resolvedTitle;
+    var resolvedArtist;
+    var resolvedAlbum;
+    var station = '';
+    if (isRadioParadise) {
+      resolvedTitle = nameTag || title2 || title1 || '';
+      resolvedArtist = artistTag;
+      resolvedAlbum = albumTag;
+      station = title1;
+    } else {
+      // Some BluOS services put the artist in <title1> and the track in <name> or <title2>;
+      // promote the non-artist field when <title1> duplicates <artist>.
+      resolvedTitle = title1 || nameTag || '';
+      if (artistTag) {
+        if (nameTag && !sameMetaText(nameTag, artistTag) && (!title1 || sameMetaText(title1, artistTag))) {
+          resolvedTitle = nameTag;
+        } else if (sameMetaText(title1, artistTag) && title2 && !sameMetaText(title2, artistTag)) {
+          resolvedTitle = title2;
+        }
       }
+      resolvedArtist = artistTag || title2 || '';
+      resolvedAlbum = albumTag || title3 || '';
     }
 
     var secsNum = Number(parseXmlTagText(xml, 'secs', doc));
@@ -330,18 +347,17 @@
     var songRaw = parseXmlTagText(xml, 'song', doc);
     var songNum = songRaw !== null && songRaw !== '' ? Number(songRaw) : null;
 
-    var serviceName = parseXmlTagText(xml, 'serviceName', doc) || parseXmlTagText(xml, 'service', doc) || '';
-
     return {
       etag: attrs.etag || '',
       state: state,
       title: resolvedTitle,
-      artist: artistTag || title2 || '',
-      album: albumTag || title3 || '',
+      artist: resolvedArtist,
+      album: resolvedAlbum,
       name: nameTag,
       title1: title1,
       title2: title2,
       title3: title3,
+      station: station,
       secs: Number.isFinite(secsNum) ? secsNum : 0,
       totlen: Number.isFinite(totlenNum) ? totlenNum : 0,
       image: parseXmlTagText(xml, 'image', doc) || '',
@@ -356,7 +372,7 @@
       canSeek: canSeekRaw === '1' || canSeekRaw === 'true',
       canMovePlayback: canMoveRaw === '1' || canMoveRaw === 'true',
       song: Number.isFinite(songNum) ? songNum : null,
-      streamUrl: parseXmlTagText(xml, 'streamUrl', doc) || ''
+      streamUrl: streamUrl
     };
   }
 

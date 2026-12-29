@@ -1242,6 +1242,12 @@
     var qualityEl = byId('audio-quality-text');
     if (formatBadge && serviceEl && qualityEl) {
       var serviceText = s.service ? String(s.service).trim() : '';
+      var stationText = s.station ? String(s.station).trim() : '';
+      if (serviceText && stationText && serviceText.toLowerCase() !== stationText.toLowerCase()) {
+        serviceText = serviceText + ' \u2014 ' + stationText;
+      } else if (!serviceText && stationText) {
+        serviceText = stationText;
+      }
       var qualityText = s.quality ? String(s.quality).trim() : '';
       if (!serviceText && !qualityText) {
         formatBadge.hidden = true;
@@ -1354,6 +1360,7 @@
   function formatSignalSourceNode(status) {
     var s = status || {};
     var service = String(s.service || '').trim();
+    var station = String(s.station || '').trim();
     var title = String(s.title || s.name || s.title1 || '').trim();
     var streamUrl = String(s.streamUrl || '').trim();
     var captureInput = isNonTrackInputStatus(s) || /^capture$/i.test(service) || /^capture:/i.test(streamUrl);
@@ -1378,6 +1385,8 @@
       sub = 'AirPlay stream';
     } else if (/bluetooth/i.test(service) || /bluetooth/i.test(title)) {
       sub = 'Bluetooth stream';
+    } else if (station && station.toLowerCase() !== label.toLowerCase()) {
+      sub = (s.state === 'stream' && streamUrl) ? (station + ' \u2022 Network stream') : station;
     } else if (s.state === 'stream' && streamUrl) {
       sub = 'Network stream';
     } else {
