@@ -4,6 +4,18 @@ All notable changes to **TV Companion for BluOS** are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.2.0-beta.1] - 2026-12-29
+
+### Added
+- **Samsung Tizen 5.0+ TV Support (Beta):** Platform abstraction (`js/platform.js`), Tizen remote media key registration (`10252`/`10233`/`10232`) and Return (`10009`) handling, native screensaver lock & app exit hooks, `tizen/config.xml` (`required_version="5.0"`), and pure-Node `.wgt` packaging (`npm run build:tizen`) for sideloading via Apps2Samsung.
+- **Samsung D-Pad Navigation & Exit Prompt (`js/tizen-nav.js`):** Clean listening default (`◀/▶` views, `▲/▼` scroll), `OK` selection highlight mode with geometric spatial navigation, scoped arrow navigation in modals, 15 s OLED idle auto-clear, and root `Back` exit confirmation dialog.
+- **Platform-Specific Onboarding & Settings:** Samsung SmartThings keyboard instructions/QR codes and 4-step wizard on Tizen (LG ThinQ & 5-step Dev Renewal unchanged on LG webOS), plus a read-only Diagnostics line in Settings Section 5.
+- **Smart 4-Tier LAN Subnet Discovery:** Resolves subnets in order via Tizen `webapis.network.getIp()`, LG webOS Luna `connectionmanager`, `scripts/serve.js` `GET /api/network-info`, and a parallel `800 ms` `redirect: 'manual'` gateway probe fallback.
+- **Older Smart TV Compatibility:** Guarded `Promise.allSettled` / `Promise.prototype.finally` polyfills, `XMLHttpRequest` timeout/abort fallback without `AbortController`, CSS fallbacks for `clamp()`/`min()`/`max()`/`gap`/`inset`/`:has()`/`:where()`/`:is()` (including `html.no-flex-gap` and split `:popover-open` fallback).
+
+### Fixed
+- **Duplicate LAN Scans:** Deduplicated concurrent `scanSubnetForBluOS` calls across Onboarding and background polling, sharing progress updates and replaying the latest scan state.
+
 ## [1.1.0] - 2026-12-28
 
 ### Added

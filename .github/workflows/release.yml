@@ -35,4 +35,9 @@ jobs:
       - name: Create GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: gh release create "${GITHUB_REF_NAME}" dist/*.ipk dist/*.wgt dist/SHA256SUMS.txt --generate-notes
+        run: |
+          PRERELEASE_FLAG=""
+          if [[ "${GITHUB_REF_NAME}" == *-* ]]; then
+            PRERELEASE_FLAG="--prerelease"
+          fi
+          gh release create "${GITHUB_REF_NAME}" dist/*.ipk dist/*.wgt dist/SHA256SUMS.txt ${PRERELEASE_FLAG} --generate-notes

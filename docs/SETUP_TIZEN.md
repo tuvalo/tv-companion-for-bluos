@@ -45,7 +45,7 @@ cd tv-companion-for-bluos
 npm run build:tizen
 ```
 
-This outputs `dist/io.github.tuvalo.bluoscompanion_1.1.0_tizen.wgt` (plus staged directory `dist/tizen/`).
+This outputs `dist/io.github.tuvalo.bluoscompanion_1.2.0_tizen.wgt` (plus staged directory `dist/tizen/`).
 
 ---
 

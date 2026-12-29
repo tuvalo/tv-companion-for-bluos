@@ -150,9 +150,9 @@ Requires Node.js `>= 18` with zero `npm install` needed:
 
 ```bash
 npm test             # Run all unit, integration, contract & webOS/Tizen ES5 compatibility tests
-npm run build:ipk    # Build dist/io.github.tuvalo.bluoscompanion_1.1.0_all.ipk
+npm run build:ipk    # Build dist/io.github.tuvalo.bluoscompanion_1.2.0_all.ipk
 npm run build:demo   # Build static Interactive Demo site into dist/demo/
-npm run build:tizen  # Stage dist/tizen/ and build dist/io.github.tuvalo.bluoscompanion_1.1.0_tizen.wgt
+npm run build:tizen  # Stage dist/tizen/ and build dist/io.github.tuvalo.bluoscompanion_1.2.0_tizen.wgt
 ```
 
 ---

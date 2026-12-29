@@ -43,7 +43,7 @@ cd tv-companion-for-bluos
 npm run build:ipk
 ```
 
-This outputs `dist/io.github.tuvalo.bluoscompanion_1.1.0_all.ipk` (uses `ares-package` if `@webos-tools/cli` is installed, or the built-in pure-Node `.ipk` packager).
+This outputs `dist/io.github.tuvalo.bluoscompanion_1.2.0_all.ipk` (uses `ares-package` if `@webos-tools/cli` is installed, or the built-in pure-Node `.ipk` packager).
 
 ---
 
@@ -53,7 +53,7 @@ This outputs `dist/io.github.tuvalo.bluoscompanion_1.1.0_all.ipk` (uses `ares-pa
 
 1. Download **webOS Dev Manager** (<https://github.com/webosbrew/dev-manager-desktop>).
 2. Click **Add Device**, enter your TV's IP address, and enter the **Key Server Passphrase** from Step 1.
-3. Click **Install**, select `io.github.tuvalo.bluoscompanion_1.1.0_all.ipk`, and launch **TV Companion for BluOS** from the TV home bar.
+3. Click **Install**, select `io.github.tuvalo.bluoscompanion_1.2.0_all.ipk`, and launch **TV Companion for BluOS** from the TV home bar.
 
 ### Option B — CLI: `@webos-tools/cli`
 
@@ -61,7 +61,7 @@ This outputs `dist/io.github.tuvalo.bluoscompanion_1.1.0_all.ipk` (uses `ares-pa
 npm install -g @webos-tools/cli
 ares-setup-device                          # Add your TV (e.g. name: mytv)
 ares-novacom --device mytv --getkey        # Enter the TV's 6-char Key Server passphrase
-ares-install --device mytv ./dist/io.github.tuvalo.bluoscompanion_1.1.0_all.ipk
+ares-install --device mytv ./dist/io.github.tuvalo.bluoscompanion_1.2.0_all.ipk
 ```
 
 ---
