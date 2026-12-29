@@ -555,6 +555,45 @@
     return err;
   }
 
+  var MOCK_PLAYERS = [
+    {
+      host: 'mock-bluos',
+      hosts: ['mock-bluos', 'mock-bluos.local', 'demo-bluos', 'demo.bluos.local'],
+      mac: '00:11:22:33:44:55',
+      name: 'Living Room Streamer',
+      model: 'Demo Streamer M1',
+      brand: 'BluOS',
+      initialTrackIndex: 0,
+      initialState: 'play',
+      initialSecs: 12,
+      initialVolume: 38
+    },
+    {
+      host: 'mock-bluos-studio',
+      hosts: ['mock-bluos-studio'],
+      mac: '00:11:22:33:44:66',
+      name: 'Studio Monitor',
+      model: 'Demo Node N2',
+      brand: 'BluOS',
+      initialTrackIndex: 1,
+      initialState: 'play',
+      initialSecs: 44,
+      initialVolume: 46
+    },
+    {
+      host: 'mock-bluos-study',
+      hosts: ['mock-bluos-study'],
+      mac: '00:11:22:33:44:77',
+      name: 'Study Desk',
+      model: 'Demo Pulse P1',
+      brand: 'BluOS',
+      initialTrackIndex: 2,
+      initialState: 'pause',
+      initialSecs: 31,
+      initialVolume: 28
+    }
+  ];
+
   function MockBluOSServer(options) {
     var opts = options || {};
     this.tracks = Array.isArray(opts.tracks) && opts.tracks.length > 0
@@ -579,9 +618,50 @@
       ? opts.hosts.map(function (h) { return String(h).toLowerCase(); })
       : ['mock-bluos', 'mock-bluos.local', 'demo-bluos', 'demo.bluos.local'];
     this._waiters = [];
+
+    this._extraServers = [];
+    var hasCustomHosts = Array.isArray(opts.hosts) && opts.hosts.length > 0;
+    if (!opts._isChild && !opts.singlePlayer && !hasCustomHosts) {
+      for (var i = 1; i < MOCK_PLAYERS.length; i += 1) {
+        var room = MOCK_PLAYERS[i];
+        this._extraServers.push(new MockBluOSServer({
+          _isChild: true,
+          tracks: this.tracks,
+          longPollHoldMs: this.longPollHoldMs,
+          hosts: room.hosts,
+          mac: room.mac,
+          name: room.name,
+          model: room.model,
+          brand: room.brand,
+          initialTrackIndex: room.initialTrackIndex,
+          initialState: room.initialState,
+          initialSecs: room.initialSecs,
+          initialVolume: room.initialVolume
+        }));
+      }
+    }
   }
 
   MockBluOSServer.MOCK_HOST = 'mock-bluos';
+
+  MockBluOSServer.prototype.getDemoPlayers = function () {
+    var all = [this].concat(this._extraServers || []);
+    var out = [];
+    for (var i = 0; i < all.length; i += 1) {
+      var srv = all[i];
+      var host = srv.hosts && srv.hosts.length > 0 ? srv.hosts[0] : 'mock-bluos';
+      out.push({
+        ip: host,
+        host: host,
+        port: 11000,
+        mac: srv.mac,
+        name: srv.name,
+        model: srv.model,
+        brand: srv.brand
+      });
+    }
+    return out;
+  };
 
   MockBluOSServer.prototype.getCurrentTrack = function () {
     return this.tracks[this.trackIndex] || this.tracks[0];
@@ -876,6 +956,15 @@
       if (parsed) {
         return self.handleRequest(parsed, options);
       }
+      if (self._extraServers && self._extraServers.length > 0) {
+        for (var i = 0; i < self._extraServers.length; i += 1) {
+          var child = self._extraServers[i];
+          var childParsed = child._matchesUrl(urlStr);
+          if (childParsed) {
+            return child.handleRequest(childParsed, options);
+          }
+        }
+      }
       if (fallbackFetch) {
         return fallbackFetch(url, options);
       }
@@ -1098,6 +1187,7 @@
 
   var MockBluOS = {
     MOCK_TRACKS: MOCK_TRACKS,
+    MOCK_PLAYERS: MOCK_PLAYERS,
     MockBluOSServer: MockBluOSServer,
     getMockMetadata: getMockMetadata,
     getMockExploreNode: getMockExploreNode,

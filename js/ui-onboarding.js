@@ -888,7 +888,10 @@
         bluosIp: '',
         bluosPort: 11000,
         bluosHostname: '',
+        bluosMac: '',
         bluosPlayerName: '',
+        discoveredPlayers: [],
+        scanAbortController: null,
         geminiApiKey: '',
         listenbrainzToken: '',
         enableListenBrainzScrobble: false,
@@ -972,6 +975,14 @@
     };
 
     UIManager.prototype._clearOnboardingTimers = function () {
+      if (this._onboardingState && this._onboardingState.scanAbortController) {
+        try {
+          this._onboardingState.scanAbortController.abort();
+        } catch (_errAbort) {
+          // Ignore abort errors
+        }
+        this._onboardingState.scanAbortController = null;
+      }
       if (this._onboardingAutoSaveTimer !== null) {
         clearTimeout(this._onboardingAutoSaveTimer);
         this._onboardingAutoSaveTimer = null;
@@ -1083,6 +1094,9 @@
       if (typeof this.closeSignalPathPopover === 'function') {
         this.closeSignalPathPopover();
       }
+      if (typeof this.closePlayerSwitcherPopover === 'function') {
+        this.closePlayerSwitcherPopover();
+      }
       if (typeof this.closeSettingsModal === 'function' && typeof this.isSettingsOpen === 'function' && this.isSettingsOpen()) {
         this.closeSettingsModal();
       }
@@ -1109,7 +1123,10 @@
       st.bluosIp = trimStr(bluos.ip);
       st.bluosPort = Number(bluos.port) || 11000;
       st.bluosHostname = trimStr(bluos.hostname);
+      st.bluosMac = trimStr(bluos.mac);
       st.bluosPlayerName = trimStr(bluos.playerName);
+      st.discoveredPlayers = Array.isArray(bluos.knownPlayers) ? bluos.knownPlayers.slice() : [];
+      st.scanAbortController = null;
       st.geminiApiKey = trimStr(apis.geminiApiKey);
       st.listenbrainzToken = trimStr(apis.listenbrainzToken);
       st.enableListenBrainzScrobble = Boolean(apis.enableListenBrainzScrobble);
@@ -1333,6 +1350,53 @@
       }
     };
 
+    UIManager.prototype._selectOnboardingPlayer = function (player) {
+      var st = this._onboardingState;
+      if (!player || !player.ip) {
+        return;
+      }
+      if (st.scanAbortController) {
+        try {
+          st.scanAbortController.abort();
+        } catch (_errAbort) {
+          // Ignore abort errors
+        }
+        st.scanAbortController = null;
+      }
+      st.bluosIp = player.ip;
+      st.bluosPort = Number(player.port) || Number(st.bluosPort) || 11000;
+      st.bluosHostname = '';
+      st.bluosMac = player.mac || '';
+      st.bluosPlayerName = player.name || 'BluOS Player';
+      st.scanState = st.discoveredPlayers.length > 1 ? 'choose' : 'found';
+
+      var Config = root.BluOSTV && root.BluOSTV.Config;
+      var knownList = st.discoveredPlayers.length > 0 ? st.discoveredPlayers.slice() : [player];
+      var mergedKnown = (Config && typeof Config.upsertKnownPlayers === 'function')
+        ? Config.upsertKnownPlayers(knownList, [player])
+        : knownList;
+      st.discoveredPlayers = mergedKnown;
+
+      this._commitOnboardingPatch({
+        bluos: {
+          ip: st.bluosIp,
+          port: st.bluosPort,
+          hostname: '',
+          mac: st.bluosMac,
+          playerName: st.bluosPlayerName,
+          knownPlayers: mergedKnown
+        }
+      }, 'Player selected & saved');
+      if (typeof this._handlers.onManualScanSuccess === 'function') {
+        this._handlers.onManualScanSuccess(player);
+      }
+      this._renderOnboardingStepPills();
+      var cur = st.steps[st.stepIndex];
+      if (cur && cur.id === 'player') {
+        this._renderOnboardingStepBody();
+      }
+    };
+
     UIManager.prototype._runOnboardingLanScan = function () {
       var self = this;
       var st = this._onboardingState;
@@ -1341,16 +1405,39 @@
         this._renderOnboardingStepBody();
         return;
       }
+      if (st.scanAbortController) {
+        try {
+          st.scanAbortController.abort();
+        } catch (_errPrev) {
+          // Ignore abort errors
+        }
+      }
+      var abortController = typeof AbortController !== 'undefined' ? new AbortController() : null;
+      st.scanAbortController = abortController;
       st.scanState = 'scanning';
       st.scannedHosts = 0;
       st.totalHosts = 254;
+      st.discoveredPlayers = [];
       this._renderOnboardingStepBody();
+
+      function normalizeScanPlayers(result) {
+        if (Array.isArray(result)) {
+          return result.filter(function (p) { return Boolean(p && p.ip); });
+        }
+        if (result && result.ip) {
+          return [result];
+        }
+        return [];
+      }
 
       Promise.resolve(
         this._handlers.onScanLan({
           port: Number(st.bluosPort) || 11000,
+          findAll: true,
+          autoSave: false,
+          signal: abortController ? abortController.signal : null,
           onProgress: function (progress) {
-            if (!progress) {
+            if (!progress || st.scanAbortController !== abortController) {
               return;
             }
             st.scannedHosts = Number(progress.scannedHosts) || 0;
@@ -1364,23 +1451,58 @@
               var pct = st.totalHosts > 0 ? Math.min(100, Math.round((st.scannedHosts / st.totalHosts) * 100)) : 0;
               barEl.style.width = pct + '%';
             }
+          },
+          onPlayerFound: function (_player, allSoFar) {
+            if (st.scanAbortController !== abortController) {
+              return;
+            }
+            st.discoveredPlayers = Array.isArray(allSoFar) ? allSoFar.slice() : [_player];
+            var cur = st.steps[st.stepIndex];
+            if (cur && cur.id === 'player') {
+              self._renderOnboardingStepBody();
+            }
           }
         })
       )
-        .then(function (found) {
-          if (found && found.ip) {
-            st.bluosIp = found.ip;
-            st.bluosPlayerName = found.name || 'BluOS Player';
+        .then(function (result) {
+          if (st.scanAbortController !== abortController) {
+            return;
+          }
+          st.scanAbortController = null;
+          if (result === null && st.bluosIp) {
+            return;
+          }
+          var list = normalizeScanPlayers(result);
+          st.discoveredPlayers = list;
+
+          if (list.length === 1) {
+            var single = list[0];
+            st.bluosIp = single.ip;
+            st.bluosPort = Number(single.port) || Number(st.bluosPort) || 11000;
+            st.bluosMac = single.mac || '';
+            st.bluosPlayerName = single.name || 'BluOS Player';
             st.scanState = 'found';
             self._commitOnboardingPatch({
               bluos: {
-                ip: found.ip,
-                port: Number(st.bluosPort) || 11000,
-                playerName: st.bluosPlayerName
+                ip: single.ip,
+                port: st.bluosPort,
+                hostname: '',
+                mac: st.bluosMac,
+                playerName: st.bluosPlayerName,
+                knownPlayers: [single]
               }
             }, 'Player found & saved');
             if (typeof self._handlers.onManualScanSuccess === 'function') {
-              self._handlers.onManualScanSuccess(found);
+              self._handlers.onManualScanSuccess(single);
+            }
+          } else if (list.length > 1) {
+            st.scanState = 'choose';
+            if (typeof self._handlers.onPlayersDiscovered === 'function') {
+              self._handlers.onPlayersDiscovered(list);
+            } else {
+              self._commitOnboardingPatch({
+                bluos: { knownPlayers: list }
+              }, 'Found ' + list.length + ' players \u2014 pick one');
             }
           } else {
             st.scanState = 'not_found';
@@ -1392,6 +1514,10 @@
           }
         })
         .catch(function () {
+          if (st.scanAbortController !== abortController) {
+            return;
+          }
+          st.scanAbortController = null;
           st.scanState = 'not_found';
           var cur = st.steps[st.stepIndex];
           if (cur && cur.id === 'player') {
@@ -1517,12 +1643,69 @@
       head.appendChild(el('p', 'onboarding-cinema-subtitle', 'Synced lyrics, credits, artwork & OLED protection work out of the box.'));
       wrap.appendChild(head);
 
+      function isSameOnboardingPlayer(candidate) {
+        if (!candidate) {
+          return false;
+        }
+        if (st.bluosMac && candidate.mac) {
+          return candidate.mac.trim().toLowerCase() === st.bluosMac.trim().toLowerCase();
+        }
+        return Boolean(st.bluosIp && candidate.ip === st.bluosIp);
+      }
+
+      function appendOnboardingPlayerCards(parentEl, list, standalone) {
+        if (!Array.isArray(list) || list.length === 0) {
+          return;
+        }
+        var listWrap = el('div', 'onboarding-player-list' + (standalone ? ' is-standalone' : ''));
+        listWrap.setAttribute('role', 'radiogroup');
+        listWrap.setAttribute('aria-label', 'Discovered BluOS players');
+        for (var pi = 0; pi < list.length; pi += 1) {
+          (function (player) {
+            var selected = isSameOnboardingPlayer(player);
+            var card = el('button', 'player-pick-card' + (selected ? ' is-selected' : ''));
+            card.type = 'button';
+            card.setAttribute('role', 'radio');
+            card.setAttribute('aria-checked', selected ? 'true' : 'false');
+
+            var meta = el('div', 'player-pick-meta');
+            var nameRow = el('div', 'player-pick-name-row');
+            nameRow.appendChild(el('span', 'player-pick-name', player.name || 'BluOS Player'));
+            if (player.group || player.master) {
+              nameRow.appendChild(el('span', 'player-switcher-group-badge', 'Grouped'));
+            }
+            meta.appendChild(nameRow);
+            var subParts = [];
+            if (player.model || player.modelName) {
+              subParts.push(player.model || player.modelName);
+            }
+            if (player.ip) {
+              subParts.push(player.ip + ':' + (player.port || st.bluosPort || 11000));
+            }
+            meta.appendChild(el('div', 'player-pick-sub', subParts.join(' \u2022 ')));
+            card.appendChild(meta);
+
+            if (selected) {
+              card.appendChild(el('span', 'player-pick-badge', '\u2713 Selected'));
+            }
+            card.addEventListener('click', function () {
+              self._selectOnboardingPlayer(player);
+            });
+            listWrap.appendChild(card);
+          })(list[pi]);
+        }
+        parentEl.appendChild(listWrap);
+      }
+
       var surface = el('div', 'onboarding-surface');
       if (st.scanState === 'scanning') {
         var scanRow = el('div', 'onboarding-scan-header');
         var scanLeft = el('div', 'onboarding-scan-title-wrap');
         scanLeft.appendChild(el('span', 'onboarding-pulse-dot'));
-        scanLeft.appendChild(el('span', 'onboarding-strong-text', 'Searching your network for BluOS\u2026'));
+        var scanMsg = st.discoveredPlayers.length > 0
+          ? ('Found ' + st.discoveredPlayers.length + ' player' + (st.discoveredPlayers.length === 1 ? '' : 's') + ' \u2014 finishing scan\u2026')
+          : 'Searching your network for BluOS\u2026';
+        scanLeft.appendChild(el('span', 'onboarding-strong-text', scanMsg));
         scanRow.appendChild(scanLeft);
         var countSpan = el('span', 'onboarding-mono-muted', st.scannedHosts + '/' + st.totalHosts);
         countSpan.id = 'onboarding-scan-count';
@@ -1536,6 +1719,22 @@
         bar.style.width = pct + '%';
         track.appendChild(bar);
         surface.appendChild(track);
+        appendOnboardingPlayerCards(surface, st.discoveredPlayers, false);
+      } else if (st.scanState === 'choose' && st.discoveredPlayers.length > 1) {
+        var chooseHead = el('div', 'onboarding-found-row');
+        var chooseCopy = st.bluosIp
+          ? ('Selected ' + (st.bluosPlayerName || st.bluosIp) + ' (' + st.discoveredPlayers.length + ' players found)')
+          : ('Found ' + st.discoveredPlayers.length + ' BluOS players \u2014 choose one:');
+        chooseHead.appendChild(el('span', 'onboarding-strong-text', chooseCopy));
+        var rescanChoose = el('button', 'btn-onboarding-quiet onboarding-inline-link', 'Re-scan');
+        rescanChoose.type = 'button';
+        rescanChoose.id = 'btn-onboarding-rescan';
+        rescanChoose.addEventListener('click', function () {
+          self._runOnboardingLanScan();
+        });
+        chooseHead.appendChild(rescanChoose);
+        surface.appendChild(chooseHead);
+        appendOnboardingPlayerCards(surface, st.discoveredPlayers, false);
       } else if (st.scanState === 'found' || trimStr(st.bluosIp)) {
         var foundRow = el('div', 'onboarding-found-row');
         var foundLeft = el('div', 'onboarding-found-info');

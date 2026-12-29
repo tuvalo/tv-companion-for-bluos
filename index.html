@@ -19,12 +19,23 @@
     <div id="pixel-orbit-layer">
       <header id="top-bar" aria-label="Player status and display controls">
         <div class="header-left">
-          <div id="connection-pill" class="status-pill is-searching" role="status" aria-live="polite">
+          <button
+            type="button"
+            id="connection-pill"
+            class="status-pill connection-pill is-searching"
+            role="status"
+            aria-live="polite"
+            popovertarget="player-switcher-popover"
+            aria-haspopup="true"
+            aria-expanded="false"
+            aria-controls="player-switcher-popover"
+          >
             <span class="status-dot" aria-hidden="true"></span>
             <span id="connection-player-name">BluOS</span>
             <span class="pill-sep" aria-hidden="true">&bull;</span>
             <span id="connection-status-text">Searching for BluOS Player on LAN...</span>
-          </div>
+            <span id="connection-pill-chevron" class="pill-chevron" aria-hidden="true" hidden>&#9662;</span>
+          </button>
 
           <button
             type="button"
@@ -106,6 +117,23 @@
         aria-label="Playback Telemetry"
       >
         <ol id="signal-path-chain" class="signal-path-chain"></ol>
+      </div>
+
+      <div
+        id="player-switcher-popover"
+        class="player-switcher-popover"
+        popover="auto"
+        aria-label="BluOS Players"
+      >
+        <div class="player-switcher-header">
+          <span id="player-switcher-title" class="player-switcher-title">BluOS Players</span>
+        </div>
+        <ul id="player-switcher-list" class="player-switcher-list" role="menu"></ul>
+        <div id="player-switcher-footer" class="player-switcher-footer demo-hide-field">
+          <button type="button" id="btn-player-switcher-settings" class="player-switcher-settings-btn">
+            Scan / Manage in Settings&hellip;
+          </button>
+        </div>
       </div>
 
       <!-- Showcase Ambient Wings: dim subordinate gallery photo + editorial whisper in left/right black flanks -->
@@ -404,6 +432,8 @@
                   Enter your BluOS player IP or scan your subnet.
                 </span>
               </div>
+
+              <div id="settings-discovered-players" class="settings-player-list demo-hide-field" hidden></div>
 
               <div class="settings-row-grid">
                 <label class="setting-row demo-hide-field" for="set-auto-scan">

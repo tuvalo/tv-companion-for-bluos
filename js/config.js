@@ -16,6 +16,8 @@
 
   var STORAGE_KEY = 'bluos_tv_settings_v1';
 
+  var MAX_KNOWN_PLAYERS = 16;
+
   /** @typedef {Object} AppSettings */
   var DEFAULT_SETTINGS = {
     bluos: {
@@ -24,6 +26,7 @@
       hostname: '',
       mac: '',
       playerName: '',
+      knownPlayers: [],
       enableAutoSubnetScan: true,
       enablePlaybackControls: true,
       enableVolumeControls: true,
@@ -79,7 +82,8 @@
       bannerDismissed: false
     },
     demo: {
-      enabled: false
+      enabled: false,
+      activeHost: ''
     }
   };
 
@@ -228,6 +232,139 @@
    * @param {Storage} [storage] - Optional Storage override (used in tests).
    * @returns {AppSettings}
    */
+  function normalizeKnownPlayer(entry) {
+    if (!isPlainObject(entry)) {
+      return null;
+    }
+    var rawIp = trimConfigString(entry.ip || entry.host);
+    var rawMac = trimConfigString(entry.mac).toLowerCase();
+    var rawPort = Number(entry.port);
+    var port = (Number.isInteger(rawPort) && rawPort >= 1 && rawPort <= 65535) ? rawPort : 11000;
+    if (!rawMac && !rawIp) {
+      return null;
+    }
+    var lastSeen = Number(entry.lastSeenAt);
+    return {
+      mac: rawMac,
+      ip: rawIp,
+      port: port,
+      name: trimConfigString(entry.name || entry.playerName),
+      model: trimConfigString(entry.model || entry.modelName),
+      brand: trimConfigString(entry.brand),
+      lastSeenAt: (Number.isFinite(lastSeen) && lastSeen > 0) ? Math.floor(lastSeen) : 0
+    };
+  }
+
+  function buildKnownPlayerKey(player) {
+    if (!player) {
+      return '';
+    }
+    if (player.mac) {
+      return 'mac:' + player.mac.toLowerCase();
+    }
+    if (player.ip) {
+      return 'addr:' + player.ip.toLowerCase() + ':' + (player.port || 11000);
+    }
+    return '';
+  }
+
+  /**
+   * Merges discovered/connected BluOS players into an existing roster, deduplicating by
+   * lowercase MAC (falling back to ip:port) and updating DHCP IP changes in place.
+   *
+   * @param {Array} existing
+   * @param {Array} incoming
+   * @returns {Array}
+   */
+  function upsertKnownPlayers(existing, incoming) {
+    var result = [];
+    var indexByKey = Object.create(null);
+    var indexByAddr = Object.create(null);
+    var baseList = Array.isArray(existing) ? existing : [];
+    var addList = Array.isArray(incoming) ? incoming : [];
+
+    function registerEntry(raw, isIncoming) {
+      var item = normalizeKnownPlayer(raw);
+      if (!item) {
+        return;
+      }
+      if (isIncoming && !item.lastSeenAt) {
+        item.lastSeenAt = Date.now();
+      }
+      var primaryKey = buildKnownPlayerKey(item);
+      var addrKey = item.ip ? ('addr:' + item.ip.toLowerCase() + ':' + (item.port || 11000)) : '';
+      var existingIdx = -1;
+      if (primaryKey && indexByKey[primaryKey] !== undefined) {
+        existingIdx = indexByKey[primaryKey];
+      } else if (addrKey && indexByAddr[addrKey] !== undefined) {
+        existingIdx = indexByAddr[addrKey];
+      }
+
+      if (existingIdx !== -1) {
+        var cur = result[existingIdx];
+        if (item.mac) {
+          cur.mac = item.mac;
+        }
+        if (item.ip) {
+          cur.ip = item.ip;
+        }
+        if (item.port) {
+          cur.port = item.port;
+        }
+        if (item.name) {
+          cur.name = item.name;
+        }
+        if (item.model) {
+          cur.model = item.model;
+        }
+        if (item.brand) {
+          cur.brand = item.brand;
+        }
+        if (item.lastSeenAt > cur.lastSeenAt) {
+          cur.lastSeenAt = item.lastSeenAt;
+        }
+        var updatedKey = buildKnownPlayerKey(cur);
+        if (updatedKey) {
+          indexByKey[updatedKey] = existingIdx;
+        }
+        var updatedAddr = cur.ip ? ('addr:' + cur.ip.toLowerCase() + ':' + (cur.port || 11000)) : '';
+        if (updatedAddr) {
+          indexByAddr[updatedAddr] = existingIdx;
+        }
+        return;
+      }
+
+      var newIdx = result.length;
+      result.push(item);
+      if (primaryKey) {
+        indexByKey[primaryKey] = newIdx;
+      }
+      if (addrKey) {
+        indexByAddr[addrKey] = newIdx;
+      }
+    }
+
+    var i;
+    for (i = 0; i < baseList.length; i += 1) {
+      registerEntry(baseList[i], false);
+    }
+    for (i = 0; i < addList.length; i += 1) {
+      registerEntry(addList[i], true);
+    }
+
+    if (result.length > MAX_KNOWN_PLAYERS) {
+      result = result.slice(0, MAX_KNOWN_PLAYERS);
+    }
+    return result;
+  }
+
+  function sanitizeKnownPlayersArray(raw) {
+    if (!Array.isArray(raw)) {
+      return [];
+    }
+    return upsertKnownPlayers([], raw);
+  }
+
   function loadSettings(storage) {
     var raw = readRaw(storage);
     var parsed = null;
@@ -244,6 +381,10 @@
       merged.bluos.enableVolumeControls = true;
       merged.bluos.volumeControlsInitialized = true;
     }
+    merged.bluos = isPlainObject(merged.bluos) ? merged.bluos : {};
+    merged.bluos.knownPlayers = sanitizeKnownPlayersArray(merged.bluos.knownPlayers);
+    merged.demo = isPlainObject(merged.demo) ? merged.demo : {};
+    merged.demo.activeHost = trimConfigString(merged.demo.activeHost);
     normalizeAdaptiveAccentSetting(merged.ui, isPlainObject(parsed) ? parsed.ui : null, null);
     if (isPlainObject(merged.ui)) {
       // Remove retired settings keys so stale flags do not linger in serialized JSON.
@@ -272,6 +413,9 @@
     var merged = deepMerge(current, patch);
     merged.bluos = isPlainObject(merged.bluos) ? merged.bluos : {};
     merged.bluos.volumeControlsInitialized = true;
+    merged.bluos.knownPlayers = sanitizeKnownPlayersArray(merged.bluos.knownPlayers);
+    merged.demo = isPlainObject(merged.demo) ? merged.demo : {};
+    merged.demo.activeHost = trimConfigString(merged.demo.activeHost);
     normalizeAdaptiveAccentSetting(merged.ui, null, patch.ui);
     if (isPlainObject(merged.ui)) {
       delete merged.ui.showcaseVisualStyle;
@@ -404,7 +548,9 @@
   var Config = {
     STORAGE_KEY: STORAGE_KEY,
     DEFAULT_SETTINGS: DEFAULT_SETTINGS,
+    MAX_KNOWN_PLAYERS: MAX_KNOWN_PLAYERS,
     normalizeEnabledViews: normalizeEnabledViews,
+    upsertKnownPlayers: upsertKnownPlayers,
     loadSettings: loadSettings,
     saveSettings: saveSettings,
     resetSettings: resetSettings,

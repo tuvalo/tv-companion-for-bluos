@@ -608,3 +608,52 @@ test('Settings onboarding banner guides existing users with missing BYOK keys an
     assert.equal(settings.onboarding.bannerDismissed, true);
   });
 });
+
+test('UIOnboarding multi-player discovery: presents selectable radio list without auto-hijacking and persists selected player', async () => {
+  const storage = createMemoryStorage();
+  let settings = Config.loadSettings(storage);
+  let manualSuccessPlayer = null;
+  const discoveredList = [
+    { ip: '192.168.1.50', port: 11000, mac: 'AA:BB:00:00:00:01', name: 'Living Room NAD', model: 'NAD M10 V2', group: 'Home' },
+    { ip: '192.168.1.51', port: 11000, mac: 'AA:BB:00:00:00:02', name: 'Studio NODE', model: 'Bluesound NODE' }
+  ];
+
+  await withOnboardingDom(false, async (byIdMap) => {
+    const ui = new UI.constructor();
+    ui.init({
+      getSettings: () => settings,
+      onSaveSettings: (patch) => {
+        settings = Config.saveSettings(patch, storage);
+        return settings;
+      },
+      onPlayersDiscovered: (list) => {
+        settings = Config.saveSettings({ bluos: { knownPlayers: list } }, storage);
+      },
+      onManualScanSuccess: (player) => {
+        manualSuccessPlayer = player;
+      },
+      onScanLan: () => Promise.resolve(discoveredList)
+    });
+
+    ui.openOnboardingWizard({ autoScan: true });
+    await new Promise((r) => setTimeout(r, 10));
+
+    // Multiple players must NOT auto-select player #1
+    assert.equal(manualSuccessPlayer, null);
+    assert.equal(settings.bluos.ip, '');
+    assert.equal(settings.bluos.knownPlayers.length, 2);
+
+    const body = byIdMap.get('onboarding-body');
+    const cards = collectNodes(body, (n) => n.classList.contains('player-pick-card'));
+    assert.equal(cards.length, 2);
+    assert.equal(collectNodes(body, (n) => n.textContent === 'Grouped').length, 1);
+
+    // Selecting the second room persists it as active alongside full knownPlayers roster
+    cards[1].click();
+    assert.equal(settings.bluos.ip, '192.168.1.51');
+    assert.equal(settings.bluos.mac, 'AA:BB:00:00:00:02');
+    assert.equal(settings.bluos.playerName, 'Studio NODE');
+    assert.equal(settings.bluos.knownPlayers.length, 2);
+    assert.equal(manualSuccessPlayer.ip, '192.168.1.51');
+  });
+});

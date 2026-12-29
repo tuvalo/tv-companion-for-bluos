@@ -311,6 +311,9 @@
       if (typeof this.closeSignalPathPopover === 'function') {
         this.closeSignalPathPopover();
       }
+      if (typeof this.closePlayerSwitcherPopover === 'function') {
+        this.closePlayerSwitcherPopover();
+      }
       this._settingsDirty = false;
       // When opened via pointer, blur the trigger before showModal() so <dialog> does not
       // restore focus onto #btn-settings on close and later light up on remote Left/Right.
@@ -558,6 +561,7 @@
       setVal('set-bluos-ip', bluos.ip || '');
       setVal('set-bluos-port', bluos.port || 11000);
       setVal('set-bluos-hostname', bluos.hostname || '');
+      this.renderSettingsPlayersList(bluos.knownPlayers, bluos);
       setChecked('set-auto-scan', bluos.enableAutoSubnetScan !== false);
       setChecked('set-playback-controls', bluos.enablePlaybackControls !== false);
       var volControlsEnabled = bluos.enableVolumeControls !== false;
@@ -908,6 +912,108 @@
       node.hidden = !clean;
     };
 
+    UIManager.prototype.renderSettingsPlayersList = function (players, activeBluos) {
+      var listWrap = byId('settings-discovered-players');
+      if (!listWrap || typeof document === 'undefined' || typeof document.createElement !== 'function') {
+        return;
+      }
+      while (listWrap.firstChild) {
+        listWrap.removeChild(listWrap.firstChild);
+      }
+      var list = Array.isArray(players) ? players : [];
+      if (list.length === 0) {
+        listWrap.hidden = true;
+        return;
+      }
+      listWrap.hidden = false;
+      var active = activeBluos || {};
+      var activeMac = active.mac ? String(active.mac).trim().toLowerCase() : '';
+      var activeIp = active.ip ? String(active.ip).trim() : '';
+
+      var header = document.createElement('div');
+      header.className = 'settings-player-header';
+      header.textContent = list.length === 1 ? 'Saved Player' : ('Discovered Players (' + list.length + ')');
+      listWrap.appendChild(header);
+
+      var self = this;
+      for (var i = 0; i < list.length; i += 1) {
+        (function (player) {
+          var pMac = player.mac ? String(player.mac).trim().toLowerCase() : '';
+          var isSelected = (activeMac && pMac && activeMac === pMac) ||
+            Boolean(!activeMac && activeIp && player.ip === activeIp);
+
+          var card = document.createElement('button');
+          card.type = 'button';
+          card.className = 'player-pick-card' + (isSelected ? ' is-selected' : '');
+          card.setAttribute('aria-pressed', isSelected ? 'true' : 'false');
+
+          var meta = document.createElement('div');
+          meta.className = 'player-pick-meta';
+
+          var nameRow = document.createElement('div');
+          nameRow.className = 'player-pick-name-row';
+          var nameSpan = document.createElement('span');
+          nameSpan.className = 'player-pick-name';
+          nameSpan.textContent = player.name || 'BluOS Player';
+          nameRow.appendChild(nameSpan);
+          if (player.group || player.master) {
+            var grp = document.createElement('span');
+            grp.className = 'player-switcher-group-badge';
+            grp.textContent = 'Grouped';
+            nameRow.appendChild(grp);
+          }
+          meta.appendChild(nameRow);
+
+          var sub = document.createElement('div');
+          sub.className = 'player-pick-sub';
+          var subParts = [];
+          if (player.model || player.modelName) {
+            subParts.push(player.model || player.modelName);
+          }
+          if (player.ip) {
+            subParts.push(player.ip + ':' + (player.port || 11000));
+          }
+          sub.textContent = subParts.join(' \u2022 ');
+          meta.appendChild(sub);
+          card.appendChild(meta);
+
+          if (isSelected) {
+            var badge = document.createElement('span');
+            badge.className = 'player-pick-badge';
+            badge.textContent = '\u2713 Active';
+            card.appendChild(badge);
+          }
+
+          card.addEventListener('click', function () {
+            var ipInput = byId('set-bluos-ip');
+            var portInput = byId('set-bluos-port');
+            var hostInput = byId('set-bluos-hostname');
+            if (ipInput && player.ip) {
+              ipInput.value = player.ip;
+            }
+            if (portInput && player.port) {
+              portInput.value = String(player.port);
+            }
+            if (hostInput) {
+              hostInput.value = '';
+            }
+            if (typeof self._handlers.onSelectPlayer === 'function') {
+              self._handlers.onSelectPlayer(player);
+            } else {
+              self._submitSettingsForm({ isAutoSave: true });
+            }
+            var statusEl = byId('scan-status-text');
+            if (statusEl) {
+              statusEl.textContent = 'Switched to ' + (player.name || player.ip);
+            }
+            self.renderSettingsPlayersList(list, { mac: player.mac || '', ip: player.ip || '' });
+          });
+
+          listWrap.appendChild(card);
+        })(list[i]);
+      }
+    };
+
     UIManager.prototype._runManualScan = function () {
       var self = this;
       var statusEl = byId('scan-status-text');
@@ -923,29 +1029,71 @@
       }
       var portInput = byId('set-bluos-port');
       var port = portInput ? Number(portInput.value) || 11000 : 11000;
+      var currentSettings = typeof this._handlers.getSettings === 'function'
+        ? (this._handlers.getSettings() || {})
+        : {};
+      var currentBluos = currentSettings.bluos || {};
+
+      function normalizeScanPlayers(result) {
+        if (Array.isArray(result)) {
+          return result.filter(function (p) { return Boolean(p && p.ip); });
+        }
+        if (result && result.ip) {
+          return [result];
+        }
+        return [];
+      }
 
       Promise.resolve(
         this._handlers.onScanLan({
           port: port,
+          findAll: true,
+          autoSave: false,
           onProgress: function (progress) {
             if (statusEl && progress) {
               statusEl.textContent =
                 'Scanning LAN... ' + progress.scannedHosts + '/' + progress.totalHosts + ' hosts';
             }
+          },
+          onPlayerFound: function (_player, allSoFar) {
+            var liveList = Array.isArray(allSoFar) ? allSoFar : [_player];
+            self.renderSettingsPlayersList(liveList, currentBluos);
           }
         })
       )
-        .then(function (found) {
-          if (found && found.ip) {
+        .then(function (result) {
+          var list = normalizeScanPlayers(result);
+          if (list.length === 1) {
+            var found = list[0];
             var ipInput = byId('set-bluos-ip');
+            var hostInput = byId('set-bluos-hostname');
             if (ipInput) {
               ipInput.value = found.ip;
+            }
+            if (hostInput) {
+              hostInput.value = '';
             }
             if (statusEl) {
               statusEl.textContent = 'Found ' + (found.name || 'BluOS Player') + ' at ' + found.ip;
             }
+            if (typeof self._handlers.onPlayersDiscovered === 'function') {
+              self._handlers.onPlayersDiscovered(list);
+            }
+            self.renderSettingsPlayersList(list, { mac: found.mac || '', ip: found.ip });
             if (typeof self._handlers.onManualScanSuccess === 'function') {
               self._handlers.onManualScanSuccess(found);
+            }
+          } else if (list.length > 1) {
+            if (typeof self._handlers.onPlayersDiscovered === 'function') {
+              self._handlers.onPlayersDiscovered(list);
+            }
+            var latestSettings = typeof self._handlers.getSettings === 'function'
+              ? (self._handlers.getSettings() || {})
+              : currentSettings;
+            var latestBluos = latestSettings.bluos || currentBluos;
+            self.renderSettingsPlayersList(list, latestBluos);
+            if (statusEl) {
+              statusEl.textContent = 'Found ' + list.length + ' BluOS players \u2014 select one below.';
             }
           } else if (statusEl) {
             statusEl.textContent = 'No BluOS player responded on scanned subnets.';

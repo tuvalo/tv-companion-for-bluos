@@ -553,3 +553,108 @@ test('BluOSController: defaults to 30s long-poll and performs a 3s early post-st
   assert.ok(statusUrls[1].includes('timeout=3&etag=e1'));
   assert.ok(statusUrls[2].includes('timeout=30&etag=e2'));
 });
+
+test('BluOS multi-player discovery: parses <slave>, findAll streams & stops after active subnet, cancels cleanly, and probes roster', async () => {
+  const { MockBluOSServer } = require('../js/mock-bluos.js');
+
+  // 1. <slave> parsing in parseSyncStatusXml
+  const syncWithSlaves = parseSyncStatusXml(
+    '<SyncStatus etag="1" mac="AA:BB:CC:DD:EE:01" name="Living Room" group="Home" master="192.168.1.50">' +
+      '<slave id="192.168.1.51" port="11000"/>' +
+      '<slave id="192.168.1.52" port="11001"/>' +
+    '</SyncStatus>'
+  );
+  assert.deepEqual(syncWithSlaves.slaves, [
+    { ip: '192.168.1.51', port: 11000 },
+    { ip: '192.168.1.52', port: 11001 }
+  ]);
+
+  // 2. findAll discovers all players on active subnet, deduplicates by MAC, streams onPlayerFound, stops before fallback subnet
+  const playersByIp = new Map([
+    ['192.168.1.10', { mac: 'AA:BB:00:00:00:01', name: 'Living Room', model: 'NAD M10', group: 'Living + Kitchen' }],
+    ['192.168.1.50', { mac: 'AA:BB:00:00:00:02', name: 'Studio', model: 'Bluesound NODE' }],
+    ['192.168.1.90', { mac: 'AA:BB:00:00:00:01', name: 'Living Room', model: 'NAD M10' }] // duplicate MAC
+  ]);
+  const scannedPrefixes = new Set();
+  const ctrl = new BluOSController({
+    getSettings: () => ({ bluos: { ip: '', port: 11000 }, demo: { enabled: false } }),
+    saveSettings: () => { throw new Error('findAll autoSave:false must not mutate settings'); },
+    fetchFn: async (url) => {
+      const m = /^http:\/\/(\d+\.\d+\.\d+)\.(\d+):11000\/SyncStatus$/.exec(url);
+      if (m) {
+        scannedPrefixes.add(`${m[1]}.`);
+        const fullIp = `${m[1]}.${m[2]}`;
+        const hit = playersByIp.get(fullIp);
+        if (hit) {
+          return {
+            ok: true,
+            status: 200,
+            text: async () => `<SyncStatus etag="1" mac="${hit.mac}" name="${hit.name}" model="${hit.model}"${hit.group ? ` group="${hit.group}"` : ''}/>`
+          };
+        }
+      }
+      return { ok: false, status: 404, text: async () => '' };
+    }
+  });
+
+  const streamed = [];
+  const found = await ctrl.scanSubnetForBluOS({
+    prefixes: ['192.168.1.', '192.168.0.'],
+    findAll: true,
+    autoSave: false,
+    batchSize: 32,
+    onPlayerFound: (p) => streamed.push(p.name)
+  });
+
+  assert.equal(found.length, 2);
+  assert.deepEqual(found.map((p) => p.name), ['Living Room', 'Studio']);
+  assert.deepEqual(streamed, ['Living Room', 'Studio']);
+  assert.equal(found[0].group, 'Living + Kitchen');
+  assert.equal(scannedPrefixes.has('192.168.1.'), true);
+  assert.equal(scannedPrefixes.has('192.168.0.'), false, 'Must stop before fallback subnet once >=1 player found');
+
+  // 3. Cancellation via AbortSignal stops remaining batches and returns null
+  const abortCtrl = new AbortController();
+  const cancelRes = await ctrl.scanSubnetForBluOS({
+    prefixes: ['192.168.1.'],
+    findAll: true,
+    autoSave: false,
+    batchSize: 25,
+    signal: abortCtrl.signal,
+    onPlayerFound: () => abortCtrl.abort()
+  });
+  assert.equal(cancelRes, null);
+
+  // 4. Multi-room MockBluOSServer + probeKnownPlayers
+  const mock = new MockBluOSServer({ longPollHoldMs: 100 });
+  const demoPlayers = mock.getDemoPlayers();
+  assert.equal(demoPlayers.length, 3);
+  assert.deepEqual(demoPlayers.map((p) => p.host), ['mock-bluos', 'mock-bluos-studio', 'mock-bluos-study']);
+
+  const demoCtrl = new BluOSController({
+    mockServer: mock,
+    getSettings: () => ({ bluos: { port: 11000 }, demo: { enabled: true, activeHost: 'mock-bluos-studio' } })
+  });
+  assert.equal(demoCtrl._resolveEndpointTarget().host, 'mock-bluos-studio');
+
+  const probed = await demoCtrl.probeKnownPlayers(demoPlayers);
+  assert.equal(probed.length, 3);
+  assert.equal(probed[0].online, true);
+  assert.equal(probed[0].state, 'play');
+  assert.equal(probed[0].title, 'Glass Harbor');
+  assert.equal(probed[1].online, true);
+  assert.equal(probed[1].state, 'play');
+  assert.equal(probed[1].title, 'Cinder Waltz');
+  assert.equal(probed[2].online, true);
+  assert.equal(probed[2].state, 'pause');
+  assert.equal(probed[2].title, 'Prelude in Pale Amber');
+
+  // Offline player degrades cleanly
+  const offlineCtrl = new BluOSController({
+    getSettings: () => ({ bluos: { port: 11000 }, demo: { enabled: false } }),
+    fetchFn: async () => { throw new Error('EHOSTUNREACH'); }
+  });
+  const offlineProbed = await offlineCtrl.probeKnownPlayers([{ ip: '192.168.1.99', port: 11000, name: 'Garage' }]);
+  assert.equal(offlineProbed[0].online, false);
+  assert.equal(offlineProbed[0].state, 'offline');
+});

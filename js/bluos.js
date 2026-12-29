@@ -210,8 +210,53 @@
     return null;
   }
 
+  function parseSyncStatusSlaves(xml, doc) {
+    var slaves = [];
+    var seen = Object.create(null);
+    function pushSlave(rawIp, rawPort) {
+      var ip = typeof rawIp === 'string' ? rawIp.trim() : '';
+      if (!ip) {
+        return;
+      }
+      var portNum = Number(rawPort);
+      var port = (Number.isInteger(portNum) && portNum >= 1 && portNum <= 65535) ? portNum : 11000;
+      var key = ip.toLowerCase() + ':' + port;
+      if (seen[key]) {
+        return;
+      }
+      seen[key] = true;
+      slaves.push({ ip: ip, port: port });
+    }
+
+    if (doc) {
+      var slaveEls = doc.getElementsByTagName('slave');
+      for (var i = 0; i < slaveEls.length; i += 1) {
+        var el = slaveEls[i];
+        var ipAttr = el.getAttribute ? (el.getAttribute('id') || el.getAttribute('ip') || '') : '';
+        var portAttr = el.getAttribute ? el.getAttribute('port') : '';
+        pushSlave(ipAttr, portAttr);
+      }
+      return slaves;
+    }
+
+    var slaveRe = /<slave\b([^>]*?)\/?\s*>/gi;
+    var match;
+    while ((match = slaveRe.exec(xml)) !== null) {
+      var attrSource = match[1] || '';
+      var attrs = {};
+      var attrRe = /([a-zA-Z_:][\w:.-]*)\s*=\s*(?:"([^"]*)"|'([^']*)')/g;
+      var attrMatch;
+      while ((attrMatch = attrRe.exec(attrSource)) !== null) {
+        attrs[attrMatch[1]] = decodeXmlEntities(attrMatch[2] !== undefined ? attrMatch[2] : attrMatch[3]);
+      }
+      pushSlave(attrs.id || attrs.ip || '', attrs.port);
+    }
+    return slaves;
+  }
+
   function parseSyncStatusXml(xml) {
-    var attrs = parseXmlAttributes(xml, 'SyncStatus');
+    var doc = tryDomParse(xml);
+    var attrs = parseXmlAttributes(xml, 'SyncStatus', doc);
     if (!attrs) {
       return null;
     }
@@ -234,6 +279,7 @@
       mute: attrs.mute === '1' || attrs.mute === 'true',
       group: attrs.group || '',
       master: attrs.master || '',
+      slaves: parseSyncStatusSlaves(xml, doc),
       schemaVersion: Number.isFinite(schema) ? schema : null
     };
   }
@@ -647,6 +693,14 @@
     }
   };
 
+  BluOSController.prototype.getDemoPlayers = function () {
+    var mock = this.getMockServer();
+    if (mock && typeof mock.getDemoPlayers === 'function') {
+      return mock.getDemoPlayers();
+    }
+    return [];
+  };
+
   BluOSController.prototype._resolveEndpointTarget = function (settings) {
     var s = settings || this._safeGetSettings();
     var bluos = s.bluos || {};
@@ -655,9 +709,10 @@
 
     if (demoEnabled) {
       var mockHost = (root.BluOSTV && root.BluOSTV.MockBluOS && root.BluOSTV.MockBluOS.MockBluOSServer.MOCK_HOST) || 'mock-bluos';
+      var activeDemoHost = (s.demo && typeof s.demo.activeHost === 'string') ? s.demo.activeHost.trim() : '';
       return {
         demo: true,
-        host: mockHost,
+        host: activeDemoHost || mockHost,
         port: 11000
       };
     }
@@ -921,7 +976,11 @@
         mac: sync.mac,
         name: sync.name,
         model: sync.model,
+        modelName: sync.modelName,
         brand: sync.brand,
+        group: sync.group,
+        master: sync.master,
+        slaves: Array.isArray(sync.slaves) ? sync.slaves : [],
         volume: sync.volume,
         mute: sync.mute,
         etag: sync.etag
@@ -1112,10 +1171,100 @@
     return candidates;
   };
 
+  BluOSController.prototype.probeKnownPlayers = async function (players, options) {
+    var opts = options || {};
+    var list = Array.isArray(players) ? players : [];
+    var timeoutMs = typeof opts.timeoutMs === 'number' && opts.timeoutMs > 0 ? opts.timeoutMs : 1200;
+    var signal = opts.signal || null;
+    var settings = this._safeGetSettings();
+    var self = this;
+
+    return Promise.all(
+      list.map(async function (player) {
+        var host = (player && (player.host || player.ip)) ? String(player.host || player.ip).trim() : '';
+        var port = (player && Number(player.port)) || 11000;
+        var base = {
+          ip: (player && player.ip) ? String(player.ip).trim() : host,
+          host: host,
+          port: port,
+          mac: (player && player.mac) ? String(player.mac).trim() : '',
+          name: (player && player.name) ? String(player.name).trim() : (host || 'BluOS Player'),
+          model: (player && (player.model || player.modelName)) ? String(player.model || player.modelName).trim() : '',
+          brand: (player && player.brand) ? String(player.brand).trim() : '',
+          isActive: Boolean(player && player.isActive),
+          online: false,
+          state: 'offline',
+          title: '',
+          artist: '',
+          album: '',
+          group: '',
+          master: '',
+          volume: null,
+          mute: false
+        };
+        if (!host) {
+          return base;
+        }
+
+        try {
+          var syncUrl = 'http://' + host + ':' + port + '/SyncStatus';
+          var statusUrl = 'http://' + host + ':' + port + '/Status';
+          var results = await Promise.all([
+            self._fetchWithTimeout(syncUrl, timeoutMs, signal, settings),
+            self._fetchWithTimeout(statusUrl, timeoutMs, signal, settings).catch(function () { return null; })
+          ]);
+          var syncRes = results[0];
+          var statusRes = results[1];
+          if (!syncRes || !syncRes.ok) {
+            return base;
+          }
+          var syncXml = typeof syncRes.text === 'function' ? await syncRes.text() : '';
+          var sync = parseSyncStatusXml(syncXml);
+          if (!sync) {
+            return base;
+          }
+          base.online = true;
+          base.state = 'idle';
+          base.mac = sync.mac || base.mac;
+          base.name = sync.name || base.name;
+          base.model = sync.model || sync.modelName || base.model;
+          base.brand = sync.brand || base.brand;
+          base.group = sync.group || '';
+          base.master = sync.master || '';
+          base.volume = sync.volume;
+          base.mute = Boolean(sync.mute);
+
+          if (statusRes && statusRes.ok) {
+            var statusXml = typeof statusRes.text === 'function' ? await statusRes.text() : '';
+            var st = parseStatusXml(statusXml);
+            if (st) {
+              base.state = st.state || 'idle';
+              base.title = st.title || '';
+              base.artist = st.artist || '';
+              base.album = st.album || '';
+              base.group = st.group || base.group;
+              if (typeof st.volume === 'number') {
+                base.volume = st.volume;
+              }
+              if (typeof st.mute === 'boolean') {
+                base.mute = st.mute;
+              }
+            }
+          }
+          return base;
+        } catch (_err) {
+          return base;
+        }
+      })
+    );
+  };
+
   BluOSController.prototype.scanSubnetForBluOS = function (options) {
     var opts = options || {};
     var settings = this._safeGetSettings();
     var port = Number(opts.port) || (settings.bluos && Number(settings.bluos.port)) || 11000;
+    var findAll = Boolean(opts.findAll);
+    var autoSave = opts.autoSave !== undefined ? Boolean(opts.autoSave) : !findAll;
     var expectedMac = typeof opts.expectedMac === 'string' ? opts.expectedMac.trim().toLowerCase() : '';
     var expectedName = typeof opts.expectedName === 'string' ? opts.expectedName.trim().toLowerCase() : '';
     var explicitPrefixes = Array.isArray(opts.prefixes) && opts.prefixes.length > 0
@@ -1124,9 +1273,17 @@
     var batchSize = typeof opts.batchSize === 'number' && opts.batchSize > 0 ? Math.floor(opts.batchSize) : 24;
     var timeoutMs = typeof opts.timeoutMs === 'number' && opts.timeoutMs > 0 ? opts.timeoutMs : 1500;
     var onProgress = typeof opts.onProgress === 'function' ? opts.onProgress : null;
+    var onPlayerFound = typeof opts.onPlayerFound === 'function' ? opts.onPlayerFound : null;
     var signal = opts.signal || (this._loopController ? this._loopController.signal : null);
 
-    var scanKey = [port, expectedMac, expectedName, explicitPrefixes ? explicitPrefixes.join(',') : 'auto'].join('|');
+    var scanKey = [
+      port,
+      findAll ? 'all' : 'one',
+      autoSave ? 'save' : 'nosave',
+      expectedMac,
+      expectedName,
+      explicitPrefixes ? explicitPrefixes.join(',') : 'auto'
+    ].join('|');
     if (this._activeScan && this._activeScan.key === scanKey) {
       if (onProgress) {
         this._activeScan.listeners.push(onProgress);
@@ -1138,12 +1295,24 @@
           }
         }
       }
+      if (onPlayerFound) {
+        this._activeScan.playerFoundListeners.push(onPlayerFound);
+        for (var fp = 0; fp < this._activeScan.foundPlayers.length; fp += 1) {
+          try {
+            onPlayerFound(this._activeScan.foundPlayers[fp], this._activeScan.foundPlayers.slice(0, fp + 1));
+          } catch (_errReplayPlayer) {
+            // Ignore player found listener error
+          }
+        }
+      }
       return this._activeScan.promise;
     }
 
     var entry = {
       key: scanKey,
       listeners: onProgress ? [onProgress] : [],
+      playerFoundListeners: onPlayerFound ? [onPlayerFound] : [],
+      foundPlayers: [],
       lastProgress: null,
       promise: null
     };
@@ -1156,6 +1325,17 @@
           entry.listeners[i](progress);
         } catch (_err) {
           // Ignore progress listener error
+        }
+      }
+    };
+
+    var emitPlayerFound = function (player, allSoFar) {
+      entry.foundPlayers = allSoFar.slice();
+      for (var i = 0; i < entry.playerFoundListeners.length; i += 1) {
+        try {
+          entry.playerFoundListeners[i](player, allSoFar.slice());
+        } catch (_err) {
+          // Ignore listener error
         }
       }
     };
@@ -1173,7 +1353,12 @@
         batchSize,
         timeoutMs,
         signal,
-        emitProgress
+        emitProgress,
+        {
+          findAll: findAll,
+          autoSave: autoSave,
+          onPlayerFound: emitPlayerFound
+        }
       );
     }).then(
       function (result) {
@@ -1194,6 +1379,18 @@
     return entry.promise;
   };
 
+  BluOSController.prototype._upsertRoster = function (players) {
+    var Config = root.BluOSTV && root.BluOSTV.Config;
+    var settings = this._safeGetSettings();
+    var existing = (settings.bluos && Array.isArray(settings.bluos.knownPlayers))
+      ? settings.bluos.knownPlayers
+      : [];
+    if (Config && typeof Config.upsertKnownPlayers === 'function') {
+      return Config.upsertKnownPlayers(existing, players);
+    }
+    return players.slice();
+  };
+
   BluOSController.prototype._runSubnetScan = async function (
     prefixes,
     port,
@@ -1202,92 +1399,141 @@
     batchSize,
     timeoutMs,
     signal,
-    onProgress
+    onProgress,
+    scanOpts
   ) {
-    var candidateIps = [];
-    for (var p = 0; p < prefixes.length; p += 1) {
-      var prefix = prefixes[p];
-      for (var hostOctet = 1; hostOctet <= 254; hostOctet += 1) {
-        candidateIps.push(prefix + hostOctet);
-      }
-    }
+    var opts = scanOpts || {};
+    var findAll = Boolean(opts.findAll);
+    var autoSave = opts.autoSave !== undefined ? Boolean(opts.autoSave) : !findAll;
+    var onPlayerFound = typeof opts.onPlayerFound === 'function' ? opts.onPlayerFound : null;
 
-    var totalHosts = candidateIps.length;
+    var totalHosts = prefixes.length * 254;
     var scannedHosts = 0;
     var nameFallback = null;
+    var foundPlayers = [];
+    var seenKeys = Object.create(null);
     var self = this;
 
-    for (var start = 0; start < candidateIps.length; start += batchSize) {
-      if (this._stopped || (signal && signal.aborted)) {
-        return null;
+    for (var p = 0; p < prefixes.length; p += 1) {
+      var prefix = prefixes[p];
+      var subnetIps = [];
+      for (var hostOctet = 1; hostOctet <= 254; hostOctet += 1) {
+        subnetIps.push(prefix + hostOctet);
       }
 
-      var batch = candidateIps.slice(start, start + batchSize);
-      var results = await Promise.all(
-        batch.map(function (ip) {
-          return self.verifyPlayer(ip, port, timeoutMs, signal);
-        })
-      );
-      if (this._stopped || (signal && signal.aborted)) {
-        return null;
-      }
+      var foundInThisSubnet = false;
 
-      scannedHosts += batch.length;
-      var matched = null;
+      for (var start = 0; start < subnetIps.length; start += batchSize) {
+        if (this._stopped || (signal && signal.aborted)) {
+          return null;
+        }
 
-      for (var r = 0; r < results.length; r += 1) {
-        var player = results[r];
-        if (!player) {
-          continue;
+        var batch = subnetIps.slice(start, start + batchSize);
+        var results = await Promise.all(
+          batch.map(function (ip) {
+            return self.verifyPlayer(ip, port, timeoutMs, signal);
+          })
+        );
+        if (this._stopped || (signal && signal.aborted)) {
+          return null;
         }
-        if (!expectedMac && !expectedName) {
-          matched = player;
-          break;
-        }
-        if (expectedMac && player.mac.trim().toLowerCase() === expectedMac) {
-          matched = player;
-          break;
-        }
-        if (expectedName && player.name.trim().toLowerCase() === expectedName) {
-          if (!expectedMac) {
+
+        scannedHosts += batch.length;
+        var matched = null;
+
+        for (var r = 0; r < results.length; r += 1) {
+          var player = results[r];
+          if (!player) {
+            continue;
+          }
+
+          if (findAll) {
+            var pKey = player.mac
+              ? ('mac:' + player.mac.trim().toLowerCase())
+              : ('addr:' + player.ip.trim().toLowerCase() + ':' + (player.port || port));
+            if (!seenKeys[pKey]) {
+              seenKeys[pKey] = true;
+              foundPlayers.push(player);
+              foundInThisSubnet = true;
+              if (onPlayerFound) {
+                onPlayerFound(player, foundPlayers.slice());
+              }
+            }
+            continue;
+          }
+
+          if (!expectedMac && !expectedName) {
             matched = player;
             break;
           }
-          if (!nameFallback) {
-            nameFallback = player;
+          if (expectedMac && player.mac.trim().toLowerCase() === expectedMac) {
+            matched = player;
+            break;
           }
+          if (expectedName && player.name.trim().toLowerCase() === expectedName) {
+            if (!expectedMac) {
+              matched = player;
+              break;
+            }
+            if (!nameFallback) {
+              nameFallback = player;
+            }
+          }
+        }
+
+        if (onProgress) {
+          var reportedTotal = (findAll && foundInThisSubnet) ? ((p + 1) * 254) : totalHosts;
+          onProgress({
+            scannedHosts: scannedHosts,
+            totalHosts: reportedTotal,
+            currentSubnet: prefix,
+            found: findAll ? (foundPlayers[0] || null) : matched,
+            foundPlayers: findAll ? foundPlayers.slice() : (matched ? [matched] : [])
+          });
+        }
+
+        if (!findAll && matched) {
+          if (autoSave) {
+            this._saveSettings({
+              bluos: {
+                ip: matched.ip,
+                mac: matched.mac,
+                playerName: matched.name,
+                knownPlayers: this._upsertRoster([matched])
+              }
+            });
+          }
+          return matched;
         }
       }
 
-      if (onProgress) {
-        onProgress({
-          scannedHosts: scannedHosts,
-          totalHosts: totalHosts,
-          currentSubnet: batch.length > 0 ? (extractIpv4Prefix(batch[0]) || '') : '',
-          found: matched
-        });
-      }
-
-      if (matched) {
-        this._saveSettings({
-          bluos: {
-            ip: matched.ip,
-            mac: matched.mac,
-            playerName: matched.name
-          }
-        });
-        return matched;
+      if (findAll && foundInThisSubnet) {
+        break;
       }
     }
 
+    if (findAll) {
+      if (autoSave && foundPlayers.length > 0) {
+        this._saveSettings({
+          bluos: {
+            knownPlayers: this._upsertRoster(foundPlayers)
+          }
+        });
+      }
+      return foundPlayers;
+    }
+
     if (nameFallback) {
-      this._saveSettings({
-        bluos: {
-          ip: nameFallback.ip,
-          mac: nameFallback.mac,
-          playerName: nameFallback.name
-        }
-      });
+      if (autoSave) {
+        this._saveSettings({
+          bluos: {
+            ip: nameFallback.ip,
+            mac: nameFallback.mac,
+            playerName: nameFallback.name,
+            knownPlayers: this._upsertRoster([nameFallback])
+          }
+        });
+      }
       return nameFallback;
     }
 
@@ -1417,13 +1663,43 @@
           throw new Error('Invalid SyncStatus XML');
         }
 
-        if (!target.demo && ((sync.mac && bluos.mac !== sync.mac) || (sync.name && bluos.playerName !== sync.name))) {
-          this._saveSettings({
-            bluos: {
-              mac: sync.mac || bluos.mac || '',
-              playerName: sync.name || bluos.playerName || ''
+        if (!target.demo) {
+          var existingKnown = Array.isArray(bluos.knownPlayers) ? bluos.knownPlayers : [];
+          var currentKnownEntry = {
+            mac: sync.mac || bluos.mac || '',
+            ip: target.host,
+            port: target.port,
+            name: sync.name || bluos.playerName || '',
+            model: sync.model || sync.modelName || '',
+            brand: sync.brand || ''
+          };
+          var hasMatchingKnown = false;
+          for (var ki = 0; ki < existingKnown.length; ki += 1) {
+            var kp = existingKnown[ki];
+            if (kp &&
+                ((currentKnownEntry.mac && kp.mac && kp.mac.toLowerCase() === currentKnownEntry.mac.toLowerCase()) ||
+                 (!currentKnownEntry.mac && kp.ip === currentKnownEntry.ip && kp.port === currentKnownEntry.port))) {
+              if (kp.ip === currentKnownEntry.ip &&
+                  kp.name === currentKnownEntry.name &&
+                  kp.model === currentKnownEntry.model) {
+                hasMatchingKnown = true;
+              }
+              break;
             }
-          });
+          }
+          var identityChanged = Boolean(
+            (sync.mac && bluos.mac !== sync.mac) ||
+            (sync.name && bluos.playerName !== sync.name)
+          );
+          if (identityChanged || !hasMatchingKnown) {
+            this._saveSettings({
+              bluos: {
+                mac: sync.mac || bluos.mac || '',
+                playerName: sync.name || bluos.playerName || '',
+                knownPlayers: this._upsertRoster([currentKnownEntry])
+              }
+            });
+          }
         }
 
         var statusUrl = 'http://' + target.host + ':' + target.port + '/Status';

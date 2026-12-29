@@ -460,3 +460,39 @@ test('WebOSRenewal: handles blank token, opaque response, LG fail JSON, timeout,
   await scheduler.triggerNow();
   assert.equal(statuses.length, 1);
 });
+
+test('Config.upsertKnownPlayers deduplicates by MAC, updates DHCP IP in place, caps at 16, and persists demo.activeHost', () => {
+  const storage = createMemoryStorage();
+  const initial = Config.loadSettings(storage);
+  assert.deepEqual(initial.bluos.knownPlayers, []);
+  assert.equal(initial.demo.activeHost, '');
+
+  const merged = Config.upsertKnownPlayers(
+    [{ mac: 'AA:BB:CC:DD:EE:01', ip: '192.168.1.50', port: 11000, name: 'Living Room', model: 'NAD M10', lastSeenAt: 100 }],
+    [
+      { mac: 'aa:bb:cc:dd:ee:01', ip: '192.168.1.88', port: 11000, name: 'Living Room', model: 'NAD M10 V2', lastSeenAt: 200 },
+      { mac: 'AA:BB:CC:DD:EE:02', ip: '192.168.1.51', port: 11000, name: 'Studio', model: 'NODE', lastSeenAt: 200 },
+      { ip: '192.168.1.52', port: 11000, name: 'Kitchen' },
+      { ip: '', mac: '' }
+    ]
+  );
+  assert.equal(merged.length, 3);
+  assert.equal(merged[0].ip, '192.168.1.88');
+  assert.equal(merged[0].model, 'NAD M10 V2');
+  assert.equal(merged[0].lastSeenAt, 200);
+  assert.equal(merged[1].name, 'Studio');
+  assert.equal(merged[2].name, 'Kitchen');
+
+  // Cap at MAX_KNOWN_PLAYERS (16)
+  const many = Array.from({ length: 20 }, (_, i) => ({
+    mac: `00:11:22:33:44:${String(i).padStart(2, '0')}`,
+    ip: `192.168.1.${10 + i}`,
+    name: `Zone ${i}`
+  }));
+  assert.equal(Config.upsertKnownPlayers([], many).length, Config.MAX_KNOWN_PLAYERS);
+
+  const saved = Config.saveSettings({ bluos: { knownPlayers: merged }, demo: { enabled: true, activeHost: ' mock-bluos-studio ' } }, storage);
+  assert.equal(saved.bluos.knownPlayers.length, 3);
+  assert.equal(saved.demo.activeHost, 'mock-bluos-studio');
+  assert.equal(Config.loadSettings(storage).demo.activeHost, 'mock-bluos-studio');
+});

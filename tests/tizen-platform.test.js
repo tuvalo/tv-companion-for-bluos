@@ -759,3 +759,52 @@ test('DemoBootstrap.initWebDemo skips is-web-demo class on Tizen while still ena
   assert.equal(webClasses.has('is-web-demo'), true);
   assert.equal(Config.loadSettings(webLocal).demo.enabled, true);
 });
+
+test('TizenNav scopes D-pad focus inside open player-switcher-popover and delegates Back to close it', () => {
+  const doc = {
+    body: null,
+    activeElement: null,
+    getElementById: (id) => byIdMap.get(id) || null,
+    querySelector: () => null,
+    querySelectorAll: () => [row1, row2, outsideBtn],
+    createElement: (tag) => makeFakeElement(tag, '')
+  };
+  const row1 = makeFakeElement('button', 'ps-1', { left: 40, top: 80, right: 260, bottom: 128, width: 220, height: 48 }, { doc });
+  const row2 = makeFakeElement('button', 'ps-2', { left: 40, top: 136, right: 260, bottom: 184, width: 220, height: 48 }, { doc });
+  const outsideBtn = makeFakeElement('button', 'btn-settings', { left: 1600, top: 20, right: 1648, bottom: 68, width: 48, height: 48 }, { doc });
+  const popover = makeFakeElement('div', 'player-switcher-popover', { left: 32, top: 72, right: 272, bottom: 212, width: 240, height: 140 }, { doc });
+  popover.appendChild(row1);
+  popover.appendChild(row2);
+  popover.querySelectorAll = () => [row1, row2];
+  const body = makeFakeElement('body', '', { left: 0, top: 0, right: 1920, bottom: 1080, width: 1920, height: 1080 }, { doc });
+  body.appendChild(popover);
+  body.appendChild(outsideBtn);
+  doc.body = body;
+  doc.activeElement = row1;
+  const byIdMap = new Map([
+    ['player-switcher-popover', popover],
+    ['btn-settings', outsideBtn],
+    ['ps-1', row1],
+    ['ps-2', row2]
+  ]);
+
+  const nav = new TizenNav.TizenNavController({
+    enabled: true,
+    document: doc,
+    window: { getComputedStyle: () => ({ display: 'block', visibility: 'visible', opacity: '1' }) },
+    isPlayerSwitcherOpen: () => true
+  });
+
+  nav.enterFocusMode();
+  assert.equal(doc.activeElement, row1);
+
+  // ArrowDown moves to row2; ArrowRight must NOT escape to outsideBtn
+  nav.handleKeyDown(makeKeyEvent('ArrowDown', 40));
+  assert.equal(doc.activeElement, row2);
+  nav.handleKeyDown(makeKeyEvent('ArrowRight', 39));
+  assert.equal(doc.activeElement, row2);
+
+  // Back returns false so AppController closes the popover
+  assert.equal(nav.handleKeyDown(makeKeyEvent('', 10009)), false);
+  nav.destroy();
+});

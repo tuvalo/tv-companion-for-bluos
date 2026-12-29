@@ -329,6 +329,7 @@
     this._isShowcaseLocked = typeof opts.isShowcaseLocked === 'function' ? opts.isShowcaseLocked : null;
     this._isExploring = typeof opts.isExploring === 'function' ? opts.isExploring : null;
     this._isSignalPathOpen = typeof opts.isSignalPathOpen === 'function' ? opts.isSignalPathOpen : null;
+    this._isPlayerSwitcherOpen = typeof opts.isPlayerSwitcherOpen === 'function' ? opts.isPlayerSwitcherOpen : null;
     this._onConfirmExit = typeof opts.onConfirmExit === 'function' ? opts.onConfirmExit : null;
     this._idleClearMs = typeof opts.idleClearMs === 'number' && opts.idleClearMs > 0
       ? opts.idleClearMs
@@ -576,6 +577,19 @@
       }
     }
 
+    // 2b. Player Switcher popover
+    if (this._isPlayerSwitcherOpen && this._isPlayerSwitcherOpen()) {
+      var switcherPopover = this._getElById('player-switcher-popover');
+      var switcherItems = switcherPopover ? getFocusableElements(switcherPopover, this._win) : [];
+      if (switcherItems.length > 0) {
+        return switcherItems[0];
+      }
+      var connPill = this._getElById('connection-pill');
+      if (connPill && !connPill.hidden) {
+        return connPill;
+      }
+    }
+
     // 3. Pure Showcase locked
     if (this._isShowcaseLocked && this._isShowcaseLocked()) {
       var showcaseBtn = this._getElById('btn-showcase-toggle');
@@ -787,6 +801,21 @@
     // 4. Main Stage — Focus Mode (active after OK)
     this._resetIdleTimer();
 
+    if (this._isPlayerSwitcherOpen && this._isPlayerSwitcherOpen()) {
+      if (dir) {
+        event.preventDefault();
+        var activeSwitcher = this._getElById('player-switcher-popover');
+        if (activeSwitcher) {
+          this._moveFocusInScope(activeSwitcher, dir);
+        }
+        return true;
+      }
+      if (isBackEvent(event)) {
+        // Delegate closing popover back to AppController
+        return false;
+      }
+    }
+
     if (dir) {
       event.preventDefault();
       this._moveFocusInScope(this._doc && this._doc.body, dir);
@@ -808,6 +837,14 @@
       if (active && active !== (this._doc && this._doc.body) && typeof active.click === 'function') {
         event.preventDefault();
         active.click();
+        if (active.id === 'connection-pill' && this._isPlayerSwitcherOpen && this._isPlayerSwitcherOpen()) {
+          var openedPopover = this._getElById('player-switcher-popover');
+          var openedItems = openedPopover ? getFocusableElements(openedPopover, this._win) : [];
+          if (openedItems.length > 0) {
+            safeFocus(openedItems[0]);
+            this._lastFocusedEl = openedItems[0];
+          }
+        }
         return true;
       }
       return true;

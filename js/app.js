@@ -204,6 +204,7 @@
       lastActivityAt: Date.now(),
       settingsOpenSinceAt: 0,
       signalPathOpenedAt: 0,
+      playerSwitcherOpenedAt: 0,
       lastPointerX: null,
       lastPointerY: null,
       lastWheelSwitchAt: 0,
@@ -342,19 +343,13 @@
         enabled: true,
         isShowcaseLocked: function () { return Boolean(self.state.userLockedShowcase); },
         isExploring: function () { return Boolean(self.state.exploreTrail && self.state.exploreTrail.length > 0); },
-        isSignalPathOpen: function () { return Boolean(UI && typeof UI.isSignalPathOpen === 'function' && UI.isSignalPathOpen()); }
+        isSignalPathOpen: function () { return Boolean(UI && typeof UI.isSignalPathOpen === 'function' && UI.isSignalPathOpen()); },
+        isPlayerSwitcherOpen: function () { return Boolean(UI && typeof UI.isPlayerSwitcherOpen === 'function' && UI.isPlayerSwitcherOpen()); }
       });
     }
 
     this._bindGlobalInput();
     this._startHousekeepingLoop();
-
-    if (this.bluosController) {
-      this._scheduleBootRevealTimeout();
-      this.bluosController.startPolling();
-    } else {
-      this._finishAppBootReveal();
-    }
 
     var isWebDemo = Boolean(
       typeof document !== 'undefined' &&
@@ -362,13 +357,22 @@
       document.body.classList &&
       document.body.classList.contains('is-web-demo')
     );
-    if (
+    var willOpenOnboarding = Boolean(
       Config &&
       typeof Config.shouldShowFirstRunOnboarding === 'function' &&
       Config.shouldShowFirstRunOnboarding(this.state.settings, { isWebDemo: isWebDemo }) &&
       UI &&
       typeof UI.openOnboardingWizard === 'function'
-    ) {
+    );
+
+    if (this.bluosController && !willOpenOnboarding) {
+      this._scheduleBootRevealTimeout();
+      this.bluosController.startPolling();
+    } else {
+      this._finishAppBootReveal();
+    }
+
+    if (willOpenOnboarding) {
       UI.openOnboardingWizard({ autoScan: true });
     }
   };
@@ -397,6 +401,9 @@
           root.BluOSTV.DebugLogger.logEvent('bluos', 'connection_state', connState);
         }
         if (UI) {
+          if (typeof UI.updateConnectionPillSwitcherState === 'function') {
+            UI.updateConnectionPillSwitcherState(self.getKnownPlayersList().length);
+          }
           UI.renderConnectionState(connState);
           if (connState && connState.state === 'connected' && typeof UI.notifyOnboardingPlayerFound === 'function') {
             UI.notifyOnboardingPlayerFound({
@@ -475,6 +482,38 @@
       },
       onSignalPathToggled: function (isOpen) {
         self.state.signalPathOpenedAt = isOpen ? Date.now() : 0;
+      },
+      onPlayerSwitcherToggled: function (isOpen) {
+        self.state.playerSwitcherOpenedAt = isOpen ? Date.now() : 0;
+      },
+      getKnownPlayers: function () {
+        return self.getKnownPlayersList();
+      },
+      onProbePlayers: function (players) {
+        if (!self.bluosController || typeof self.bluosController.probeKnownPlayers !== 'function') {
+          return Promise.resolve(players || []);
+        }
+        return self.bluosController.probeKnownPlayers(players || []);
+      },
+      onSelectPlayer: function (player) {
+        return self.switchActivePlayer(player);
+      },
+      onPlayersDiscovered: function (players) {
+        var list = Array.isArray(players) ? players : [];
+        if (list.length === 0 || !Config) {
+          return self.state.settings;
+        }
+        var existingKnown = (self.state.settings && self.state.settings.bluos && Array.isArray(self.state.settings.bluos.knownPlayers))
+          ? self.state.settings.bluos.knownPlayers
+          : [];
+        var merged = typeof Config.upsertKnownPlayers === 'function'
+          ? Config.upsertKnownPlayers(existingKnown, list)
+          : list;
+        var next = self._persistSettingsPatch({ bluos: { knownPlayers: merged } });
+        if (root.BluOSTV.UI && typeof root.BluOSTV.UI.updateConnectionPillSwitcherState === 'function') {
+          root.BluOSTV.UI.updateConnectionPillSwitcherState(self.getKnownPlayersList().length);
+        }
+        return next;
       },
       onPlayPause: function () {
         if (self.bluosController) {
@@ -561,6 +600,9 @@
       },
       onOnboardingClosed: function () {
         self._markActivity();
+        if (self.bluosController && !self.bluosController._running) {
+          self.bluosController.startPolling();
+        }
         if (self.state.currentTrackKey && self.state.lastStatus) {
           self._onTrackChanged(self.state.currentTrackKey, self.state.lastStatus);
         }
@@ -605,6 +647,9 @@
     });
 
     UI.renderConnectionState(this.state.connectionState);
+    if (typeof UI.updateConnectionPillSwitcherState === 'function') {
+      UI.updateConnectionPillSwitcherState(this.getKnownPlayersList().length);
+    }
     UI.renderNowPlaying(null, null, this.state.settings);
     this._syncAlbumSessionUI();
     this._updateEffectiveMode();
@@ -648,12 +693,129 @@
     return this.state.settings;
   };
 
+  AppController.prototype.getKnownPlayersList = function () {
+    var s = this.state.settings || {};
+    var demoEnabled = Boolean(s.demo && s.demo.enabled);
+    if (demoEnabled) {
+      var demoPlayers = [];
+      if (this.bluosController && typeof this.bluosController.getDemoPlayers === 'function') {
+        demoPlayers = this.bluosController.getDemoPlayers();
+      } else if (root.BluOSTV && root.BluOSTV.MockBluOS && Array.isArray(root.BluOSTV.MockBluOS.MOCK_PLAYERS)) {
+        demoPlayers = root.BluOSTV.MockBluOS.MOCK_PLAYERS.map(function (p) {
+          return {
+            ip: p.host,
+            host: p.host,
+            port: 11000,
+            mac: p.mac,
+            name: p.name,
+            model: p.model,
+            brand: p.brand
+          };
+        });
+      }
+      var activeDemoHost = (s.demo && typeof s.demo.activeHost === 'string' && s.demo.activeHost.trim())
+        ? s.demo.activeHost.trim().toLowerCase()
+        : 'mock-bluos';
+      return demoPlayers.map(function (p) {
+        var host = String(p.host || p.ip || '').trim().toLowerCase();
+        return Object.assign({}, p, {
+          isActive: host === activeDemoHost
+        });
+      });
+    }
+
+    var bluos = s.bluos || {};
+    var Config = root.BluOSTV && root.BluOSTV.Config;
+    var baseKnown = Array.isArray(bluos.knownPlayers) ? bluos.knownPlayers : [];
+    var activeIp = typeof bluos.ip === 'string' ? bluos.ip.trim() : '';
+    var activePort = Number(bluos.port) || 11000;
+    var activeMac = typeof bluos.mac === 'string' ? bluos.mac.trim().toLowerCase() : '';
+    var activeName = typeof bluos.playerName === 'string' ? bluos.playerName.trim() : '';
+
+    var merged = baseKnown.slice();
+    if (activeIp && Config && typeof Config.upsertKnownPlayers === 'function') {
+      merged = Config.upsertKnownPlayers(merged, [{
+        mac: activeMac,
+        ip: activeIp,
+        port: activePort,
+        name: activeName
+      }]);
+    } else if (activeIp && merged.length === 0) {
+      merged = [{
+        mac: activeMac,
+        ip: activeIp,
+        port: activePort,
+        name: activeName || activeIp
+      }];
+    }
+
+    return merged.map(function (p) {
+      var pMac = p.mac ? String(p.mac).trim().toLowerCase() : '';
+      var pIp = p.ip ? String(p.ip).trim() : '';
+      var pPort = Number(p.port) || 11000;
+      var isActive = (activeMac && pMac && activeMac === pMac) ||
+        Boolean(!activeMac && activeIp && pIp === activeIp && pPort === activePort);
+      return Object.assign({}, p, {
+        host: p.host || pIp,
+        isActive: isActive
+      });
+    });
+  };
+
+  AppController.prototype.switchActivePlayer = function (player) {
+    if (!player || (!player.ip && !player.host)) {
+      return this.state.settings;
+    }
+    if (this.state.exploreTrail && this.state.exploreTrail.length > 0 && typeof this.exitExploreToLive === 'function') {
+      this.exitExploreToLive();
+    }
+    this.state.lastPlaylistQueue = null;
+
+    var s = this.state.settings || {};
+    if (s.demo && s.demo.enabled) {
+      var targetHost = String(player.host || player.ip).trim();
+      return this.applyUserSettings({
+        demo: {
+          enabled: true,
+          activeHost: targetHost
+        }
+      });
+    }
+
+    var Config = root.BluOSTV && root.BluOSTV.Config;
+    var existingKnown = (s.bluos && Array.isArray(s.bluos.knownPlayers)) ? s.bluos.knownPlayers : [];
+    var targetIp = String(player.ip || player.host).trim();
+    var targetPort = Number(player.port) || 11000;
+    var nextKnown = (Config && typeof Config.upsertKnownPlayers === 'function')
+      ? Config.upsertKnownPlayers(existingKnown, [{
+          mac: player.mac || '',
+          ip: targetIp,
+          port: targetPort,
+          name: player.name || '',
+          model: player.model || player.modelName || '',
+          brand: player.brand || ''
+        }])
+      : existingKnown;
+
+    return this.applyUserSettings({
+      bluos: {
+        ip: targetIp,
+        port: targetPort,
+        mac: player.mac || '',
+        playerName: player.name || '',
+        hostname: '',
+        knownPlayers: nextKnown
+      }
+    });
+  };
+
   AppController.prototype.applyUserSettings = function (patch) {
     var prev = this.state.settings || {};
     var prevBluos = prev.bluos || {};
     var prevApis = prev.apis || {};
     var prevUi = prev.ui || {};
     var prevDemo = Boolean(prev.demo && prev.demo.enabled);
+    var prevDemoHost = (prev.demo && typeof prev.demo.activeHost === 'string') ? prev.demo.activeHost.trim() : '';
     var prevToken = (prev.webos && prev.webos.lgDevSessionToken) || '';
     var Config = root.BluOSTV.Config;
     var normalizeViews = Config && typeof Config.normalizeEnabledViews === 'function'
@@ -665,6 +827,7 @@
     var nextBluos = next.bluos || {};
     var nextApis = next.apis || {};
     var nextDemo = Boolean(next.demo && next.demo.enabled);
+    var nextDemoHost = (next.demo && typeof next.demo.activeHost === 'string') ? next.demo.activeHost.trim() : '';
     var nextToken = (next.webos && next.webos.lgDevSessionToken) || '';
     var nextUi = next.ui || {};
     var nextEnabled = normalizeViews(nextUi.enabledViews);
@@ -679,12 +842,16 @@
     if (root.BluOSTV.UI && typeof root.BluOSTV.UI.applyTvSafeArea === 'function') {
       root.BluOSTV.UI.applyTvSafeArea(next);
     }
+    if (root.BluOSTV.UI && typeof root.BluOSTV.UI.updateConnectionPillSwitcherState === 'function') {
+      root.BluOSTV.UI.updateConnectionPillSwitcherState(this.getKnownPlayersList().length);
+    }
 
     var connectionChanged =
       prevBluos.ip !== nextBluos.ip ||
       prevBluos.port !== nextBluos.port ||
       prevBluos.hostname !== nextBluos.hostname ||
-      prevDemo !== nextDemo;
+      prevDemo !== nextDemo ||
+      prevDemoHost !== nextDemoHost;
 
     var apisChanged =
       prevApis.geminiApiKey !== nextApis.geminiApiKey ||
@@ -723,6 +890,7 @@
         this.scrobbler.reset('connection_changed');
       }
       this.state.lastStatus = null;
+      this.state.lastPlaylistQueue = null;
       this.state.currentTrackKey = '';
       this.state.trackFetchId += 1;
       this.state.currentMetadata = null;
@@ -3605,6 +3773,9 @@
       if (typeof root.BluOSTV.UI.closeSignalPathPopover === 'function') {
         root.BluOSTV.UI.closeSignalPathPopover();
       }
+      if (typeof root.BluOSTV.UI.closePlayerSwitcherPopover === 'function') {
+        root.BluOSTV.UI.closePlayerSwitcherPopover();
+      }
       root.BluOSTV.UI.setScreensaverActive(true, statusLabel, trackLabel);
       this._updateScreensaverDrift();
     }
@@ -3672,6 +3843,21 @@
       if (UI && typeof UI.isSignalPathOpen === 'function' && UI.isSignalPathOpen()) {
         event.preventDefault();
         UI.closeSignalPathPopover();
+        return;
+      }
+      if (UI && typeof UI.isPlayerSwitcherOpen === 'function' && UI.isPlayerSwitcherOpen()) {
+        event.preventDefault();
+        UI.closePlayerSwitcherPopover();
+        if (this.tizenNav && this.tizenNav.focusModeActive && typeof document !== 'undefined') {
+          var pillBackEl = document.getElementById('connection-pill');
+          if (pillBackEl && typeof pillBackEl.focus === 'function') {
+            try {
+              pillBackEl.focus({ preventScroll: true });
+            } catch (_errFocus) {
+              pillBackEl.focus();
+            }
+          }
+        }
         return;
       }
       if (this.state.exploreTrail && this.state.exploreTrail.length > 0) {
@@ -4206,6 +4392,14 @@
         this.state.signalPathOpenedAt > 0 &&
         (now - Math.max(this.state.signalPathOpenedAt, this.state.lastActivityAt || 0) >= signalPathTimeoutSec * 1000)) {
       UI.closeSignalPathPopover();
+    }
+    if (UI &&
+        typeof UI.isPlayerSwitcherOpen === 'function' &&
+        UI.isPlayerSwitcherOpen() &&
+        signalPathTimeoutSec > 0 &&
+        this.state.playerSwitcherOpenedAt > 0 &&
+        (now - Math.max(this.state.playerSwitcherOpenedAt, this.state.lastActivityAt || 0) >= signalPathTimeoutSec * 1000)) {
+      UI.closePlayerSwitcherPopover();
     }
 
     // 4c. Auto-return from Rabbit Hole Explore drawer after 3 minutes of inactivity

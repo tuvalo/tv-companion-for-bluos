@@ -866,3 +866,182 @@ test('Signal Path popover: builds honest BluOS telemetry nodes, renders DOM, and
     }
   });
 });
+
+test('Player Switcher popover: no scan button, handles 1-player & multi-player modes, mutual exclusion, and switchActivePlayer resets session', async () => {
+  const connPill = createMockElement('button', 'connection-pill');
+  const connChevron = createMockElement('span', 'connection-pill-chevron');
+  const switcherPopover = createMockElement('div', 'player-switcher-popover');
+  const switcherTitle = createMockElement('span', 'player-switcher-title');
+  const switcherList = createMockElement('ul', 'player-switcher-list');
+  const switcherFooter = createMockElement('div', 'player-switcher-footer');
+  const switcherSettingsBtn = createMockElement('button', 'btn-player-switcher-settings');
+  const signalPopover = createMockElement('div', 'signal-path-popover');
+  const audioFormatBadge = createMockElement('button', 'audio-format-badge');
+
+  const elements = {
+    'connection-pill': connPill,
+    'connection-pill-chevron': connChevron,
+    'player-switcher-popover': switcherPopover,
+    'player-switcher-title': switcherTitle,
+    'player-switcher-list': switcherList,
+    'player-switcher-footer': switcherFooter,
+    'btn-player-switcher-settings': switcherSettingsBtn,
+    'signal-path-popover': signalPopover,
+    'audio-format-badge': audioFormatBadge
+  };
+
+  let knownPlayers = [
+    { ip: '192.168.1.50', port: 11000, mac: 'AA:01', name: 'Living Room', isActive: true, online: true, state: 'play', artist: 'Suede', title: 'Trash' }
+  ];
+  let isDemo = false;
+  let selectedPlayer = null;
+  let settingsOpened = false;
+
+  await withMockDocument(elements, async () => {
+    const uiMgr = new UI.constructor();
+    uiMgr.init({
+      getSettings: () => ({ demo: { enabled: isDemo } }),
+      getKnownPlayers: () => knownPlayers,
+      onProbePlayers: async (list) => list.map((p) => Object.assign({}, p, { online: true, state: p.state || 'idle' })),
+      onSelectPlayer: (p) => { selectedPlayer = p; },
+      onSignalPathToggled: () => {}
+    });
+    uiMgr.openSettingsModal = () => { settingsOpened = true; };
+
+    // 1. Single player: chevron hidden, popover opens with title "BluOS Player" and no scan button
+    uiMgr.updateConnectionPillSwitcherState(1);
+    assert.equal(connChevron.hidden, true);
+    uiMgr.openPlayerSwitcherPopover();
+    await new Promise((r) => setTimeout(r, 10));
+    assert.equal(uiMgr.isPlayerSwitcherOpen(), true);
+    assert.equal(switcherTitle.textContent, 'BluOS Player');
+    assert.equal(switcherFooter.hidden, false);
+    assert.equal(switcherList.children.length, 1);
+    assert.equal(/scan\s*lan/i.test(switcherTitle.textContent), false);
+
+    // Clicking "Scan / Manage in Settings…" closes popover and opens Settings
+    switcherSettingsBtn.dispatchEvent({ type: 'click', target: switcherSettingsBtn });
+    assert.equal(uiMgr.isPlayerSwitcherOpen(), false);
+    assert.equal(settingsOpened, true);
+
+    // 2. Mutual exclusion with Signal Path popover
+    uiMgr.openSignalPathPopover();
+    assert.equal(uiMgr.isSignalPathOpen(), true);
+    uiMgr.openPlayerSwitcherPopover();
+    assert.equal(uiMgr.isPlayerSwitcherOpen(), true);
+    assert.equal(uiMgr.isSignalPathOpen(), false);
+
+    // 3. Multi-player Demo Mode hides Settings footer and shows chevron
+    isDemo = true;
+    knownPlayers = [
+      { ip: 'mock-bluos', host: 'mock-bluos', port: 11000, mac: '00:11', name: 'Living Room Streamer', isActive: true, state: 'play', title: 'Glass Harbor', artist: 'Kestrel & Loom' },
+      { ip: 'mock-bluos-studio', host: 'mock-bluos-studio', port: 11000, mac: '00:22', name: 'Studio Monitor', isActive: false, state: 'play', title: 'Cinder Waltz', artist: 'Velvet Pier', group: 'Studio' }
+    ];
+    uiMgr.openPlayerSwitcherPopover();
+    await new Promise((r) => setTimeout(r, 10));
+    assert.equal(connChevron.hidden, false);
+    assert.equal(switcherTitle.textContent, 'BluOS Players');
+    assert.equal(switcherFooter.hidden, true);
+    assert.equal(switcherList.children.length, 2);
+
+    // Clicking second player closes popover and triggers onSelectPlayer
+    const secondBtn = switcherList.children[1].children[0];
+    secondBtn.dispatchEvent({ type: 'click', target: secondBtn });
+    assert.equal(uiMgr.isPlayerSwitcherOpen(), false);
+    assert.equal(selectedPlayer.host, 'mock-bluos-studio');
+  });
+
+  // 4. AppController.switchActivePlayer resets session, queue, scrobbler, and closes popover on Back/idle
+  const prevUI = globalThis.BluOSTV.UI;
+  let switcherOpen = true;
+  let switcherCloseCalls = 0;
+  globalThis.BluOSTV.UI = {
+    isSettingsOpen: () => false,
+    closeSettingsModal: () => {},
+    isSignalPathOpen: () => false,
+    closeSignalPathPopover: () => {},
+    isPlayerSwitcherOpen: () => switcherOpen,
+    closePlayerSwitcherPopover: () => { switcherOpen = false; switcherCloseCalls += 1; },
+    updateConnectionPillSwitcherState: () => {},
+    clearStageViews: () => {},
+    renderNowPlaying: () => {},
+    renderAlbumSessionBadge: () => {},
+    setScreensaverActive: () => {},
+    setScreensaverDriftOffset: () => {},
+    setPixelOrbitOffset: () => {},
+    setShowcaseProgressDrift: () => 0,
+    setShowcaseHorizontalPan: () => 0,
+    setShowcaseDimmed: () => {},
+    setShowcaseMode: () => {},
+    setKeepScreenAwake: () => {},
+    setProgressPauseDimmed: () => {},
+    setOledMirrored: () => {},
+    updateClock: () => {},
+    setCyclePausedState: () => {},
+    updateActiveLyric: () => {},
+    setAppBooting: () => {},
+    clearShowcaseWings: () => {},
+    applyTvSafeArea: () => {}
+  };
+
+  await withMockDocument({}, async () => {
+    try {
+      const ctrl = new AppController();
+      ctrl.state.settings = Config.saveSettings({
+        demo: { enabled: false },
+        bluos: { ip: '192.168.1.50', port: 11000, mac: 'AA:01', playerName: 'Living Room' }
+      });
+      ctrl.state.lastPlaylistQueue = { songs: [{ id: 1, title: 'Old' }] };
+      let reconnected = 0;
+      let scrobblerReset = 0;
+      let albumReset = 0;
+      ctrl.bluosController = { reconnect: () => { reconnected += 1; } };
+      ctrl.scrobbler = { reset: () => { scrobblerReset += 1; }, onSettingsChanged: () => {} };
+      ctrl.albumSessionTracker = { reset: () => { albumReset += 1; }, getSnapshot: () => ({ active: false }) };
+
+      ctrl.switchActivePlayer({ ip: '192.168.1.51', port: 11000, mac: 'AA:02', name: 'Studio' });
+      assert.equal(ctrl.state.settings.bluos.ip, '192.168.1.51');
+      assert.equal(ctrl.state.settings.bluos.playerName, 'Studio');
+      assert.equal(ctrl.state.lastPlaylistQueue, null);
+      assert.equal(reconnected, 1);
+      assert.equal(scrobblerReset, 1);
+      assert.equal(albumReset, 1);
+
+      // Back closes switcher popover
+      switcherOpen = true;
+      const backEvt = { key: 'BrowserBack', keyCode: 461, prevented: false, preventDefault() { this.prevented = true; } };
+      ctrl._handleGlobalKeyDown(backEvt, () => {});
+      assert.equal(backEvt.prevented, true);
+      assert.equal(switcherOpen, false);
+      assert.equal(switcherCloseCalls, 1);
+
+      // Idle timeout closes switcher popover
+      switcherOpen = true;
+      ctrl.state.settings.ui.signalPathTimeoutSeconds = 20;
+      ctrl.state.playerSwitcherOpenedAt = 1_000_000;
+      ctrl.state.lastActivityAt = 1_000_000;
+      ctrl._runHousekeepingTick(1_000_000 + 21 * 1000);
+      assert.equal(switcherOpen, false);
+      assert.equal(switcherCloseCalls, 2);
+
+      // Demo Mode room list exposes 3 rooms and switches activeHost
+      const MockBluOS = require('../js/mock-bluos.js');
+      const prevMock = globalThis.BluOSTV.MockBluOS;
+      globalThis.BluOSTV.MockBluOS = MockBluOS;
+      try {
+        ctrl.state.settings = Config.saveSettings({ demo: { enabled: true, activeHost: 'mock-bluos' } });
+        const demoList = ctrl.getKnownPlayersList();
+        assert.equal(demoList.length, 3);
+        assert.equal(demoList[0].isActive, true);
+        ctrl.switchActivePlayer(demoList[1]);
+        assert.equal(ctrl.state.settings.demo.activeHost, 'mock-bluos-studio');
+        assert.equal(reconnected, 2);
+        assert.equal(ctrl.getKnownPlayersList()[1].isActive, true);
+      } finally {
+        globalThis.BluOSTV.MockBluOS = prevMock;
+      }
+    } finally {
+      globalThis.BluOSTV.UI = prevUI;
+    }
+  });
+});

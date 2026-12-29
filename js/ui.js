@@ -364,6 +364,10 @@
     this._lastSignalConnState = null;
     this._signalPathOpen = false;
     this._signalPathOutsideClickBound = null;
+    this._playerSwitcherOpen = false;
+    this._playerSwitcherOutsideClickBound = null;
+    this._playerSwitcherProbeToken = 0;
+    this._knownPlayersCount = 0;
     this._initialized = false;
   }
 
@@ -782,9 +786,27 @@
     var connPill = byId('connection-pill');
     if (connPill) {
       connPill.addEventListener('click', function (event) {
-        if (connPill.classList && connPill.classList.contains('is-error')) {
+        var isErr = Boolean(connPill.classList && connPill.classList.contains('is-error'));
+        var known = typeof self._handlers.getKnownPlayers === 'function'
+          ? (self._handlers.getKnownPlayers() || [])
+          : [];
+        if (isErr && known.length === 0) {
           var byPointer = Boolean(event && event.detail > 0);
           self.openSettingsModal({ openedByPointer: byPointer });
+          return;
+        }
+        var switcherPopover = byId('player-switcher-popover');
+        if (!switcherPopover) {
+          return;
+        }
+        if (supportsNativePopover(switcherPopover)) {
+          // Native popovertarget handles toggling; skip duplicate manual toggle.
+          return;
+        }
+        if (self.isPlayerSwitcherOpen()) {
+          self.closePlayerSwitcherPopover();
+        } else {
+          self.openPlayerSwitcherPopover();
         }
       });
     }
@@ -867,6 +889,7 @@
     }
 
     this._bindSignalPathPopover();
+    this._bindPlayerSwitcherPopover();
   };
 
   // Settings and Onboarding modal methods are attached from js/ui-settings.js and js/ui-onboarding.js.
@@ -924,6 +947,12 @@
         sepEl.hidden = true;
       }
       pill.setAttribute('aria-label', playerName + ' connected');
+      if (typeof this.updateConnectionPillSwitcherState === 'function') {
+        var countConnected = typeof this._handlers.getKnownPlayers === 'function'
+          ? (this._handlers.getKnownPlayers() || []).length
+          : this._knownPlayersCount;
+        this.updateConnectionPillSwitcherState(countConnected);
+      }
       return;
     }
 
@@ -960,6 +989,12 @@
     } else {
       pill.classList.add('is-searching');
       textEl.textContent = st.message || 'Idle';
+    }
+    if (typeof this.updateConnectionPillSwitcherState === 'function') {
+      var countOther = typeof this._handlers.getKnownPlayers === 'function'
+        ? (this._handlers.getKnownPlayers() || []).length
+        : this._knownPlayersCount;
+      this.updateConnectionPillSwitcherState(countOther);
     }
   };
 
@@ -1548,6 +1583,7 @@
     if (!popover || (badge && badge.hidden)) {
       return;
     }
+    this.closePlayerSwitcherPopover();
     this.renderSignalPathPopover(this._lastSignalStatus, this._lastSignalConnState);
     if (supportsNativePopover(popover)) {
       if (!this.isSignalPathOpen()) {
@@ -1620,6 +1656,288 @@
       li.appendChild(rail);
       li.appendChild(body);
       chainEl.appendChild(li);
+    }
+  };
+
+  // ============================================================================
+  // 3b. Player Switcher Popover (Top-Bar Multi-Zone Selector, No Scan Button)
+  // ============================================================================
+
+  function formatPlayerSwitcherSubtext(player) {
+    if (!player) {
+      return '';
+    }
+    if (player.online === false || player.state === 'offline') {
+      return 'Offline';
+    }
+    var st = String(player.state || '').toLowerCase();
+    var title = player.title ? String(player.title).trim() : '';
+    var artist = player.artist ? String(player.artist).trim() : '';
+    var trackText = artist && title ? (artist + ' \u2014 ' + title) : (title || artist);
+    if (st === 'play' || st === 'stream') {
+      return trackText ? ('Playing \u2022 ' + trackText) : 'Playing';
+    }
+    if (st === 'pause') {
+      return trackText ? ('Paused \u2022 ' + trackText) : 'Paused';
+    }
+    if (player.online === true) {
+      return 'Idle';
+    }
+    return player.model || player.ip || '';
+  }
+
+  UIManager.prototype.updateConnectionPillSwitcherState = function (count) {
+    var num = Number(count) || 0;
+    this._knownPlayersCount = num;
+    var pill = byId('connection-pill');
+    var chevron = byId('connection-pill-chevron');
+    var hasMultiple = num > 1;
+    if (pill && pill.classList && typeof pill.classList.toggle === 'function') {
+      pill.classList.toggle('has-multiple-players', hasMultiple);
+    }
+    if (chevron) {
+      chevron.hidden = !hasMultiple;
+    }
+  };
+
+  UIManager.prototype._syncPlayerSwitcherOpenState = function (isOpen) {
+    this._playerSwitcherOpen = Boolean(isOpen);
+    var pill = byId('connection-pill');
+    if (pill) {
+      if (pill.classList && typeof pill.classList.toggle === 'function') {
+        pill.classList.toggle('is-open', this._playerSwitcherOpen);
+      }
+      if (typeof pill.setAttribute === 'function') {
+        pill.setAttribute('aria-expanded', this._playerSwitcherOpen ? 'true' : 'false');
+      }
+    }
+  };
+
+  UIManager.prototype._bindPlayerSwitcherPopover = function () {
+    var self = this;
+    var pill = byId('connection-pill');
+    var popover = byId('player-switcher-popover');
+    if (!popover) {
+      return;
+    }
+
+    var settingsBtn = byId('btn-player-switcher-settings');
+    if (settingsBtn) {
+      settingsBtn.addEventListener('click', function () {
+        self.closePlayerSwitcherPopover();
+        self.openSettingsModal({ openedByPointer: true });
+      });
+    }
+
+    if (supportsNativePopover(popover)) {
+      popover.addEventListener('toggle', function (event) {
+        var isOpen = Boolean(event && event.newState === 'open');
+        self._syncPlayerSwitcherOpenState(isOpen);
+        if (isOpen) {
+          self.closeSignalPathPopover();
+          self._populateAndProbePlayerSwitcher();
+        }
+        if (typeof self._handlers.onPlayerSwitcherToggled === 'function') {
+          self._handlers.onPlayerSwitcherToggled(isOpen);
+        }
+      });
+      return;
+    }
+
+    if (typeof document !== 'undefined' && typeof document.addEventListener === 'function' && !this._playerSwitcherOutsideClickBound) {
+      this._playerSwitcherOutsideClickBound = function (event) {
+        if (!self.isPlayerSwitcherOpen()) {
+          return;
+        }
+        var target = event && event.target ? event.target : null;
+        if (!target) {
+          return;
+        }
+        if ((popover.contains && popover.contains(target)) || (pill && pill.contains && pill.contains(target))) {
+          return;
+        }
+        self.closePlayerSwitcherPopover();
+      };
+      document.addEventListener('click', this._playerSwitcherOutsideClickBound);
+    }
+  };
+
+  UIManager.prototype.isPlayerSwitcherOpen = function () {
+    var popover = byId('player-switcher-popover');
+    if (!popover) {
+      return false;
+    }
+    if (supportsNativePopover(popover) && typeof popover.matches === 'function') {
+      try {
+        return Boolean(popover.matches(':popover-open'));
+      } catch (_err) {
+        return Boolean(this._playerSwitcherOpen);
+      }
+    }
+    return Boolean(this._playerSwitcherOpen);
+  };
+
+  UIManager.prototype._populateAndProbePlayerSwitcher = function () {
+    var self = this;
+    var initialPlayers = typeof this._handlers.getKnownPlayers === 'function'
+      ? (this._handlers.getKnownPlayers() || [])
+      : [];
+    var currentSettings = typeof this._handlers.getSettings === 'function'
+      ? (this._handlers.getSettings() || {})
+      : {};
+    var isDemo = Boolean(currentSettings.demo && currentSettings.demo.enabled) ||
+      Boolean(typeof document !== 'undefined' && document.body && document.body.classList && document.body.classList.contains('is-web-demo'));
+
+    this.updateConnectionPillSwitcherState(initialPlayers.length);
+    this.renderPlayerSwitcherList(initialPlayers, { isDemo: isDemo });
+
+    if (initialPlayers.length === 0 || typeof this._handlers.onProbePlayers !== 'function') {
+      return;
+    }
+
+    var token = (this._playerSwitcherProbeToken || 0) + 1;
+    this._playerSwitcherProbeToken = token;
+
+    Promise.resolve(this._handlers.onProbePlayers(initialPlayers))
+      .then(function (probed) {
+        if (self._playerSwitcherProbeToken !== token || !self.isPlayerSwitcherOpen()) {
+          return;
+        }
+        if (Array.isArray(probed) && probed.length > 0) {
+          self.renderPlayerSwitcherList(probed, { isDemo: isDemo });
+        }
+      })
+      .catch(function () {});
+  };
+
+  UIManager.prototype.openPlayerSwitcherPopover = function () {
+    var popover = byId('player-switcher-popover');
+    if (!popover) {
+      return;
+    }
+    this.closeSignalPathPopover();
+    this._populateAndProbePlayerSwitcher();
+    if (supportsNativePopover(popover)) {
+      if (!this.isPlayerSwitcherOpen()) {
+        try {
+          popover.showPopover();
+        } catch (_err) {
+          // Ignore invalid popover state
+        }
+      }
+      return;
+    }
+    if (popover.classList && typeof popover.classList.add === 'function') {
+      popover.classList.add('is-popover-open');
+    }
+    this._syncPlayerSwitcherOpenState(true);
+    if (typeof this._handlers.onPlayerSwitcherToggled === 'function') {
+      this._handlers.onPlayerSwitcherToggled(true);
+    }
+  };
+
+  UIManager.prototype.closePlayerSwitcherPopover = function () {
+    this._playerSwitcherProbeToken = (this._playerSwitcherProbeToken || 0) + 1;
+    var popover = byId('player-switcher-popover');
+    if (!popover || !this.isPlayerSwitcherOpen()) {
+      this._syncPlayerSwitcherOpenState(false);
+      return;
+    }
+    if (supportsNativePopover(popover)) {
+      try {
+        popover.hidePopover();
+      } catch (_err) {
+        this._syncPlayerSwitcherOpenState(false);
+      }
+      return;
+    }
+    if (popover.classList && typeof popover.classList.remove === 'function') {
+      popover.classList.remove('is-popover-open');
+    }
+    this._syncPlayerSwitcherOpenState(false);
+    if (typeof this._handlers.onPlayerSwitcherToggled === 'function') {
+      this._handlers.onPlayerSwitcherToggled(false);
+    }
+  };
+
+  UIManager.prototype.renderPlayerSwitcherList = function (players, options) {
+    var listEl = byId('player-switcher-list');
+    var titleEl = byId('player-switcher-title');
+    var footerEl = byId('player-switcher-footer');
+    if (!listEl) {
+      return;
+    }
+    var opts = options || {};
+    var items = Array.isArray(players) ? players : [];
+    var isDemo = Boolean(opts.isDemo);
+
+    if (titleEl) {
+      titleEl.textContent = items.length === 1 ? 'BluOS Player' : 'BluOS Players';
+    }
+    if (footerEl) {
+      footerEl.hidden = isDemo;
+    }
+
+    clearElement(listEl);
+    if (items.length === 0) {
+      var emptyLi = el('li', 'player-switcher-empty', 'No players saved yet.');
+      listEl.appendChild(emptyLi);
+      return;
+    }
+
+    var self = this;
+    for (var i = 0; i < items.length; i += 1) {
+      (function (player) {
+        var li = el('li', '');
+        li.setAttribute('role', 'none');
+
+        var btn = el('button', 'player-switcher-item' + (player.isActive ? ' is-active' : ''));
+        btn.type = 'button';
+        btn.setAttribute('role', 'menuitemradio');
+        btn.setAttribute('aria-checked', player.isActive ? 'true' : 'false');
+
+        var dotCls = 'player-switcher-dot';
+        if (player.online === false || player.state === 'offline') {
+          dotCls += ' is-offline';
+        } else if (player.state === 'play' || player.state === 'stream') {
+          dotCls += ' is-playing';
+        } else if (player.state === 'pause') {
+          dotCls += ' is-paused';
+        }
+        var dot = el('span', dotCls);
+        dot.setAttribute('aria-hidden', 'true');
+        btn.appendChild(dot);
+
+        var body = el('div', 'player-switcher-body');
+        var nameRow = el('div', 'player-switcher-name-row');
+        nameRow.appendChild(el('span', 'player-switcher-name', player.name || player.ip || 'BluOS Player'));
+        if (player.group || player.master) {
+          nameRow.appendChild(el('span', 'player-switcher-group-badge', 'Grouped'));
+        }
+        body.appendChild(nameRow);
+
+        var subText = formatPlayerSwitcherSubtext(player);
+        if (subText) {
+          body.appendChild(el('div', 'player-switcher-sub', subText));
+        }
+        btn.appendChild(body);
+
+        if (player.isActive) {
+          var check = el('span', 'player-switcher-check', '\u2713');
+          check.setAttribute('aria-hidden', 'true');
+          btn.appendChild(check);
+        }
+
+        btn.addEventListener('click', function () {
+          self.closePlayerSwitcherPopover();
+          if (!player.isActive && typeof self._handlers.onSelectPlayer === 'function') {
+            self._handlers.onSelectPlayer(player);
+          }
+        });
+
+        li.appendChild(btn);
+        listEl.appendChild(li);
+      })(items[i]);
     }
   };
 
