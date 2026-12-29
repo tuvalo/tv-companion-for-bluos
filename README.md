@@ -117,7 +117,7 @@ See **[`docs/SETUP_WEBOS.md`](./docs/SETUP_WEBOS.md)** for full step-by-step ins
 ### 3. Install on Samsung TV (Tizen 5.0+ — `.wgt`)
 Supports **2019 and newer Samsung TVs (Tizen 5.0+ / Chromium 63+)**. Download the latest `io.github.tuvalo.bluoscompanion_<version>_tizen.wgt` from **[Releases](https://github.com/tuvalo/tv-companion-for-bluos/releases)** (or build it yourself with `npm run build:tizen`) and sideload via **[Apps2Samsung](https://github.com/Apps2Samsung/Apps2Samsung)** ([apps2samsung.com](https://apps2samsung.com)), which handles DUID certificate signing automatically.
 
-Sideloaded Samsung `.wgt` apps **never expire**. See **[`docs/SETUP_TIZEN.md`](./docs/SETUP_TIZEN.md)** for full step-by-step instructions, Option B D-pad controls, and SmartThings tips.
+Sideloaded Samsung `.wgt` apps **never expire**. See **[`docs/SETUP_TIZEN.md`](./docs/SETUP_TIZEN.md)** for full step-by-step instructions, Samsung remote controls, and SmartThings tips.
 
 ### 4. Run Local LAN HTTP Server (No Sideloading)
 > **Note:** LG webOS Chromium blocks `https://` websites from polling plain `http://<BLUOS_IP>:11000` devices on your LAN (Mixed Content / Private Network Access). Use the `.ipk` above or serve over local plain HTTP:
