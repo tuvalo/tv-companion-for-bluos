@@ -1,6 +1,6 @@
 # Samsung Tizen TV Setup & Sideloading Guide
 
-This guide walks through installing **TV Companion for BluOS** onto a **Samsung Smart TV (Tizen 5.0+ / 2019 and newer)** using the one-command Docker installer.
+This guide walks through installing **TV Companion for BluOS** onto a **Samsung Smart TV (Tizen 5.0+ / 2019 and newer)** using the open-source **[Apps2Samsung](https://github.com/Apps2Samsung/Apps2Samsung)** installer ([apps2samsung.com](https://apps2samsung.com))—the easiest mirror to LG's webOS Dev Manager workflow.
 
 > **Compatibility floor:** **Tizen 5.0 (2019 models, Chromium 63+)** through **Tizen 9.0+ (2025/2026 models)**. Older 2017–2018 TVs (Tizen 3.0–4.0) are not supported.
 >
@@ -12,50 +12,56 @@ This guide walks through installing **TV Companion for BluOS** onto a **Samsung 
 
 - **Samsung Smart TV running Tizen 5.0+** (2019 or newer, e.g., Q60R, Q80T, QN90B, S90C, S95D, etc.).
 - **BluOS-enabled player/amplifier** (e.g., Bluesound NODE/POWERNODE, NAD, PSB, DALI) on the same LAN subnet.
-- **A computer with Docker Desktop** (Windows, macOS including Apple Silicon, or Linux) for initial sideloading—not needed once installed.
+- **A phone or computer** (Windows, macOS, Linux, Android, or iOS) on the same Wi-Fi/LAN for initial sideloading—not needed once installed.
 
 ---
 
 ## Step 1: Enable Developer Mode on Your Samsung TV
 
 1. Open **Apps** on your Samsung TV.
-2. Using the remote control, type **`12345`** (on a Smart Remote without number buttons, press the `123` button to bring up the on-screen number pad).
+2. Using the remote control, type **`12345`** *(if your remote doesn't have number buttons, press the `123` button first to open the on-screen number pad)*.
 3. In the **Developer Mode** popup:
    - Switch **Developer Mode** to **ON**.
-   - Enter the **local IP address of the computer** running Docker (e.g., `192.168.50.10`).
+   - Enter the **local IP address** of the computer or phone running Apps2Samsung.
 4. Click **OK**, then **hard reboot the TV** by holding the remote's Power button until the Samsung logo appears (or unplugging for 10 seconds).
+5. Note your **TV's IP address** under **Settings → General → Network → Network Status**.
 
 ---
 
-## Step 2: Install via Docker One-Liner
+## Step 2: Get the `.wgt` Package
 
-### Tizen 5.0–7.0 (2019–2023 TVs, including Q60R)
+### Option A — Download Prebuilt `.wgt` (Fastest)
 
-Run this single command, replacing `<TV_IP>` with your Samsung TV's local IP address:
+1. Go to the [GitHub Releases](https://github.com/tuvalo/tv-companion-for-bluos/releases) page.
+2. Download `io.github.tuvalo.bluoscompanion_<version>_tizen.wgt` (and optionally verify it against `SHA256SUMS.txt`).
 
-```bash
-docker run --rm ghcr.io/tuvalo/tv-companion-for-bluos-tizen <TV_IP>
-```
+### Option B — Build Locally from Source
 
-The container connects via `sdb`, generates a local signing certificate, packages `.wgt`, and installs **TV Companion for BluOS** directly onto your TV's Apps bar.
-
-### Tizen 8.0+ (2024+ / One UI TVs)
-
-Newer Samsung TVs enforce a stricter certificate chain bound to your TV's **DUID** (Device Unique ID). Generate a free Samsung Author + Distributor `.p12` certificate pair once using Tizen Studio Certificate Manager (targeting your TV's DUID), place `author.p12` and `distributor.p12` inside a `tizen-certs/` folder, and run:
+Requires Node.js `>= 18` (zero npm installs required):
 
 ```bash
-docker run --rm \
-  -v "$(pwd)/tizen-certs:/certificates" \
-  ghcr.io/tuvalo/tv-companion-for-bluos-tizen <TV_IP> <CERT_PASSWORD>
+git clone https://github.com/tuvalo/tv-companion-for-bluos.git
+cd tv-companion-for-bluos
+npm run build:tizen
 ```
 
-> **Apple Silicon Mac note:** The installer image is `linux/amd64` and runs transparently via Docker Desktop's Rosetta x86_64 emulation.
-
-> **Using the pre-release `:edge` image:** Before a formal `v*` release tag is published, append `:edge` to the image name (`ghcr.io/tuvalo/tv-companion-for-bluos-tizen:edge`).
+This outputs `dist/io.github.tuvalo.bluoscompanion_1.1.0_tizen.wgt` (plus staged directory `dist/tizen/`).
 
 ---
 
-## Step 3: Remote Controls & Setup on Samsung TV
+## Step 3: Sideload with Apps2Samsung (Recommended)
+
+1. Download and open **[Apps2Samsung](https://github.com/Apps2Samsung/Apps2Samsung/releases)** ([apps2samsung.com](https://apps2samsung.com)) on Windows, macOS, Linux, Android, or iOS.
+2. Connect to your Samsung TV by entering its IP address (or selecting it from Apps2Samsung's LAN scan).
+3. Choose **Install a file / Custom WGT** and select `io.github.tuvalo.bluoscompanion_<version>_tizen.wgt`.
+4. Apps2Samsung automatically handles TV **DUID** detection, **Samsung certificate signing** (working on both Tizen 5.0–7.0 and Tizen 8.0+/9.0+ One UI TVs), re-signing the `.wgt`, and installing it straight to your TV's Apps bar.
+5. Launch **TV Companion for BluOS** from your Samsung TV Apps bar.
+
+> **Alternative for developers:** You can also sign and install `dist/tizen/` manually with the official **Tizen Studio CLI** (`tizen package -t wgt -s <profile>` and `tizen install -n <wgt> -t <device_id>`).
+
+---
+
+## Step 4: Remote Controls & Setup on Samsung TV
 
 The app uses **Option B D-pad navigation** built specifically for Samsung remotes (no air-mouse pointer required):
 
@@ -74,35 +80,10 @@ The app uses **Option B D-pad navigation** built specifically for Samsung remote
 
 ---
 
-## Step 4: Remote Troubleshooting & Diagnostics
+## Step 5: Remote Troubleshooting & Diagnostics
 
 If something behaves unexpectedly on a remote Samsung TV, open **Settings (`⚙️`) → 5. System & Maintenance** and snap a photo of the bottom monospace **Diagnostics** line. It displays:
 - Detected platform (`tizen`) and Chromium version
 - TV local IP (`webapis.network.getIp()`)
 - Active Chrome 63 compatibility fallbacks (`XHR fallback`, `flex-gap fallback`)
 - Last BluOS connection error or uncaught JS error (if any)
-
----
-
-## Step 5: Testing Without a Physical TV (Samsung Remote Test Lab)
-
-Samsung offers free cloud access to real physical 2021–2025 TVs via [Samsung Remote Test Lab](https://developer.samsung.com/remote-test-lab). Because cloud TVs cannot reach your home LAN BluOS player, mint a signed **demo** `.wgt` (includes simulated BluOS playback while keeping full Tizen Focus Mode & Exit Confirmation):
-
-```bash
-docker run --rm \
-  -v "$(pwd)/out:/out" \
-  ghcr.io/tuvalo/tv-companion-for-bluos-tizen --package-only --with-demo
-```
-
-Upload `out/TVCompanionForBluOS_demo.wgt` to your Remote Test Lab TV session and test with the virtual Samsung remote. *(Remember to uninstall your `.wgt` before ending a shared RTL session.)*
-
----
-
-## Alternative: Local Manual Staging Build
-
-To stage the Tizen app directory and unsigned `.wgt` locally without Docker (Node.js `>= 18`, zero npm installs):
-
-```bash
-npm run build:tizen        # Outputs dist/tizen/ and dist/BluOSCompanion_<ver>_unsigned.wgt
-npm run build:tizen:demo   # Outputs dist/tizen-demo/ and demo unsigned .wgt
-```

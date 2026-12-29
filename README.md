@@ -114,14 +114,10 @@ Download the latest `io.github.tuvalo.bluoscompanion_<version>_all.ipk` from **[
 
 See **[`docs/SETUP_WEBOS.md`](./docs/SETUP_WEBOS.md)** for full step-by-step instructions, including automatic 1,000-hour Developer Mode session renewal.
 
-### 3. Install on Samsung TV (Tizen 5.0+ — Docker One-Liner)
-Supports **2019 and newer Samsung TVs (Tizen 5.0+ / Chromium 63+)**. Once Developer Mode (`12345` in Apps) is enabled on your TV:
+### 3. Install on Samsung TV (Tizen 5.0+ — `.wgt`)
+Supports **2019 and newer Samsung TVs (Tizen 5.0+ / Chromium 63+)**. Download the latest `io.github.tuvalo.bluoscompanion_<version>_tizen.wgt` from **[Releases](https://github.com/tuvalo/tv-companion-for-bluos/releases)** (or build it yourself with `npm run build:tizen`) and sideload via **[Apps2Samsung](https://github.com/Apps2Samsung/Apps2Samsung)** ([apps2samsung.com](https://apps2samsung.com)), which handles DUID certificate signing automatically.
 
-```bash
-docker run --rm ghcr.io/tuvalo/tv-companion-for-bluos-tizen <TV_IP>
-```
-
-Sideloaded Samsung `.wgt` apps **never expire**. See **[`docs/SETUP_TIZEN.md`](./docs/SETUP_TIZEN.md)** for Tizen 8.0+ (One UI) certificate instructions, Option B D-pad controls, SmartThings tips, and Samsung Remote Test Lab testing.
+Sideloaded Samsung `.wgt` apps **never expire**. See **[`docs/SETUP_TIZEN.md`](./docs/SETUP_TIZEN.md)** for full step-by-step instructions, Option B D-pad controls, and SmartThings tips.
 
 ### 4. Run Local LAN HTTP Server (No Sideloading)
 > **Note:** LG webOS Chromium blocks `https://` websites from polling plain `http://<BLUOS_IP>:11000` devices on your LAN (Mixed Content / Private Network Access). Use the `.ipk` above or serve over local plain HTTP:
@@ -156,7 +152,7 @@ Requires Node.js `>= 18` with zero `npm install` needed:
 npm test             # Run all unit, integration, contract & webOS/Tizen ES5 compatibility tests
 npm run build:ipk    # Build dist/io.github.tuvalo.bluoscompanion_1.1.0_all.ipk
 npm run build:demo   # Build static Interactive Demo site into dist/demo/
-npm run build:tizen  # Stage dist/tizen/ and build unsigned .wgt archive
+npm run build:tizen  # Stage dist/tizen/ and build dist/io.github.tuvalo.bluoscompanion_1.1.0_tizen.wgt
 ```
 
 ---

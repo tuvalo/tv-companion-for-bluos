@@ -5,5 +5,3 @@ dist/
 .env*
 *.local*
 logs/
-out/
-tizen-certs/

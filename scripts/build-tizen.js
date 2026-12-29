@@ -238,8 +238,8 @@ function buildTizenSite(options) {
 
   fs.mkdirSync(wgtDir, { recursive: true });
   const wgtName = withDemo
-    ? `BluOSCompanion_${version}_demo_unsigned.wgt`
-    : `BluOSCompanion_${version}_unsigned.wgt`;
+    ? `io.github.tuvalo.bluoscompanion_${version}_tizen_demo.wgt`
+    : `io.github.tuvalo.bluoscompanion_${version}_tizen.wgt`;
   const wgtPath = path.join(wgtDir, wgtName);
   fs.writeFileSync(wgtPath, createZipArchive(outDir));
 
@@ -267,7 +267,7 @@ if (require.main === module) {
   const cli = parseCliArgs(process.argv.slice(2));
   const result = buildTizenSite(cli);
   console.log(`Staged Tizen${result.withDemo ? ' (demo)' : ''} directory: ${result.outDir}`);
-  console.log(`Built unsigned .wgt archive: ${result.wgtPath}`);
+  console.log(`Built .wgt archive: ${result.wgtPath}`);
 }
 
 module.exports = { buildTizenHtml, buildConfigXml, buildTizenSite, createZipArchive };

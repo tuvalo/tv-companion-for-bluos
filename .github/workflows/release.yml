@@ -1,4 +1,4 @@
-name: Release webOS IPK
+name: Release TV Packages (webOS IPK & Tizen WGT)
 
 on:
   push:
@@ -25,11 +25,14 @@ jobs:
       - name: Build .ipk package
         run: npm run build:ipk
 
+      - name: Build Samsung Tizen .wgt package
+        run: npm run build:tizen
+
       - name: Generate SHA256 checksums
         working-directory: dist
-        run: sha256sum *.ipk > SHA256SUMS.txt
+        run: sha256sum *.ipk *.wgt > SHA256SUMS.txt
 
       - name: Create GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: gh release create "${GITHUB_REF_NAME}" dist/*.ipk dist/SHA256SUMS.txt --generate-notes
+        run: gh release create "${GITHUB_REF_NAME}" dist/*.ipk dist/*.wgt dist/SHA256SUMS.txt --generate-notes
