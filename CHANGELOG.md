@@ -4,6 +4,11 @@ All notable changes to **TV Companion for BluOS** are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.2.0-beta.2] - 2026-12-29
+
+### Fixed
+- **Radio Paradise Track Metadata & Source Badge (`js/bluos.js`, `js/ui.js`):** Parse Radio Paradise streams properly by extracting track title (`<name>` / `<title2>`), `<artist>`, and `<album>` while treating `<title1>` as the mix/station name; display the active mix in the top-bar source badge (`Radio Paradise — <Mix>`) and Signal Path source node.
+
 ## [1.2.0-beta.1] - 2026-12-29
 
 ### Added
