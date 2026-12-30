@@ -412,6 +412,7 @@
     this._isExploring = typeof opts.isExploring === 'function' ? opts.isExploring : null;
     this._isSignalPathOpen = typeof opts.isSignalPathOpen === 'function' ? opts.isSignalPathOpen : null;
     this._isPlayerSwitcherOpen = typeof opts.isPlayerSwitcherOpen === 'function' ? opts.isPlayerSwitcherOpen : null;
+    this._onSelectView = typeof opts.onSelectView === 'function' ? opts.onSelectView : null;
     this._onConfirmExit = typeof opts.onConfirmExit === 'function' ? opts.onConfirmExit : null;
     this._idleClearMs = typeof opts.idleClearMs === 'number' && opts.idleClearMs > 0
       ? opts.idleClearMs
@@ -981,15 +982,16 @@
         }
         if (isStageTab(nextTabOrControl)) {
           this._focusEl(nextTabOrControl);
-          if (
-            (!nextTabOrControl.classList || !nextTabOrControl.classList.contains('is-active')) &&
-            typeof nextTabOrControl.click === 'function'
-          ) {
-            nextTabOrControl.click();
+          if (!nextTabOrControl.classList || !nextTabOrControl.classList.contains('is-active')) {
+            var targetViewId = typeof nextTabOrControl.getAttribute === 'function'
+              ? (nextTabOrControl.getAttribute('data-view-id') || '')
+              : '';
+            if (this._onSelectView && targetViewId) {
+              this._onSelectView(targetViewId);
+            } else if (typeof nextTabOrControl.click === 'function') {
+              nextTabOrControl.click();
+            }
           }
-          // Re-assert focus on the newly active tab if rendering rebuilt/updated attributes
-          var refreshedTab = getActiveStageTab(this._doc, this._win) || nextTabOrControl;
-          this._focusEl(refreshedTab);
           return true;
         }
         // Past leftmost/rightmost tab edge -> cross straight into Left Panel Controls

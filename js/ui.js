@@ -3776,7 +3776,13 @@
           btn.setAttribute('data-view-id', view.id);
           btn.addEventListener('click', function () {
             if (typeof self._handlers.onSelectView === 'function') {
-              self._handlers.onSelectView(view.id, { focusView: true, manual: true });
+              var Platform = root.BluOSTV && root.BluOSTV.Platform;
+              var isDpadOnly = Boolean(Platform && typeof Platform.isDpadOnly === 'function' && Platform.isDpadOnly());
+              self._handlers.onSelectView(view.id, {
+                focusView: !isDpadOnly,
+                immediate: isDpadOnly,
+                manual: true
+              });
             }
           });
           tabsEl.appendChild(btn);

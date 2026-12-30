@@ -345,7 +345,10 @@
         isShowcaseLocked: function () { return Boolean(self.state.userLockedShowcase); },
         isExploring: function () { return Boolean(self.state.exploreTrail && self.state.exploreTrail.length > 0); },
         isSignalPathOpen: function () { return Boolean(UI && typeof UI.isSignalPathOpen === 'function' && UI.isSignalPathOpen()); },
-        isPlayerSwitcherOpen: function () { return Boolean(UI && typeof UI.isPlayerSwitcherOpen === 'function' && UI.isPlayerSwitcherOpen()); }
+        isPlayerSwitcherOpen: function () { return Boolean(UI && typeof UI.isPlayerSwitcherOpen === 'function' && UI.isPlayerSwitcherOpen()); },
+        onSelectView: function (viewId) {
+          self.selectViewById(viewId, { manual: true, focusView: false, immediate: true });
+        }
       });
     }
 

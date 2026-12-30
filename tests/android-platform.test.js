@@ -364,11 +364,28 @@ test('DpadNav Proposal A: live tab switching, prose-only stage scrolling, and Up
     return { key, keyCode, defaultPrevented: false, preventDefault() { this.defaultPrevented = true; } };
   }
 
-  const nav = new DpadNav.DpadNavController({ enabled: true, document: doc, window: {} });
+  const selectedViews = [];
+  const nav = new DpadNav.DpadNavController({
+    enabled: true,
+    document: doc,
+    window: {},
+    onSelectView: (viewId) => selectedViews.push(viewId)
+  });
 
-  // Right from idle wakes on tab1 and immediately switches live to tab2
+  // Expose data-view-id on tabs for synchronous onSelectView switching
+  tab1.getAttribute = (k) => (k === 'data-view-id' ? 'lyrics' : null);
+  tab2.getAttribute = (k) => (k === 'data-view-id' ? 'stories' : null);
+
+  // Right from idle wakes on tab1, moves focus immediately to tab2 (NEVER snaps back to tab1),
+  // calls onSelectView('stories') directly without calling .click(), and never focuses proseView.
   assert.equal(nav.handleKeyDown(keyEvt('ArrowRight', 39)), true);
-  assert.equal(tab2.clickedCount, 1);
+  assert.equal(doc.activeElement, tab2);
+  assert.deepEqual(selectedViews, ['stories']);
+  assert.equal(tab2.clickedCount, 0);
+
+  // Simulate active class update after view swap
+  tab1.classList.remove('is-active');
+  tab2.classList.add('is-active');
 
   // Down from active tab on prose-only view starts stage scrolling
   assert.equal(nav.handleKeyDown(keyEvt('ArrowDown', 40)), true);
@@ -378,9 +395,9 @@ test('DpadNav Proposal A: live tab switching, prose-only stage scrolling, and Up
   assert.equal(nav.handleKeyDown(keyEvt('ArrowUp', 38)), true);
   assert.equal(proseView.scrollTop, 0);
 
-  // Up again at scrollTop === 0 climbs straight back onto the active tab
+  // Up again at scrollTop === 0 climbs straight back onto the active tab (tab2)
   assert.equal(nav.handleKeyDown(keyEvt('ArrowUp', 38)), true);
-  assert.equal(doc.activeElement, tab1);
+  assert.equal(doc.activeElement, tab2);
 
   nav.destroy();
 });

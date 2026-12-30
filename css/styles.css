@@ -325,6 +325,12 @@ body.is-android-tv #btn-fullscreen {
   display: none;
 }
 
+/* Instant tab highlight on D-pad TVs (zero lag when stepping across views) */
+body.is-tizen-tv .stage-tab,
+body.is-android-tv .stage-tab {
+  transition: none;
+}
+
 /* Keep initial boot hidden until mode, track layout, and initial OLED placement settle */
 body.is-app-booting #tv-shell,
 body.is-app-booting #ambient-backdrop {
@@ -5153,6 +5159,12 @@ body.is-dpad-focus-mode :focus {
   outline: 3px solid var(--accent-primary, #38bdf8) !important;
   outline-offset: 3px !important;
   box-shadow: 0 0 0 5px rgba(56, 189, 248, 0.28) !important;
+}
+
+/* Never draw a focus box around the scrollable stage text container */
+body.is-dpad-focus-mode .stage-view:focus {
+  outline: none !important;
+  box-shadow: none !important;
 }
 
 body.is-dpad-focus-mode input:focus,
