@@ -121,7 +121,7 @@ Supports **2019 and newer Samsung TVs (Tizen 5.0+ / Chromium 63+)**. Download th
 Sideloaded Samsung `.wgt` apps **never expire**. See **[`docs/SETUP_TIZEN.md`](./docs/SETUP_TIZEN.md)** for full step-by-step instructions, Samsung remote controls, and SmartThings tips.
 
 ### 4. Install on Google TV / Android TV 10+ (Beta — `.apk`)
-Supports **Google TV & Android TV 10+ (API 29+)** — Sony Bravia, Philips, TCL, Hisense, Nvidia Shield TV / Pro, Chromecast with Google TV, Google TV Streamer, and onn. 4K boxes. Download the latest `io.github.tuvalo.bluoscompanion_<version>_googletv.apk` from **[Releases](https://github.com/tuvalo/tv-companion-for-bluos/releases)** (prerelease beta) and sideload via **Downloader by AFTVnews** or `adb install`.
+Supports **Google TV & Android TV 10+** — Sony Bravia (2020+), Philips, TCL, Hisense, Nvidia Shield TV / Pro, Chromecast with Google TV, Google TV Streamer, and onn. 4K boxes. Download the latest `io.github.tuvalo.bluoscompanion_<version>_googletv.apk` from **[Releases](https://github.com/tuvalo/tv-companion-for-bluos/releases)** (prerelease beta) and install via **Downloader by AFTVnews** or `adb install`.
 
 See **[`docs/SETUP_GOOGLETV.md`](./docs/SETUP_GOOGLETV.md)** for full step-by-step instructions, remote controls, and Google TV mobile keyboard tips.
 
