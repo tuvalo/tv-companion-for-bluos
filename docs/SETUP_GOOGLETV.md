@@ -57,7 +57,7 @@ Navigate directly between all on-screen strips with the D-pad — the focus high
 | `Back` | Dismiss keyboard / close overlay / step back in Explore / hide focus ring / exit app |
 | Media Keys | Play/Pause, Next, Previous on your BluOS player |
 
-> **Tip:** Typing IP addresses or API keys with the TV on-screen keyboard is slow — install the **Google TV** mobile app on your phone (QR codes are shown directly inside the setup wizard) and use its built-in remote keyboard to paste text effortlessly.
+> **Tip:** Typing IP addresses or API keys with the TV on-screen keyboard is slow — install the **Google TV** (or **Google Home**) mobile app on your phone (QR codes are shown directly inside the setup wizard), connect to your TV over Wi-Fi, press **`OK`** on the text field on the TV, and paste text from your phone clipboard using the app's remote keyboard.
 
 ---
 

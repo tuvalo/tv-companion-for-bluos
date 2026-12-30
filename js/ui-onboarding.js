@@ -853,11 +853,24 @@
       var androidUrl = isTizen ? SMARTTHINGS_ANDROID_URL : (isAndroidTV ? GOOGLETV_ANDROID_URL : THINQ_ANDROID_URL);
 
       var line = el('div', 'onboarding-thinq-line');
-      line.appendChild(createMixedTextParagraph('onboarding-thinq-hint', [
-        'Paste easily with the ',
-        { tag: 'strong', text: appName },
-        ' app keyboard on your phone.'
-      ]));
+      var hintSegments = isTizen
+        ? [
+          'Type or paste with the ',
+          { tag: 'strong', text: appName },
+          ' app keyboard on your phone (press OK on the field first).'
+        ]
+        : (isAndroidTV
+          ? [
+            'Paste easily with the ',
+            { tag: 'strong', text: appName },
+            ' (or Google Home) app keyboard on your phone (press OK on the field first).'
+          ]
+          : [
+            'Paste easily with the ',
+            { tag: 'strong', text: appName },
+            ' app keyboard on your phone.'
+          ]);
+      line.appendChild(createMixedTextParagraph('onboarding-thinq-hint', hintSegments));
 
       var toggleBtn = buildToggleButton(
         'btn-onboarding-quiet onboarding-thinq-toggle',

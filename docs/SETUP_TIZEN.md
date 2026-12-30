@@ -74,7 +74,7 @@ Navigate directly between all on-screen strips with the D-pad — the focus high
 | `Back (Return)` | Dismiss keyboard / close overlay / step back in Explore / hide focus ring / exit app |
 | Media Keys | Play/Pause, Next, Previous on your BluOS player |
 
-> **Tip:** Typing IP addresses or API keys with the on-screen keyboard is slow—use the **Samsung SmartThings** mobile app keyboard on your phone (QR codes are shown directly inside the setup wizard).
+> **Tip:** Typing IP addresses or API keys with the on-screen keyboard is slow — press **`OK`** on the text field first and use the **Samsung SmartThings** mobile app keyboard on your phone (signed into the same Samsung Account; QR codes are shown directly inside the setup wizard) to type or paste. If clipboard paste is unavailable on your TV firmware, a phone keyboard's clipboard bar or a USB/Bluetooth keyboard works cleanly as well.
 
 ---
 
