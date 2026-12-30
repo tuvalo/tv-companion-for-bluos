@@ -4,6 +4,18 @@ All notable changes to **TV Companion for BluOS** are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.3.2] - 2026-12-30
+
+### Added
+- **Samsung Tizen 5.0+ Support (Beta — `.wgt`) in `Latest` Releases:** Promoted the Samsung Tizen `.wgt` artifact to `Latest` GitHub releases alongside LG webOS `.ipk` and Google TV `.apk` after verified sideloading and playback on Samsung TV hardware.
+
+### Changed
+- **Airable Live Radio Parsing & UI:** Improved live radio parsing and presentation (`Artist - Track` extraction, `LIVE` stream progress indicator, concise station badge, and default accent color on live radio streams).
+- **Showcase Auto-Fallback Hysteresis:** Added Showcase auto-fallback hysteresis and a brief hold on track changes to prevent flicker between tracks.
+
+### Fixed
+- **Wikipedia Artist Verification:** Verified artist identity on Wikipedia searches and fell back to the primary artist, preventing song articles from matching inside the Artist view.
+
 ## [1.3.1] - 2026-12-30
 
 ### Changed

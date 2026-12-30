@@ -116,7 +116,7 @@ Download the latest `io.github.tuvalo.bluoscompanion_<version>_all.ipk` from **[
 See **[`docs/SETUP_WEBOS.md`](./docs/SETUP_WEBOS.md)** for full step-by-step instructions, including automatic 1,000-hour Developer Mode session renewal.
 
 ### 3. Install on Samsung TV (Tizen 5.0+ Beta — `.wgt`)
-Supports **2019 and newer Samsung TVs (Tizen 5.0+ / Chromium 63+)**. Download the latest `io.github.tuvalo.bluoscompanion_<version>_tizen.wgt` from the latest **pre-release** on **[Releases](https://github.com/tuvalo/tv-companion-for-bluos/releases)** (or build it yourself with `npm run build:tizen`) and sideload via **[Apps2Samsung](https://github.com/Apps2Samsung/Apps2Samsung)** ([apps2samsung.com](https://apps2samsung.com)), which handles DUID certificate signing automatically.
+Supports **2019 and newer Samsung TVs (Tizen 5.0+ / Chromium 63+)**. Download the latest `io.github.tuvalo.bluoscompanion_<version>_tizen.wgt` from **[Releases](https://github.com/tuvalo/tv-companion-for-bluos/releases)** (or build it yourself with `npm run build:tizen`) and sideload via **[Apps2Samsung](https://github.com/Apps2Samsung/Apps2Samsung)** ([apps2samsung.com](https://apps2samsung.com)), which handles DUID certificate signing automatically.
 
 Sideloaded Samsung `.wgt` apps **never expire**. See **[`docs/SETUP_TIZEN.md`](./docs/SETUP_TIZEN.md)** for full step-by-step instructions, Samsung remote controls, and SmartThings tips.
 
@@ -158,10 +158,10 @@ Requires Node.js `>= 18` with zero `npm install` needed:
 
 ```bash
 npm test             # Run all unit, integration, contract & Smart TV (webOS/Tizen/Google TV) compatibility tests
-npm run build:ipk    # Build dist/io.github.tuvalo.bluoscompanion_1.3.1_all.ipk
+npm run build:ipk    # Build dist/io.github.tuvalo.bluoscompanion_1.3.2_all.ipk
 npm run build:demo   # Build static Interactive Demo site into dist/demo/
-npm run build:tizen  # Stage dist/tizen/ and build dist/io.github.tuvalo.bluoscompanion_1.3.1_tizen.wgt
-npm run build:android # Stage assets and build dist/io.github.tuvalo.bluoscompanion_1.3.1_googletv.apk
+npm run build:tizen  # Stage dist/tizen/ and build dist/io.github.tuvalo.bluoscompanion_1.3.2_tizen.wgt
+npm run build:android # Stage assets and build dist/io.github.tuvalo.bluoscompanion_1.3.2_googletv.apk
 ```
 
 ---

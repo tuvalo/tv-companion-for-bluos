@@ -32,7 +32,7 @@ This guide walks through installing **TV Companion for BluOS** onto a **Samsung 
 
 ### Download Prebuilt `.wgt` (Recommended)
 
-1. Go to the [GitHub Releases](https://github.com/tuvalo/tv-companion-for-bluos/releases) page and open the latest **pre-release** (while real-TV testing wraps up).
+1. Go to the [GitHub Releases](https://github.com/tuvalo/tv-companion-for-bluos/releases) page and open the latest release.
 2. Download `io.github.tuvalo.bluoscompanion_<version>_tizen.wgt` (and optionally verify it against `SHA256SUMS.txt`).
 
 ### Build Locally from Source

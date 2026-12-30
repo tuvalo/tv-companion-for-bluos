@@ -37,8 +37,7 @@ jobs:
       - name: Build .ipk package
         run: npm run build:ipk
 
-      - name: Build Samsung Tizen .wgt package (pre-releases only while Tizen is in beta)
-        if: contains(github.ref_name, '-')
+      - name: Build Samsung Tizen .wgt package
         run: npm run build:tizen
 
       - name: Build signed Google TV / Android TV .apk package
