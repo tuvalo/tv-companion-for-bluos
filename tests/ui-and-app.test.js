@@ -1171,6 +1171,69 @@ test('Airable Live Radio UI & AppController: empty artist hides subtitle, LIVE i
       assert.equal(progressBar.hidden, false);
       assert.equal(timeRow.hidden, false);
       assert.equal(liveIndicator.hidden, true);
+
+      // Tuning in mid-commercial with multi-segment station name trims badge to first segment only
+      uiMgr.renderNowPlaying({
+        state: 'stream',
+        title: 'NPO Radio 2 - NPO Radio 2 Top 2000 - NPO',
+        artist: '',
+        album: '',
+        station: 'NPO Radio 2 - NPO Radio 2 Top 2000 - NPO',
+        service: 'Radio',
+        quality: '192',
+        streamUrl: 'Airable:radio:https://7818664144.airable.io/radio/station/1649039696902036',
+        isLiveRadio: true,
+        radioHasTrack: false,
+        secs: 112,
+        totlen: 0
+      }, null, Config.loadSettings());
+      assert.equal(elements['audio-service-name'].textContent, 'Radio \u2014 NPO Radio 2');
+      assert.equal(elements['track-title'].textContent, 'NPO Radio 2 - NPO Radio 2 Top 2000 - NPO');
+
+      // Remembering a clean station name keeps the badge stable during later commercial bumpers
+      const npoUrl = 'Airable:radio:https://7818664144.airable.io/radio/station/999999';
+      uiMgr.renderNowPlaying({
+        state: 'stream',
+        title: 'Some Song',
+        artist: 'Some Artist',
+        station: 'NPO Radio 2',
+        service: 'Radio',
+        quality: '192',
+        streamUrl: npoUrl,
+        isLiveRadio: true,
+        radioHasTrack: true,
+        totlen: 0
+      }, null, Config.loadSettings());
+      assert.equal(elements['audio-service-name'].textContent, 'Radio \u2014 NPO Radio 2');
+
+      uiMgr.renderNowPlaying({
+        state: 'stream',
+        title: 'Sponsor Break - NPO Radio 2 - NPO',
+        artist: '',
+        station: 'Sponsor Break - NPO Radio 2 - NPO',
+        service: 'Radio',
+        quality: '192',
+        streamUrl: npoUrl,
+        isLiveRadio: true,
+        radioHasTrack: false,
+        totlen: 0
+      }, null, Config.loadSettings());
+      assert.equal(elements['audio-service-name'].textContent, 'Radio \u2014 NPO Radio 2');
+      assert.equal(elements['track-title'].textContent, 'Sponsor Break - NPO Radio 2 - NPO');
+
+      // Non-isLiveRadio services (e.g. Radio Paradise) keep station verbatim
+      uiMgr.renderNowPlaying({
+        state: 'stream',
+        title: 'Track',
+        artist: 'Artist',
+        station: 'Mellow Mix - HD',
+        service: 'Radio Paradise',
+        quality: 'cd',
+        streamUrl: 'RadioParadise:/1:4/Mellow%20Mix',
+        isLiveRadio: false,
+        totlen: 299
+      }, null, Config.loadSettings());
+      assert.equal(elements['audio-service-name'].textContent, 'Radio Paradise \u2014 Mellow Mix - HD');
     } finally {
       global.document.querySelector = origQS;
     }

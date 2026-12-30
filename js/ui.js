@@ -332,6 +332,7 @@
     this._handlers = {};
     this._currentArtworkUrl = '';
     this._failedArtworkUrls = {};
+    this._liveRadioStationByUrl = Object.create(null);
     this._activeViewId = '';
     this._activeLyricIndex = -1;
     this._lyricLineEls = [];
@@ -1199,6 +1200,29 @@
     return 'External Audio Input';
   }
 
+  UIManager.prototype._resolveLiveRadioBadgeStation = function (status) {
+    var s = status || {};
+    if (!this._liveRadioStationByUrl) {
+      this._liveRadioStationByUrl = Object.create(null);
+    }
+    var rawStation = s.station ? String(s.station).trim() : '';
+    var urlKey = s.streamUrl ? String(s.streamUrl).trim().toLowerCase() : '';
+    if (!rawStation) {
+      return (urlKey && this._liveRadioStationByUrl[urlKey]) ? this._liveRadioStationByUrl[urlKey] : '';
+    }
+    var match = /\s+(?:-|\u2013|\u2014|\|)\s+/.exec(rawStation);
+    if (!match) {
+      if (urlKey) {
+        this._liveRadioStationByUrl[urlKey] = rawStation;
+      }
+      return rawStation;
+    }
+    if (urlKey && this._liveRadioStationByUrl[urlKey]) {
+      return this._liveRadioStationByUrl[urlKey];
+    }
+    return rawStation.slice(0, match.index).trim() || rawStation;
+  };
+
   UIManager.prototype.renderNowPlaying = function (status, metadata, settings) {
     var s = status || {};
     this._lastSignalStatus = status || null;
@@ -1253,7 +1277,9 @@
     var qualityEl = byId('audio-quality-text');
     if (formatBadge && serviceEl && qualityEl) {
       var serviceText = s.service ? String(s.service).trim() : '';
-      var stationText = s.station ? String(s.station).trim() : '';
+      var stationText = isLiveRadio
+        ? this._resolveLiveRadioBadgeStation(s)
+        : (s.station ? String(s.station).trim() : '');
       if (serviceText && stationText && serviceText.toLowerCase() !== stationText.toLowerCase()) {
         serviceText = serviceText + ' \u2014 ' + stationText;
       } else if (!serviceText && stationText) {
