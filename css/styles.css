@@ -319,6 +319,12 @@ body.is-android-tv #tv-shell {
   height: 100%;
 }
 
+/* Native packaged TV apps (.wgt / .apk) always run fullscreen */
+body.is-tizen-tv #btn-fullscreen,
+body.is-android-tv #btn-fullscreen {
+  display: none;
+}
+
 /* Keep initial boot hidden until mode, track layout, and initial OLED placement settle */
 body.is-app-booting #tv-shell,
 body.is-app-booting #ambient-backdrop {

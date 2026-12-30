@@ -652,8 +652,14 @@
 
     var fsBtn = byId('btn-fullscreen');
     if (fsBtn) {
+      var Platform = root.BluOSTV && root.BluOSTV.Platform;
+      var isStandaloneTvApp = Boolean(
+        isFileOrigin ||
+        (Platform && typeof Platform.isTizen === 'function' && Platform.isTizen()) ||
+        (Platform && typeof Platform.isAndroidTV === 'function' && Platform.isAndroidTV())
+      );
       var canFs = Boolean(
-        !isFileOrigin &&
+        !isStandaloneTvApp &&
         (
           typeof document.documentElement.requestFullscreen === 'function' ||
           typeof document.documentElement.webkitRequestFullscreen === 'function'

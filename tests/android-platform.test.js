@@ -186,3 +186,67 @@ test('build-android.js rewrites viewport to 1920px, excludes demo assets, and co
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });
+
+test('UIManager.applyTvSafeArea hides #btn-fullscreen on Android TV (.apk) and Tizen (.wgt), keeps it on http browser / webOS browser', () => {
+  const UI = require('../js/ui.js');
+  const origDoc = globalThis.document;
+  const origWin = globalThis.window;
+  const origBluOSTV = globalThis.BluOSTV;
+
+  function runScenario({ protocol, isTizen, isAndroidTV, isWebOS }) {
+    const fsBtn = {
+      hidden: false,
+      attrs: {},
+      setAttribute(k, v) { this.attrs[k] = String(v); }
+    };
+    const fsGlyph = { textContent: '', firstChild: null, appendChild() {}, removeChild() {} };
+    const docEl = {
+      style: { setProperty() {} },
+      requestFullscreen() {}
+    };
+    globalThis.document = {
+      documentElement: docEl,
+      body: { classList: { contains: () => false } },
+      getElementById: (id) => (id === 'btn-fullscreen' ? fsBtn : (id === 'fullscreen-glyph' ? fsGlyph : null)),
+      querySelector: () => null,
+      createElementNS: () => ({ setAttribute() {}, appendChild() {} })
+    };
+    globalThis.window = {
+      location: { protocol },
+      innerHeight: 1080,
+      scrollY: 0,
+      scrollTo() {},
+      matchMedia: () => ({ matches: false })
+    };
+    const savedPlatform = globalThis.BluOSTV.Platform;
+    globalThis.BluOSTV.Platform = {
+      isTizen: () => Boolean(isTizen),
+      isAndroidTV: () => Boolean(isAndroidTV),
+      isWebOS: () => Boolean(isWebOS)
+    };
+    try {
+      UI.applyTvSafeArea();
+    } finally {
+      globalThis.BluOSTV.Platform = savedPlatform;
+    }
+    return fsBtn.hidden;
+  }
+
+  try {
+    // Android TV APK over http://localhost/ -> hidden
+    assert.equal(runScenario({ protocol: 'http:', isAndroidTV: true }), true);
+    // Tizen WGT over http:// or file:// -> hidden
+    assert.equal(runScenario({ protocol: 'http:', isTizen: true }), true);
+    assert.equal(runScenario({ protocol: 'file:', isTizen: true }), true);
+    // LG webOS IPK over file:// -> hidden
+    assert.equal(runScenario({ protocol: 'file:', isWebOS: true }), true);
+    // LG webOS TV Browser over http:// -> visible
+    assert.equal(runScenario({ protocol: 'http:', isWebOS: true }), false);
+    // Desktop browser over http:// -> visible
+    assert.equal(runScenario({ protocol: 'http:' }), false);
+  } finally {
+    globalThis.document = origDoc;
+    globalThis.window = origWin;
+    globalThis.BluOSTV = origBluOSTV;
+  }
+});
