@@ -33,6 +33,8 @@
   var isPlaceholderTitle = U.isPlaceholderTitle;
   var isPlaceholderAlbum = U.isPlaceholderAlbum;
   var isNonTrackInput = U.isNonTrackInput;
+  var isStationOnlyRadio = U.isStationOnlyRadio;
+  var isSameOrCurrentArtist = U.isSameOrCurrentArtist;
   var normalizeKeyPart = U.normalizeKeyPart;
   var buildVersionedCacheKey = U.buildVersionedCacheKey;
   var toArray = U.toArray;
@@ -1331,8 +1333,33 @@
           return emptyResult;
         }
 
-        if ((!norm.title && !norm.artist) || (isPlaceholderTitle(norm.title) && isPlaceholderArtist(norm.artist))) {
+        if (isStationOnlyRadio(norm)) {
+          self._logDecision('metadata.lyrics', 'skipped_station_only_radio', {
+            title: norm.title,
+            station: norm.station,
+            service: norm.service
+          });
           return emptyResult;
+        }
+
+        if (isPlaceholderTitle(norm.title) || isPlaceholderArtist(norm.artist)) {
+          self._logDecision('metadata.lyrics', 'skipped_placeholder_title_or_artist', {
+            title: norm.title,
+            artist: norm.artist
+          });
+          return emptyResult;
+        }
+
+        var forceUnsynced = Boolean(opts.forceUnsynced || (norm.isLiveRadio && !(norm.duration > 0)));
+        function applyRadioUnsyncedOverride(lyricsObj) {
+          if (!forceUnsynced || !lyricsObj || !lyricsObj.synced) {
+            return lyricsObj;
+          }
+          return Object.assign({}, lyricsObj, {
+            synced: false,
+            lines: [],
+            offsetMs: 0
+          });
         }
 
         var settings = self._safeGetSettings();
@@ -1347,7 +1374,7 @@
               linesCount: Array.isArray(cached.lines) ? cached.lines.length : 0,
               hasPlain: Boolean(cached.plainLyrics)
             });
-            return cached;
+            return applyRadioUnsyncedOverride(cached);
           }
 
           var parser = getLrcParser();
@@ -1428,7 +1455,7 @@
                 ttlDays: exactTtl
               });
               return self._cacheSet(cacheKey, exactFormatted, exactTtl).then(function () {
-                return exactFormatted;
+                return applyRadioUnsyncedOverride(exactFormatted);
               });
             }
 
@@ -1556,11 +1583,11 @@
                 });
                 if (!hadTransientError && (!searchRes.networkError || bestCandidate)) {
                   return self._cacheSet(cacheKey, formatted, ttlDays).then(function () {
-                    return formatted;
+                    return applyRadioUnsyncedOverride(formatted);
                   });
                 }
 
-                return formatted;
+                return applyRadioUnsyncedOverride(formatted);
               });
             });
           });
@@ -2244,6 +2271,13 @@
               var firstHit = (acrRes && acrRes.ok && Array.isArray(acrRes.data) && acrRes.data.length > 0)
                 ? acrRes.data[0]
                 : null;
+              if (firstHit && trimStr(firstHit.artist_credit_name) && !isSameOrCurrentArtist(firstHit.artist_credit_name, norm.artist)) {
+                self._logDecision('metadata.related', 'listenbrainz_acr_artist_mismatch', {
+                  queriedArtist: norm.artist,
+                  returnedArtist: trimStr(firstHit.artist_credit_name)
+                });
+                firstHit = null;
+              }
               var recordingMbid = firstHit ? trimStr(firstHit.recording_mbid) : '';
               var artistMbid = (firstHit && Array.isArray(firstHit.artist_mbids) && firstHit.artist_mbids.length > 0)
                 ? trimStr(firstHit.artist_mbids[0])
@@ -2265,11 +2299,19 @@
 
               return lookupPromise.then(function (lkRes) {
                 if (lkRes && lkRes.ok && lkRes.data && typeof lkRes.data === 'object') {
-                  if (!recordingMbid && trimStr(lkRes.data.recording_mbid)) {
-                    recordingMbid = trimStr(lkRes.data.recording_mbid);
-                  }
-                  if (!artistMbid && Array.isArray(lkRes.data.artist_mbids) && lkRes.data.artist_mbids.length > 0) {
-                    artistMbid = trimStr(lkRes.data.artist_mbids[0]);
+                  var lkArtist = trimStr(lkRes.data.artist_credit_name);
+                  if (lkArtist && !isSameOrCurrentArtist(lkArtist, norm.artist)) {
+                    self._logDecision('metadata.related', 'listenbrainz_lookup_artist_mismatch', {
+                      queriedArtist: norm.artist,
+                      returnedArtist: lkArtist
+                    });
+                  } else {
+                    if (!recordingMbid && trimStr(lkRes.data.recording_mbid)) {
+                      recordingMbid = trimStr(lkRes.data.recording_mbid);
+                    }
+                    if (!artistMbid && Array.isArray(lkRes.data.artist_mbids) && lkRes.data.artist_mbids.length > 0) {
+                      artistMbid = trimStr(lkRes.data.artist_mbids[0]);
+                    }
                   }
                 }
                 if (artistMbid) {

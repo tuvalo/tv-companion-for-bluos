@@ -1083,3 +1083,211 @@ test('Player Switcher popover: no scan button, handles 1-player & multi-player m
     }
   });
 });
+
+test('Airable Live Radio UI & AppController: empty artist hides subtitle, LIVE indicator toggles cleanly, connecting & settle debounce gate fetchAll', async () => {
+  const timeRow = createMockElement('div', '');
+  const progressBar = createMockElement('div', 'progress-bar');
+  const liveIndicator = createMockElement('div', 'live-indicator');
+  liveIndicator.hidden = true;
+  const progressSection = createMockElement('div', '');
+  progressSection.querySelector = (sel) => (sel === '.time-row' ? timeRow : null);
+  progressSection.appendChild(progressBar);
+  progressSection.appendChild(timeRow);
+  progressSection.appendChild(liveIndicator);
+
+  const audioFormatBadge = createMockElement('button', 'audio-format-badge');
+  const pillSep = createMockElement('span', '');
+  audioFormatBadge.querySelector = () => pillSep;
+
+  const elements = {
+    'track-title': createMockElement('h1', 'track-title'),
+    'track-artist': createMockElement('p', 'track-artist'),
+    'track-album': createMockElement('p', 'track-album'),
+    'audio-format-badge': audioFormatBadge,
+    'audio-service-name': createMockElement('span', 'audio-service-name'),
+    'audio-quality-text': createMockElement('span', 'audio-quality-text'),
+    'progress-bar': progressBar,
+    'live-indicator': liveIndicator,
+    'time-elapsed': createMockElement('span', 'time-elapsed'),
+    'time-total': createMockElement('span', 'time-total'),
+    'progress-fill': createMockElement('div', 'progress-fill'),
+    'progress-thumb': createMockElement('div', 'progress-thumb'),
+    'demo-badge': createMockElement('span', 'demo-badge'),
+    'transport-controls': createMockElement('div', 'transport-controls'),
+    'volume-controls': createMockElement('div', 'volume-controls'),
+    'volume-value': createMockElement('span', 'volume-value')
+  };
+
+  await withMockDocument(elements, async () => {
+    const origQS = global.document.querySelector;
+    global.document.querySelector = (sel) => {
+      if (sel && sel.includes('.progress-section')) return progressSection;
+      return origQS ? origQS(sel) : null;
+    };
+    try {
+      const uiMgr = new UIManager();
+      uiMgr.renderNowPlaying({
+        state: 'stream',
+        title: 'גלגלצ',
+        artist: '',
+        album: '',
+        station: 'גלגלצ',
+        service: 'Radio',
+        quality: '128',
+        streamUrl: 'Airable:radio:https://7818664144.airable.io/radio/station/5769765987992287',
+        isLiveRadio: true,
+        radioHasTrack: false,
+        secs: 42,
+        totlen: 0
+      }, null, Config.loadSettings());
+
+      assert.equal(elements['track-title'].textContent, 'גלגלצ');
+      assert.equal(elements['track-artist'].textContent, '');
+      assert.equal(elements['track-artist'].hidden, true);
+      assert.equal(elements['audio-service-name'].textContent, 'Radio \u2014 גלגלצ');
+      assert.equal(progressSection.hidden, false);
+      assert.equal(progressSection.classList.contains('is-live-stream'), true);
+      assert.equal(progressBar.hidden, true);
+      assert.equal(timeRow.hidden, true);
+      assert.equal(liveIndicator.hidden, false);
+
+      // Switching back to a normal TIDAL track restores progress bar and artist line
+      uiMgr.renderNowPlaying({
+        state: 'play',
+        title: 'Bet',
+        artist: 'Snarky Puppy',
+        album: 'Bet',
+        service: 'TIDAL',
+        quality: 'hd',
+        isLiveRadio: false,
+        radioHasTrack: false,
+        secs: 124,
+        totlen: 334
+      }, null, Config.loadSettings());
+
+      assert.equal(elements['track-artist'].textContent, 'Snarky Puppy');
+      assert.equal(elements['track-artist'].hidden, false);
+      assert.equal(progressSection.classList.contains('is-live-stream'), false);
+      assert.equal(progressBar.hidden, false);
+      assert.equal(timeRow.hidden, false);
+      assert.equal(liveIndicator.hidden, true);
+    } finally {
+      global.document.querySelector = origQS;
+    }
+  });
+
+  // AppController connecting gate + settle debounce + station-only skip
+  const prevUI = globalThis.BluOSTV.UI;
+  const prevMetadata = globalThis.BluOSTV.Metadata;
+  globalThis.BluOSTV.Metadata = require('../js/metadata.js');
+  globalThis.BluOSTV.UI = {
+    clearStageViews: () => {},
+    clearShowcaseWings: () => {},
+    hideShowcaseWingWhisper: () => {},
+    renderNowPlaying: () => {},
+    updateProgress: () => {},
+    updateActiveLyric: () => {},
+    setShowcaseMode: () => {},
+    setCyclePausedState: () => {},
+    setKeepScreenAwake: () => {},
+    setProgressPauseDimmed: () => {},
+    setShowcaseDimmed: () => {},
+    setAppBooting: () => {},
+    renderAllViews: () => {},
+    renderStageNavigation: () => {}
+  };
+
+  await withMockDocument({}, async () => {
+    try {
+      const fetchCalls = [];
+      const ctrl = new AppController();
+      ctrl._radioSettleDelayMs = 40;
+      ctrl.state.settings = Config.loadSettings();
+      ctrl._syncAdaptiveAccentColor = () => {};
+      ctrl.metadataEngine = {
+        fetchAll: (status) => {
+          fetchCalls.push({ title: status.title, artist: status.artist });
+          return Promise.resolve({ views: [], shouldFallbackToShowcase: true });
+        }
+      };
+
+      // 1. Station-only radio skips fetchAll and falls back to Showcase
+      ctrl._handleBluOSStatus({
+        state: 'stream',
+        title: 'גלגלצ',
+        artist: '',
+        album: '',
+        station: 'גלגלצ',
+        service: 'Radio',
+        isLiveRadio: true,
+        radioHasTrack: false,
+        totlen: 0
+      });
+      await new Promise((r) => setTimeout(r, 60));
+      assert.equal(fetchCalls.length, 0);
+      assert.equal(ctrl.state.autoFallbackShowcase, true);
+
+      // 2. Track-bearing radio in 'connecting' waits until 'stream' + settle delay
+      ctrl._handleBluOSStatus({
+        state: 'connecting',
+        title: 'We Three Kings',
+        artist: 'Ella Fitzgerald',
+        album: '',
+        station: 'Christmas FM Classics',
+        service: 'Radio',
+        isLiveRadio: true,
+        radioHasTrack: true,
+        totlen: 0
+      });
+      await new Promise((r) => setTimeout(r, 60));
+      assert.equal(fetchCalls.length, 0);
+
+      ctrl._handleBluOSStatus({
+        state: 'stream',
+        title: 'We Three Kings',
+        artist: 'Ella Fitzgerald',
+        album: '',
+        station: 'Christmas FM Classics',
+        service: 'Radio',
+        isLiveRadio: true,
+        radioHasTrack: true,
+        totlen: 0
+      });
+      assert.equal(fetchCalls.length, 0);
+      await new Promise((r) => setTimeout(r, 60));
+      assert.equal(fetchCalls.length, 1);
+      assert.deepEqual(fetchCalls[0], { title: 'We Three Kings', artist: 'Ella Fitzgerald' });
+
+      // 3. Changing track before settle timer expires cancels first fetch
+      ctrl._handleBluOSStatus({
+        state: 'stream',
+        title: 'First Song',
+        artist: 'Band A',
+        album: '',
+        station: 'WXPN',
+        service: 'Radio',
+        isLiveRadio: true,
+        radioHasTrack: true,
+        totlen: 0
+      });
+      await new Promise((r) => setTimeout(r, 15));
+      ctrl._handleBluOSStatus({
+        state: 'stream',
+        title: 'Second Song',
+        artist: 'Band B',
+        album: '',
+        station: 'WXPN',
+        service: 'Radio',
+        isLiveRadio: true,
+        radioHasTrack: true,
+        totlen: 0
+      });
+      await new Promise((r) => setTimeout(r, 60));
+      assert.equal(fetchCalls.length, 2);
+      assert.deepEqual(fetchCalls[1], { title: 'Second Song', artist: 'Band B' });
+    } finally {
+      globalThis.BluOSTV.UI = prevUI;
+      globalThis.BluOSTV.Metadata = prevMetadata;
+    }
+  });
+});

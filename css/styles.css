@@ -1169,6 +1169,50 @@ body.mode-showcase .showcase-wing-whisper.is-visible {
   color: var(--text-muted);
 }
 
+.live-indicator {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 0.45rem;
+  font-size: 0.92rem;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+  padding: 0.2rem 0;
+}
+
+.live-indicator[hidden] {
+  display: none;
+}
+
+.live-dot {
+  width: 0.48rem;
+  height: 0.48rem;
+  border-radius: 50%;
+  background: var(--dot-color, var(--accent-cyan));
+  flex-shrink: 0;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .live-dot {
+    animation: livePulse 2.4s ease-in-out infinite;
+  }
+}
+
+@keyframes livePulse {
+  0%, 100% {
+    opacity: 0.95;
+  }
+  50% {
+    opacity: 0.35;
+  }
+}
+
+body.mode-showcase .live-indicator {
+  justify-content: center;
+}
+
 /* Transport & Volume Controls */
 .controls-strip {
   width: 100%;

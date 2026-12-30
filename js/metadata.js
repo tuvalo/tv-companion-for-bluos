@@ -44,6 +44,7 @@
   var isPlaceholderArtist = U.isPlaceholderArtist;
   var isPlaceholderTitle = U.isPlaceholderTitle;
   var isNonTrackInput = U.isNonTrackInput;
+  var isStationOnlyRadio = U.isStationOnlyRadio;
   var normalizeKeyPart = U.normalizeKeyPart;
   var buildVersionedCacheKey = U.buildVersionedCacheKey;
   var isObsoleteCacheKey = U.isObsoleteCacheKey;
@@ -524,11 +525,54 @@
         });
       }
 
+      if (isStationOnlyRadio(norm)) {
+        self._logDecision('metadata.fetchAll', 'skipped_station_only_radio', {
+          title: norm.title,
+          station: norm.station,
+          service: norm.service,
+          streamUrl: norm.streamUrl
+        });
+        return notify('coverArt', self.fetchCoverArt(norm, { signal: opts.signal || null })).then(function (coverArt) {
+          var stationMeta = {
+            track: norm,
+            coverArt: coverArt || emptyCover,
+            lyrics: emptyLyrics,
+            artist: null,
+            album: null,
+            anecdotes: null,
+            credits: null,
+            crossovers: null,
+            gallery: null,
+            tracklist: null,
+            mbTracklist: null,
+            whispers: null,
+            related: null,
+            isStationOnlyRadio: true
+          };
+          var stationViews = buildAvailableViews(stationMeta, enabledViews);
+          stationMeta.views = stationViews.views;
+          stationMeta.shouldFallbackToShowcase = stationViews.shouldFallbackToShowcase;
+          self._logDecision('metadata.fetchAll', 'completed_station_only_radio', {
+            viewIds: stationViews.views.map(function (v) { return v.id; }),
+            shouldFallbackToShowcase: stationMeta.shouldFallbackToShowcase,
+            coverArt: (coverArt && coverArt.source) ? coverArt.source : 'none'
+          });
+          return stationMeta;
+        });
+      }
+
       var captured = { albumWikiPage: null, mbReleaseData: null };
       if (typeof self._markTrackStartForGemini === 'function') {
-        self._markTrackStartForGemini(opts.signal || null);
+        if (norm.isLiveRadio) {
+          self._markTrackStartForGemini(opts.signal || null, self.radioGeminiSettleDelayMs);
+        } else {
+          self._markTrackStartForGemini(opts.signal || null);
+        }
       }
       var fetchOpts = { signal: opts.signal || null };
+      var lyricsFetchOpts = (norm.isLiveRadio && !(norm.duration > 0))
+        ? { signal: opts.signal || null, forceUnsynced: true }
+        : fetchOpts;
       var creditsFetchOpts = {
         signal: opts.signal || null,
         onAlbumWikiPage: function (page) { captured.albumWikiPage = page; }
@@ -539,7 +583,7 @@
       };
 
       var coverArtTask = self.fetchCoverArt(norm, fetchOpts);
-      var lyricsTask = enabledViews.lyrics ? self.fetchLyrics(norm, fetchOpts) : Promise.resolve(emptyLyrics);
+      var lyricsTask = enabledViews.lyrics ? self.fetchLyrics(norm, lyricsFetchOpts) : Promise.resolve(emptyLyrics);
       var artistTask = enabledViews.artist ? self.fetchArtistProfile(norm, fetchOpts) : Promise.resolve(null);
       var albumTask = enabledViews.album ? self.fetchAlbumDeepDive(norm, fetchOpts) : Promise.resolve(null);
       var creditsTask = enabledViews.credits ? self.fetchCredits(norm, creditsFetchOpts) : Promise.resolve(null);
@@ -751,6 +795,7 @@
     isValidTrackWikipediaSummary: isValidTrackWikipediaSummary,
     isValidAlbumWikipediaSummary: isValidAlbumWikipediaSummary,
     isNonTrackInput: isNonTrackInput,
+    isStationOnlyRadio: isStationOnlyRadio,
     CACHE_VERSIONS: CACHE_VERSIONS,
     buildVersionedCacheKey: buildVersionedCacheKey,
     isObsoleteCacheKey: isObsoleteCacheKey

@@ -52,6 +52,7 @@
   var EXPLORE_MAX_DEPTH = 3;
   var EXPLORE_IDLE_TIMEOUT_MS = 3 * 60 * 1000;
   var PINNED_VIEW_HOLD_TIMEOUT_MS = 3000;
+  var DEFAULT_RADIO_SETTLE_DELAY_MS = 1800;
   var VIEW_DISPLAY_LABELS = {
     lyrics: 'Lyrics',
     credits: 'Credits',
@@ -172,6 +173,8 @@
       settledMetadataSections: Object.create(null),
       pinnedHoldActive: false,
       pinnedHoldExpired: false,
+      pendingRadioFetchKey: '',
+      pendingRadioFetchId: 0,
       manualOverrideUntil: 0,
       lastViewSwitchAt: Date.now(),
       lastAnecdoteSwitchAt: Date.now(),
@@ -239,6 +242,9 @@
     this._tickTimer = null;
     this._pinnedHoldTimer = null;
     this._pinnedHoldTimeoutMs = PINNED_VIEW_HOLD_TIMEOUT_MS;
+    this._radioSettleTimer = null;
+    this._radioSettleDelayMs = DEFAULT_RADIO_SETTLE_DELAY_MS;
+    this._pendingRadioFetchCtx = null;
     this._startupPruneTimer = null;
     this._metadataAbortController = null;
     this._exploreAbortController = null;
@@ -2417,6 +2423,24 @@
     if (trackKey !== this.state.currentTrackKey) {
       this._onTrackChanged(trackKey, status);
     } else {
+      if (status && status.isLiveRadio) {
+        if (status.state === 'stop' || status.state === 'pause') {
+          this._clearRadioSettleTimer();
+          this.state.pendingRadioFetchKey = '';
+          this.state.pendingRadioFetchId = 0;
+        } else if (
+          this.state.pendingRadioFetchKey === trackKey &&
+          status.radioHasTrack &&
+          (status.state === 'stream' || status.state === 'play') &&
+          this._pendingRadioFetchCtx &&
+          this._pendingRadioFetchCtx.fetchId === this.state.trackFetchId
+        ) {
+          var pendingCtx = this._pendingRadioFetchCtx;
+          this.state.pendingRadioFetchKey = '';
+          this.state.pendingRadioFetchId = 0;
+          this._scheduleRadioMetadataFetch(status, pendingCtx.fetchId, pendingCtx.abortSignal, pendingCtx);
+        }
+      }
       var effectiveSecs = this._resolveEffectiveSecs(status);
       if (this.albumSessionTracker && status && typeof status.secs === 'number') {
         this.albumSessionTracker.updatePlaybackProgress(effectiveSecs);
@@ -2782,13 +2806,19 @@
       return;
     }
 
+    this._clearRadioSettleTimer();
+    this.state.pendingRadioFetchKey = '';
+    this.state.pendingRadioFetchId = 0;
+
     var isNonTrack = this._isNonTrackInputStatus(status);
-    this.state.autoFallbackShowcase = isNonTrack;
-    if (isNonTrack) {
+    var isLiveRadio = Boolean(status && status.isLiveRadio);
+    var isStationOnlyRadio = this._isStationOnlyRadioStatus(status);
+    this.state.autoFallbackShowcase = isNonTrack || isStationOnlyRadio;
+    if (isNonTrack || isStationOnlyRadio) {
       this._endPinnedViewHold(false);
     }
     if (this.state.exploreTrail && this.state.exploreTrail.length > 0) {
-      if (!trackKey || isNonTrack) {
+      if (!trackKey || isNonTrack || isStationOnlyRadio) {
         this.exitExploreToLive();
       } else {
         this.state.exploreTrackChangedInfo = (status && status.title)
@@ -2804,7 +2834,20 @@
     var abortSignal = abortController ? abortController.signal : null;
     this._syncAdaptiveAccentColor(abortSignal);
 
-    if (!isNonTrack && this.albumSessionTracker && this.bluosController && typeof this.bluosController.fetchPlaylistQueue === 'function') {
+    if (isStationOnlyRadio) {
+      this.state.settledMetadataSections.playlistQueue = true;
+      this.state.settledMetadataSections._final = true;
+      if (DebugLogger && typeof DebugLogger.logDecision === 'function') {
+        DebugLogger.logDecision('metadata.fetchAll', 'skipped_station_only_radio', {
+          title: status && status.title ? status.title : '',
+          station: status && status.station ? status.station : '',
+          service: status && status.service ? status.service : ''
+        });
+      }
+      return;
+    }
+
+    if (!isNonTrack && !isLiveRadio && this.albumSessionTracker && this.bluosController && typeof this.bluosController.fetchPlaylistQueue === 'function') {
       Promise.resolve(this.bluosController.fetchPlaylistQueue({
         signal: abortSignal
       })).then(function (playlist) {
@@ -2840,20 +2883,85 @@
       this._startPinnedViewHold(fetchId);
     }
 
+    var fetchContext = {
+      fetchId: fetchId,
+      abortSignal: abortSignal,
+      preservedGallery: preservedGallery,
+      preservedTracklist: preservedTracklist,
+      bluosEnabled: bluosEnabled,
+      continuingSameAlbumSession: continuingSameAlbumSession,
+      prevAlbumWhispers: prev.prevAlbumWhispers,
+      prevAlbumStories: prev.prevAlbumStories
+    };
+
+    if (isLiveRadio && status.radioHasTrack) {
+      if (status.state === 'connecting') {
+        this.state.pendingRadioFetchKey = trackKey;
+        this.state.pendingRadioFetchId = fetchId;
+        this._pendingRadioFetchCtx = fetchContext;
+        if (DebugLogger && typeof DebugLogger.logDecision === 'function') {
+          DebugLogger.logDecision('metadata.fetchAll', 'deferred_radio_connecting', {
+            trackKey: trackKey,
+            station: status.station || ''
+          });
+        }
+        return;
+      }
+      this._scheduleRadioMetadataFetch(status, fetchId, abortSignal, fetchContext);
+      return;
+    }
+
+    this._startMetadataFetch(status, fetchId, abortSignal, fetchContext);
+  };
+
+  AppController.prototype._clearRadioSettleTimer = function () {
+    if (this._radioSettleTimer !== null) {
+      clearTimeout(this._radioSettleTimer);
+      this._radioSettleTimer = null;
+    }
+    this._pendingRadioFetchCtx = null;
+  };
+
+  AppController.prototype._scheduleRadioMetadataFetch = function (status, fetchId, abortSignal, fetchContext) {
+    var self = this;
+    this._clearRadioSettleTimer();
+    var delayMs = (typeof this._radioSettleDelayMs === 'number' && Number.isFinite(this._radioSettleDelayMs) && this._radioSettleDelayMs >= 0)
+      ? this._radioSettleDelayMs
+      : DEFAULT_RADIO_SETTLE_DELAY_MS;
+    if (delayMs <= 0) {
+      this._startMetadataFetch(status, fetchId, abortSignal, fetchContext);
+      return;
+    }
+    this._radioSettleTimer = setTimeout(function () {
+      self._radioSettleTimer = null;
+      if (fetchId !== self.state.trackFetchId || (abortSignal && abortSignal.aborted)) {
+        return;
+      }
+      self._startMetadataFetch(status, fetchId, abortSignal, fetchContext);
+    }, delayMs);
+    if (this._radioSettleTimer && typeof this._radioSettleTimer.unref === 'function') {
+      this._radioSettleTimer.unref();
+    }
+  };
+
+  AppController.prototype._startMetadataFetch = function (status, fetchId, abortSignal, fetchContext) {
+    var self = this;
+    var DebugLogger = root.BluOSTV.DebugLogger;
+    var ctx = fetchContext || {};
     this.metadataEngine.fetchAll(status, {
       signal: abortSignal,
       albumSession: this.albumSessionTracker ? this.albumSessionTracker.getPromptContext() : null,
       getAlbumSession: function () { return self.albumSessionTracker ? self.albumSessionTracker.getPromptContext() : null; },
       getPlaylistQueue: function () { return self.state.lastPlaylistQueue || null; },
       showcaseActive: this._isEffectiveShowcase(),
-      preservedGallery: preservedGallery,
-      preservedTracklist: preservedTracklist,
+      preservedGallery: ctx.preservedGallery || null,
+      preservedTracklist: ctx.preservedTracklist || null,
       preservedAlbumBaseline: this.state.preservedAlbumCreditsBaseline || null,
       playlistQueue: this.state.lastPlaylistQueue,
       canMovePlayback: status ? status.canMovePlayback : undefined,
-      enablePlaybackControls: bluosEnabled,
-      preservedAlbumWhispers: continuingSameAlbumSession ? prev.prevAlbumWhispers : null,
-      preservedAlbumStories: continuingSameAlbumSession ? prev.prevAlbumStories : null,
+      enablePlaybackControls: ctx.bluosEnabled,
+      preservedAlbumWhispers: ctx.continuingSameAlbumSession ? ctx.prevAlbumWhispers : null,
+      preservedAlbumStories: ctx.continuingSameAlbumSession ? ctx.prevAlbumStories : null,
       onSection: function (sectionName, sectionValue) {
         if (fetchId !== self.state.trackFetchId) {
           return;
@@ -2881,6 +2989,14 @@
         self._syncAvailableViews(self.state.availableViews, true);
       }
     });
+  };
+
+  AppController.prototype._isStationOnlyRadioStatus = function (status) {
+    var Metadata = root.BluOSTV && root.BluOSTV.Metadata;
+    if (Metadata && typeof Metadata.isStationOnlyRadio === 'function') {
+      return Boolean(Metadata.isStationOnlyRadio(status));
+    }
+    return Boolean(status && status.isLiveRadio && !status.radioHasTrack);
   };
 
   AppController.prototype._isNonTrackInputStatus = function (status) {
@@ -3642,6 +3758,10 @@
     var LrcParser = root.BluOSTV.LrcParser;
     var UI = root.BluOSTV.UI;
     var meta = this.state.currentMetadata;
+    var st = this.state.lastStatus;
+    if (st && st.isLiveRadio && !(st.totlen > 0)) {
+      return;
+    }
     if (!LrcParser || !UI || !meta || !meta.lyrics || !meta.lyrics.synced) {
       return;
     }

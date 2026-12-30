@@ -33,6 +33,7 @@
   var resolveGeminiModelForTier = U.resolveGeminiModelForTier;
   var isRichGeminiModel = U.isRichGeminiModel;
   var DEFAULT_GEMINI_SETTLE_DELAY_MS = 1800;
+  var DEFAULT_RADIO_GEMINI_SETTLE_DELAY_MS = 9000;
   var DEFAULT_GEMINI_RPM_COOLDOWN_MS = 25000;
   var DEFAULT_GEMINI_RPD_COOLDOWN_MS = 15 * 60 * 1000;
 
@@ -88,6 +89,9 @@
     this.geminiSettleDelayMs = (typeof opts.geminiSettleDelayMs === 'number' && Number.isFinite(opts.geminiSettleDelayMs) && opts.geminiSettleDelayMs >= 0)
       ? opts.geminiSettleDelayMs
       : (this.fetchFn ? 0 : DEFAULT_GEMINI_SETTLE_DELAY_MS);
+    this.radioGeminiSettleDelayMs = (typeof opts.radioGeminiSettleDelayMs === 'number' && Number.isFinite(opts.radioGeminiSettleDelayMs) && opts.radioGeminiSettleDelayMs >= 0)
+      ? opts.radioGeminiSettleDelayMs
+      : (this.fetchFn ? 0 : DEFAULT_RADIO_GEMINI_SETTLE_DELAY_MS);
     this.geminiRpmCooldownMs = (typeof opts.geminiRpmCooldownMs === 'number' && Number.isFinite(opts.geminiRpmCooldownMs) && opts.geminiRpmCooldownMs >= 0)
       ? opts.geminiRpmCooldownMs
       : DEFAULT_GEMINI_RPM_COOLDOWN_MS;
@@ -1265,8 +1269,11 @@
     return null;
   };
 
-  MetadataEngine.prototype._markTrackStartForGemini = function (signal) {
-    var readyAt = this.geminiSettleDelayMs > 0 ? (this.nowFn() + this.geminiSettleDelayMs) : 0;
+  MetadataEngine.prototype._markTrackStartForGemini = function (signal, delayOverrideMs) {
+    var effectiveDelay = (typeof delayOverrideMs === 'number' && Number.isFinite(delayOverrideMs) && delayOverrideMs >= 0)
+      ? delayOverrideMs
+      : this.geminiSettleDelayMs;
+    var readyAt = effectiveDelay > 0 ? (this.nowFn() + effectiveDelay) : 0;
     this._defaultGeminiSettleUntil = readyAt;
     if (signal && this._signalSettleUntil) {
       this._signalSettleUntil.set(signal, readyAt);
@@ -1275,9 +1282,6 @@
   };
 
   MetadataEngine.prototype._getGeminiSettleRemainingMs = function (signal) {
-    if (this.geminiSettleDelayMs <= 0) {
-      return 0;
-    }
     var readyAt = (signal && this._signalSettleUntil && this._signalSettleUntil.has(signal))
       ? this._signalSettleUntil.get(signal)
       : this._defaultGeminiSettleUntil;

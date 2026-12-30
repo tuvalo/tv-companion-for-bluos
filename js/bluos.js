@@ -284,6 +284,45 @@
     };
   }
 
+  var RADIO_PLACEHOLDER_PART_RE = /^(?:unknown|unknown\s+artist|unknown\s+track|unknown\s+song|various|various\s+artists|n\/a|none|null|undefined)$/i;
+  var RADIO_URL_RE = /^(?:https?:\/\/|www\.)/i;
+  var RADIO_DOMAIN_RE = /\b[\w-]+\.(?:com|org|net|fm|io|co\.uk|co\.il)\b/i;
+  var RADIO_PUNCT_ONLY_RE = /^[-\s_.,:;!?|/\\•·]+$/;
+  var RADIO_TRACK_DELIM_RE = /\s+(?:-|\u2013|\u2014|\|)\s+/;
+
+  function parseAirableTrackTitle(rawTitle2, stationName) {
+    var raw = typeof rawTitle2 === 'string' ? rawTitle2.trim() : '';
+    if (!raw) {
+      return null;
+    }
+    if (RADIO_URL_RE.test(raw) || RADIO_DOMAIN_RE.test(raw)) {
+      return null;
+    }
+    var match = RADIO_TRACK_DELIM_RE.exec(raw);
+    if (!match) {
+      return null;
+    }
+    var artistPart = raw.slice(0, match.index).trim();
+    var titlePart = raw.slice(match.index + match[0].length).trim();
+    if (!artistPart || !titlePart) {
+      return null;
+    }
+    if (RADIO_PUNCT_ONLY_RE.test(artistPart) || RADIO_PUNCT_ONLY_RE.test(titlePart)) {
+      return null;
+    }
+    if (RADIO_PLACEHOLDER_PART_RE.test(artistPart) || RADIO_PLACEHOLDER_PART_RE.test(titlePart)) {
+      return null;
+    }
+    var stationLower = typeof stationName === 'string' ? stationName.trim().toLowerCase() : '';
+    if (stationLower && (artistPart.toLowerCase() === stationLower || titlePart.toLowerCase() === stationLower)) {
+      return null;
+    }
+    return {
+      artist: artistPart,
+      title: titlePart
+    };
+  }
+
   function parseStatusXml(xml) {
     var doc = tryDomParse(xml);
     var attrs = parseXmlAttributes(xml, 'status', doc);
@@ -303,19 +342,43 @@
       return Boolean(a && b && a.trim().toLowerCase() === b.trim().toLowerCase());
     }
 
+    var secsNum = Number(parseXmlTagText(xml, 'secs', doc));
+    var totlenNum = Number(parseXmlTagText(xml, 'totlen', doc));
     var serviceName = parseXmlTagText(xml, 'serviceName', doc) || parseXmlTagText(xml, 'service', doc) || '';
     var streamUrl = parseXmlTagText(xml, 'streamUrl', doc) || '';
     var isRadioParadise = /^radio\s*paradise$/i.test(serviceName.trim()) || /^radioparadise:/i.test(streamUrl.trim());
+    var isAirableRadio = !isRadioParadise &&
+      /^airable:radio:/i.test(streamUrl.trim()) &&
+      !(Number.isFinite(totlenNum) && totlenNum > 0) &&
+      !artistTag &&
+      !albumTag;
 
     var resolvedTitle;
     var resolvedArtist;
     var resolvedAlbum;
     var station = '';
+    var isLiveRadio = false;
+    var radioHasTrack = false;
     if (isRadioParadise) {
       resolvedTitle = nameTag || title2 || title1 || '';
       resolvedArtist = artistTag;
       resolvedAlbum = albumTag;
       station = title1;
+    } else if (isAirableRadio) {
+      isLiveRadio = true;
+      station = title1; // Always set for consistency (e.g. "Radio — WXPN", "Radio — גלגלצ")
+      var parsedRadio = parseAirableTrackTitle(title2, title1);
+      if (parsedRadio) {
+        resolvedArtist = parsedRadio.artist;
+        resolvedTitle = parsedRadio.title;
+        resolvedAlbum = '';
+        radioHasTrack = true;
+      } else {
+        resolvedTitle = title1 || nameTag || '';
+        resolvedArtist = title2; // tagline if present (e.g. "Chicago's Classic Hits!"), '' if empty (Galgalatz)
+        resolvedAlbum = '';
+        radioHasTrack = false;
+      }
     } else {
       // Some BluOS services put the artist in <title1> and the track in <name> or <title2>;
       // promote the non-artist field when <title1> duplicates <artist>.
@@ -331,8 +394,6 @@
       resolvedAlbum = albumTag || title3 || '';
     }
 
-    var secsNum = Number(parseXmlTagText(xml, 'secs', doc));
-    var totlenNum = Number(parseXmlTagText(xml, 'totlen', doc));
     var volRaw = parseXmlTagText(xml, 'volume', doc);
     var volNum = volRaw !== null && volRaw !== '' ? Number(volRaw) : null;
     var dbRaw = parseXmlTagText(xml, 'db', doc);
@@ -358,6 +419,8 @@
       title2: title2,
       title3: title3,
       station: station,
+      isLiveRadio: isLiveRadio,
+      radioHasTrack: radioHasTrack,
       secs: Number.isFinite(secsNum) ? secsNum : 0,
       totlen: Number.isFinite(totlenNum) ? totlenNum : 0,
       image: parseXmlTagText(xml, 'image', doc) || '',
@@ -2006,6 +2069,7 @@
     parseXmlAttributes: parseXmlAttributes,
     parseXmlTagText: parseXmlTagText,
     parseSyncStatusXml: parseSyncStatusXml,
+    parseAirableTrackTitle: parseAirableTrackTitle,
     parseStatusXml: parseStatusXml,
     parsePlaylistXml: parsePlaylistXml,
     BluOSController: BluOSController

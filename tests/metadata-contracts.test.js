@@ -508,3 +508,211 @@ test('MetadataUtils: resolveBluosBaseUrl, CAA/iTunes image helpers, obsolete cac
     'Recorded in London in 1997.'
   );
 });
+
+// ============================================================================
+// 4. Airable Live Radio Protections & Hardened Validators
+// ============================================================================
+
+test('MetadataEngine fetchLyrics: requires non-placeholder title AND artist, forces unsynced on live radio without poisoning cache', async () => {
+  const cache = new TTLIndexedDBCache({ forceMemory: true });
+  let lrclibCalls = 0;
+
+  const engine = new MetadataEngine({
+    cache,
+    getSettings: () => ({ demo: { enabled: false }, cache: { standardTtlDays: 30, unsyncedLyricsTtlDays: 7 } }),
+    fetchFn: async (url) => {
+      const u = String(url);
+      if (u.includes('lrclib.net')) {
+        lrclibCalls += 1;
+        return createJsonResponse(200, {
+          trackName: 'Call It What You Want',
+          artistName: 'Fat Dog',
+          syncedLyrics: '[00:05.00] First line\n[00:10.00] Second line',
+          plainLyrics: 'First line\nSecond line'
+        });
+      }
+      return createJsonResponse(404, {});
+    }
+  });
+
+  // 1. Station-only Hebrew radio title with empty artist -> zero LRCLIB calls
+  const emptyArtist = await engine.fetchLyrics({ title: 'גלגלצ', artist: '' });
+  assert.equal(emptyArtist.source, 'none');
+  assert.equal(lrclibCalls, 0);
+
+  // 2. Placeholder artist with real title -> zero LRCLIB calls
+  const placeholderArtist = await engine.fetchLyrics({ title: 'Some Song', artist: 'Unknown Artist' });
+  assert.equal(placeholderArtist.source, 'none');
+  assert.equal(lrclibCalls, 0);
+
+  // 3. Airable live radio track (duration 0) returns unsynced plain lyrics
+  const radioRes = await engine.fetchLyrics({
+    title: 'Call It What You Want',
+    artist: 'Fat Dog',
+    album: '',
+    duration: 0,
+    isLiveRadio: true,
+    radioHasTrack: true
+  });
+  assert.equal(lrclibCalls, 1);
+  assert.equal(radioRes.source, 'lrclib');
+  assert.equal(radioRes.synced, false);
+  assert.equal(radioRes.lines.length, 0);
+  assert.ok(radioRes.plainLyrics.includes('First line'));
+
+  // 4. Subsequent direct streaming service lookup hits cache and gets full synced lyrics intact
+  const directRes = await engine.fetchLyrics({
+    title: 'Call It What You Want',
+    artist: 'Fat Dog',
+    album: '',
+    duration: 210,
+    isLiveRadio: false
+  });
+  assert.equal(lrclibCalls, 1);
+  assert.equal(directRes.synced, true);
+  assert.equal(directRes.lines.length, 2);
+});
+
+test('MetadataUtils.isValidArtistWikipediaSummary: rejects song, single, album, and radio station articles', () => {
+  assert.equal(MetadataUtils.isValidArtistWikipediaSummary({
+    title: 'Call It What You Want (Fat Dog song)',
+    description: '2026 single by Fat Dog',
+    extract: 'Call It What You Want is a song by the English band Fat Dog.'
+  }), false);
+
+  assert.equal(MetadataUtils.isValidArtistWikipediaSummary({
+    title: 'Take It on the Run',
+    description: '1981 single by REO Speedwagon',
+    extract: 'Take It on the Run is a power ballad single by the American rock band REO Speedwagon.'
+  }), false);
+
+  assert.equal(MetadataUtils.isValidArtistWikipediaSummary({
+    title: 'WXPN',
+    description: 'Public radio station in Philadelphia',
+    extract: 'WXPN is a public radio station licensed to Philadelphia, Pennsylvania.'
+  }), false);
+
+  assert.equal(MetadataUtils.isValidArtistWikipediaSummary({
+    title: 'Fat Dog (band)',
+    description: 'English rock band',
+    extract: 'Fat Dog are an English band formed in London.'
+  }), true);
+
+  assert.equal(MetadataUtils.isValidArtistWikipediaSummary({
+    title: 'REO Speedwagon',
+    description: 'American rock band',
+    extract: 'REO Speedwagon is an American rock band from Champaign, Illinois.'
+  }), true);
+
+  assert.equal(MetadataUtils.isValidArtistWikipediaSummary({
+    title: 'ברי סחרוף',
+    description: 'זמר ויוצר ישראלי',
+    extract: 'ברי סחרוף הוא זמר, מוזיקאי ומלחין ישראלי.'
+  }), true);
+});
+
+test('MetadataEngine fetchRelatedMusic: rejects mismatched ListenBrainz fuzzy artist lookup', async () => {
+  const lbCalls = [];
+  const engine = new MetadataEngine({
+    getSettings: () => ({
+      demo: { enabled: false },
+      apis: { listenbrainzToken: 'tok-123', geminiApiKey: '' }
+    }),
+    fetchFn: async (url) => {
+      const u = String(url);
+      lbCalls.push(u);
+      if (u.includes('acr-lookup')) {
+        return createJsonResponse(200, []);
+      }
+      if (u.includes('/1/metadata/lookup/')) {
+        return createJsonResponse(200, {
+          artist_credit_name: 'Fat',
+          artist_mbids: ['41638001-56a5-4f62-85a1-261c3b89d365'],
+          recording_mbid: '8c1dbe12-2f93-48e3-ada6-97f4cb306d59',
+          recording_name: 'Dog'
+        });
+      }
+      if (u.includes('musicbrainz.org/ws/2/artist')) {
+        return createJsonResponse(200, { artists: [] });
+      }
+      return createJsonResponse(404, {});
+    }
+  });
+
+  const res = await engine.fetchRelatedMusic({
+    title: 'Call It What You Want',
+    artist: 'Fat Dog'
+  });
+  assert.equal(res, null);
+  assert.equal(lbCalls.some((u) => u.includes('similar-artists')), false);
+  assert.equal(lbCalls.some((u) => u.includes('similar-recordings')), false);
+});
+
+test('MetadataEngine fetchAll: short-circuits station-only radio with zero metadata API calls', async () => {
+  const calls = [];
+  const engine = new MetadataEngine({
+    getSettings: () => ({ demo: { enabled: false } }),
+    fetchFn: async (url) => {
+      calls.push(String(url));
+      return createJsonResponse(404, {});
+    }
+  });
+
+  const res = await engine.fetchAll({
+    title: 'גלגלצ',
+    artist: '',
+    album: '',
+    station: 'גלגלצ',
+    service: 'Radio',
+    streamUrl: 'Airable:radio:https://7818664144.airable.io/radio/station/5769765987992287',
+    image: 'http://static.airable.io/69/88/637180.png',
+    isLiveRadio: true,
+    radioHasTrack: false,
+    totlen: 0
+  });
+  assert.equal(calls.length, 0);
+  assert.equal(res.isStationOnlyRadio, true);
+  assert.equal(res.shouldFallbackToShowcase, true);
+  assert.equal(res.coverArt.url, 'http://static.airable.io/69/88/637180.png');
+});
+
+test('MetadataEngine: radioGeminiSettleDelayMs delays Gemini on live radio and cancels cleanly on abort', async () => {
+  let geminiCalls = 0;
+  const engine = new MetadataEngine({
+    geminiSettleDelayMs: 0,
+    radioGeminiSettleDelayMs: 80,
+    getSettings: () => ({
+      demo: { enabled: false },
+      apis: { geminiApiKey: 'key-123', geminiModel: 'gemini-3.5-flash-lite' }
+    }),
+    fetchFn: async (url) => {
+      const u = String(url);
+      if (u.includes('generativelanguage.googleapis.com')) {
+        geminiCalls += 1;
+        return createJsonResponse(200, {
+          candidates: [{ content: { parts: [{ text: '{"artists":[],"tracks":[]}' }] } }]
+        });
+      }
+      if (u.includes('acr-lookup') || u.includes('musicbrainz.org')) {
+        return createJsonResponse(200, { artists: [] });
+      }
+      return createJsonResponse(404, {});
+    }
+  });
+
+  const ac = new AbortController();
+  engine._markTrackStartForGemini(ac.signal, engine.radioGeminiSettleDelayMs);
+  const abortedPromise = engine._callGemini('test prompt', { signal: ac.signal });
+  await new Promise((r) => setTimeout(r, 15));
+  ac.abort();
+  const abortedRes = await abortedPromise;
+  assert.equal(abortedRes.aborted, true);
+  assert.equal(geminiCalls, 0);
+
+  // Non-radio signal still honors geminiSettleDelayMs: 0 immediately
+  const directAc = new AbortController();
+  engine._markTrackStartForGemini(directAc.signal);
+  const directRes = await engine._callGemini('test prompt', { signal: directAc.signal });
+  assert.equal(directRes.ok, true);
+  assert.equal(geminiCalls, 1);
+});

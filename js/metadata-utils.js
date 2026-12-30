@@ -152,6 +152,18 @@
     return Boolean(title && EXTERNAL_INPUT_TITLE_RE.test(title));
   }
 
+  /**
+   * Detects Airable live radio streams that carry station metadata without a parsed track
+   * (e.g. empty title2 or station tagline/slogan). Kept separate from `isNonTrackInput`
+   * so hardware/capture inputs and live radio keep distinct UI treatment.
+   */
+  function isStationOnlyRadio(track) {
+    var t = track || {};
+    var live = Boolean(t.isLiveRadio || (t.raw && t.raw.isLiveRadio));
+    var hasTrack = Boolean(t.radioHasTrack || (t.raw && t.raw.radioHasTrack));
+    return live && !hasTrack;
+  }
+
   function normalizeKeyPart(part) {
     if (part === null || part === undefined) {
       return '';
@@ -307,6 +319,9 @@
     var baseUrl = trimStr(t.baseUrl || t.playerBaseUrl || '');
     var service = trimStr(t.service || t.serviceName || (t.raw && (t.raw.service || t.raw.serviceName)) || '');
     var streamUrl = trimStr(t.streamUrl || (t.raw && t.raw.streamUrl) || '');
+    var station = trimStr(t.station || (t.raw && t.raw.station) || '');
+    var isLiveRadio = Boolean(t.isLiveRadio || (t.raw && t.raw.isLiveRadio));
+    var radioHasTrack = Boolean(t.radioHasTrack || (t.raw && t.raw.radioHasTrack));
 
     return {
       title: title,
@@ -317,6 +332,9 @@
       baseUrl: baseUrl,
       service: service,
       streamUrl: streamUrl,
+      station: station,
+      isLiveRadio: isLiveRadio,
+      radioHasTrack: radioHasTrack,
       raw: t
     };
   }
@@ -985,8 +1003,20 @@
       return false;
     }
     var title = trimStr(wikiObj.title);
+    if (/\((?:[^)]*\b(?:song|single|album|ep|soundtrack|compilation|mixtape|box\s*set|radio\s+station|fm|am)\b[^)]*|\u05E9\u05D9\u05E8|\u05D0\u05DC\u05D1\u05D5\u05DD)\)\s*$/i.test(title)) {
+      return false;
+    }
     if (/\((?:band|musician|singer|songwriter|rapper|composer|dj|musical\s+(?:group|duo|trio)|rock\s+band|\u05DC\u05D4\u05E7\u05D4|\u05D6\u05DE\u05E8|\u05D6\u05DE\u05E8\u05EA|\u05DE\u05D5\u05D6\u05D9\u05E7\u05D0\u05D9|\u05DE\u05DC\u05D7\u05D9\u05DF)\)\s*$/i.test(title)) {
       return true;
+    }
+    var firstSentence = trimStr(wikiObj.extract).split(/[.!?](?:\s|$)/)[0] || '';
+    var desc = trimStr(wikiObj.description || '');
+    if (/\b(?:is|was)\s+(?:a|an|the)\s+(?:\d{4}\s+)?(?:[\w'-]+\s+){0,6}(?:song|single|track|ballad|duet|instrumental|studio\s+album|live\s+album|debut\s+album|compilation\s+album|soundtrack\s+album|album|extended\s+play|ep|radio\s+station|fm\s+radio\s+station|am\s+radio\s+station)\b|\u05D4\u05D5\u05D0\s+\u05E9\u05D9\u05E8|\u05D4\u05D9\u05D0\s+\u05E9\u05D9\u05E8|\u05D4\u05D5\u05D0\s+\u05D0\u05DC\u05D1\u05D5\u05DD/i.test(firstSentence)) {
+      return false;
+    }
+    if (desc && /\b(?:song|single|album|extended\s+play|radio\s+station)\b/i.test(desc) &&
+        !/\b(?:band|musician|singer|songwriter|artist|group|duo|trio|composer|orchestra|rapper|vocalist|producer|dj)\b/i.test(desc)) {
+      return false;
     }
     var hay = (title + ' ' + trimStr(wikiObj.extract)).toLowerCase();
     var nonMusicalWork = /\b(is a (?:\d{4}\s+)?(?:novel|book|novella|film|movie|television series|tv series|video game|stage play|comic|manga|short story)|is a novel by|is a book by|is a film directed by|is an American film|is a British film)\b/i.test(wikiObj.extract);
@@ -1605,6 +1635,7 @@
     isPlaceholderTitle: isPlaceholderTitle,
     isPlaceholderAlbum: isPlaceholderAlbum,
     isNonTrackInput: isNonTrackInput,
+    isStationOnlyRadio: isStationOnlyRadio,
     normalizeKeyPart: normalizeKeyPart,
     buildCacheKey: buildCacheKey,
     buildVersionedCacheKey: buildVersionedCacheKey,

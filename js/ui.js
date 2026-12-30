@@ -1220,8 +1220,12 @@
     var idleSubtitle = hasDemoMode
       ? 'Connect a BluOS player or enable Demo Mode'
       : 'Connect a BluOS player in Settings';
+    var isLiveRadio = Boolean(s.isLiveRadio || (meta.track && meta.track.isLiveRadio));
+    var hasActivePlaybackTitle = Boolean(
+      isLiveRadio || (s.title && (s.state === 'play' || s.state === 'stream' || s.state === 'connecting'))
+    );
     var artist = s.artist || (meta.track && meta.track.artist) ||
-      (nonTrackInput ? getNonTrackInputSubtitle(s) : idleSubtitle);
+      (nonTrackInput ? getNonTrackInputSubtitle(s) : (hasActivePlaybackTitle ? '' : idleSubtitle));
     var album = s.album || (meta.track && meta.track.album) || '';
     var year = s.year || (meta.album && meta.album.year) || '';
 
@@ -1232,6 +1236,7 @@
     if (artistEl) {
       artistEl.textContent = artist;
       applyTextDirectionAndFont(artistEl, artist);
+      artistEl.hidden = !artist;
     }
     if (albumEl) {
       var albumLabel = album ? (year ? album + ' (' + year + ')' : album) : (year || '');
@@ -1317,6 +1322,7 @@
       }
     }
 
+    this._isLiveStreamMode = Boolean(isLiveRadio && !(Number(s.totlen) > 0));
     this._hideProgressSection = Boolean(nonTrackInput && !(Number(s.totlen) > 0));
     this.updateProgress(s.secs || 0, s.totlen || 0, s.canSeek);
     this.syncNowPlayingLayout();
@@ -1965,18 +1971,41 @@
 
     var progressSec = getProgressSection();
     var hideProgress = Boolean(this._hideProgressSection && !(total > 0));
+    var isLiveMode = Boolean(!hideProgress && this._isLiveStreamMode && !(total > 0));
     if (progressSec) {
       progressSec.hidden = hideProgress;
+      if (progressSec.classList) {
+        progressSec.classList.toggle('is-live-stream', isLiveMode);
+      }
     }
+    var barEl = byId('progress-bar');
+    var timeRowEl = progressSec && typeof progressSec.querySelector === 'function'
+      ? progressSec.querySelector('.time-row')
+      : null;
+    var liveIndicatorEl = byId('live-indicator');
     if (hideProgress) {
+      if (liveIndicatorEl) liveIndicatorEl.hidden = true;
       return;
     }
+    if (isLiveMode) {
+      if (barEl) {
+        if (typeof document !== 'undefined' && document.activeElement === barEl && typeof barEl.blur === 'function') {
+          barEl.blur();
+        }
+        barEl.hidden = true;
+      }
+      if (timeRowEl) timeRowEl.hidden = true;
+      if (liveIndicatorEl) liveIndicatorEl.hidden = false;
+      return;
+    }
+    if (barEl) barEl.hidden = false;
+    if (timeRowEl) timeRowEl.hidden = false;
+    if (liveIndicatorEl) liveIndicatorEl.hidden = true;
 
     var elapsedEl = byId('time-elapsed');
     var totalEl = byId('time-total');
     var fillEl = byId('progress-fill');
     var thumbEl = byId('progress-thumb');
-    var barEl = byId('progress-bar');
 
     var elapsedStr = formatTime(elapsed);
     var totalStr = formatTime(total);

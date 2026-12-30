@@ -9,6 +9,7 @@ const path = require('node:path');
 const MockBluOS = require('../js/mock-bluos.js');
 const {
   parseSyncStatusXml,
+  parseAirableTrackTitle,
   parseStatusXml,
   parsePlaylistXml,
   BluOSController
@@ -761,4 +762,178 @@ test('BluOS multi-player discovery: parses <slave>, findAll streams & stops afte
   const offlineProbed = await offlineCtrl.probeKnownPlayers([{ ip: '192.168.1.99', port: 11000, name: 'Garage' }]);
   assert.equal(offlineProbed[0].online, false);
   assert.equal(offlineProbed[0].state, 'offline');
+});
+
+test('parseStatusXml: strictly parses Airable Radio logs without affecting TuneIn, Icecast, TIDAL, or Radio Paradise', () => {
+  // 1. WXPN: Airable Radio with "Artist - Title"
+  const wxpn = parseStatusXml([
+    '<status etag="8f1c9c168504d5ed296cbaaf83fb96db">',
+    '  <state>stream</state>',
+    '  <service>Radio</service>',
+    '  <streamUrl>Airable:radio:https://7818664144.airable.io/radio/station/5605392541736365</streamUrl>',
+    '  <title1>WXPN</title1>',
+    '  <title2>Fat Dog - Call It What You Want</title2>',
+    '  <title3/>',
+    '  <name/>',
+    '  <artist/>',
+    '  <album/>',
+    '  <secs>108</secs>',
+    '  <totlen>0</totlen>',
+    '  <canSeek>0</canSeek>',
+    '  <image>http://static.airable.io/16/42/770041.png</image>',
+    '</status>'
+  ].join(''));
+  assert.equal(wxpn.isLiveRadio, true);
+  assert.equal(wxpn.radioHasTrack, true);
+  assert.equal(wxpn.artist, 'Fat Dog');
+  assert.equal(wxpn.title, 'Call It What You Want');
+  assert.equal(wxpn.album, '');
+  assert.equal(wxpn.station, 'WXPN');
+
+  // 2. Christmas FM Classics: tagline first, then ICY track
+  const xmasTagline = parseStatusXml([
+    '<status etag="xmas-1">',
+    '  <state>connecting</state>',
+    '  <service>Radio</service>',
+    '  <streamUrl>Airable:radio:https://7818664144.airable.io/radio/station/4113369244150817</streamUrl>',
+    '  <title1>Christmas FM Classics</title1>',
+    '  <title2>Christmas classics and crooners</title2>',
+    '  <totlen>0</totlen>',
+    '</status>'
+  ].join(''));
+  assert.equal(xmasTagline.isLiveRadio, true);
+  assert.equal(xmasTagline.radioHasTrack, false);
+  assert.equal(xmasTagline.title, 'Christmas FM Classics');
+  assert.equal(xmasTagline.artist, 'Christmas classics and crooners');
+  assert.equal(xmasTagline.station, 'Christmas FM Classics');
+
+  const xmasTrack = parseStatusXml([
+    '<status etag="xmas-2">',
+    '  <state>stream</state>',
+    '  <service>Radio</service>',
+    '  <streamUrl>Airable:radio:https://7818664144.airable.io/radio/station/4113369244150817</streamUrl>',
+    '  <title1>Christmas FM Classics</title1>',
+    '  <title2>Ella Fitzgerald - We Three Kings</title2>',
+    '  <totlen>0</totlen>',
+    '</status>'
+  ].join(''));
+  assert.equal(xmasTrack.isLiveRadio, true);
+  assert.equal(xmasTrack.radioHasTrack, true);
+  assert.equal(xmasTrack.artist, 'Ella Fitzgerald');
+  assert.equal(xmasTrack.title, 'We Three Kings');
+  assert.equal(xmasTrack.station, 'Christmas FM Classics');
+
+  // 3. 94.7 WLS: tagline first, then ICY track
+  const wlsTagline = parseStatusXml([
+    '<status etag="wls-1">',
+    '  <state>connecting</state>',
+    '  <service>Radio</service>',
+    '  <streamUrl>Airable:radio:https://7818664144.airable.io/radio/station/2594391933642328</streamUrl>',
+    '  <title1>94.7 WLS</title1>',
+    '  <title2>Chicago\'s Classic Hits!</title2>',
+    '  <totlen>0</totlen>',
+    '</status>'
+  ].join(''));
+  assert.equal(wlsTagline.isLiveRadio, true);
+  assert.equal(wlsTagline.radioHasTrack, false);
+  assert.equal(wlsTagline.title, '94.7 WLS');
+  assert.equal(wlsTagline.artist, "Chicago's Classic Hits!");
+  assert.equal(wlsTagline.station, '94.7 WLS');
+
+  const wlsTrack = parseStatusXml([
+    '<status etag="wls-2">',
+    '  <state>stream</state>',
+    '  <service>Radio</service>',
+    '  <streamUrl>Airable:radio:https://7818664144.airable.io/radio/station/2594391933642328</streamUrl>',
+    '  <title1>94.7 WLS</title1>',
+    '  <title2>REO Speedwagon - Take It On The Run</title2>',
+    '  <totlen>0</totlen>',
+    '</status>'
+  ].join(''));
+  assert.equal(wlsTrack.isLiveRadio, true);
+  assert.equal(wlsTrack.radioHasTrack, true);
+  assert.equal(wlsTrack.artist, 'REO Speedwagon');
+  assert.equal(wlsTrack.title, 'Take It On The Run');
+  assert.equal(wlsTrack.station, '94.7 WLS');
+
+  // 4. Galgalatz: station-only Hebrew Airable Radio with empty title2
+  const galgalatz = parseStatusXml([
+    '<status etag="a27eae65548445eacc345c982a85281d">',
+    '  <state>stream</state>',
+    '  <service>Radio</service>',
+    '  <streamUrl>Airable:radio:https://7818664144.airable.io/radio/station/5769765987992287</streamUrl>',
+    '  <title1>גלגלצ</title1>',
+    '  <title2/>',
+    '  <title3/>',
+    '  <totlen>0</totlen>',
+    '</status>'
+  ].join(''));
+  assert.equal(galgalatz.isLiveRadio, true);
+  assert.equal(galgalatz.radioHasTrack, false);
+  assert.equal(galgalatz.title, 'גלגלצ');
+  assert.equal(galgalatz.artist, '');
+  assert.equal(galgalatz.station, 'גלגלצ');
+
+  // 5. parseAirableTrackTitle edge cases
+  assert.deepEqual(parseAirableTrackTitle('Jay-Z - Empire State of Mind', 'Hot 97'), {
+    artist: 'Jay-Z',
+    title: 'Empire State of Mind'
+  });
+  assert.deepEqual(parseAirableTrackTitle('Blink-182 \u2013 All The Small Things', 'KROQ'), {
+    artist: 'Blink-182',
+    title: 'All The Small Things'
+  });
+  assert.deepEqual(parseAirableTrackTitle('A-ha | Take On Me', 'Radio X'), {
+    artist: 'A-ha',
+    title: 'Take On Me'
+  });
+  assert.equal(parseAirableTrackTitle('https://wxpn.org - listen now', 'WXPN'), null);
+  assert.equal(parseAirableTrackTitle('WXPN - WXPN', 'WXPN'), null);
+  assert.equal(parseAirableTrackTitle('WXPN - Live Broadcast', 'WXPN'), null);
+  assert.equal(parseAirableTrackTitle('Unknown Artist - Some Song', 'WXPN'), null);
+  assert.equal(parseAirableTrackTitle('No Delimiter Here', 'WXPN'), null);
+  assert.equal(parseAirableTrackTitle('Artist - ---', 'WXPN'), null);
+
+  // 6. Strict exclusion: TuneIn, Icecast, Radio without Airable:radio:, TIDAL, and Radio Paradise stay untouched
+  const tunein = parseStatusXml([
+    '<status etag="ti-1"><state>stream</state><service>TuneIn</service>',
+    '<streamUrl>TuneIn:s12345</streamUrl><title1>Some Station</title1>',
+    '<title2>Artist - Song</title2><totlen>0</totlen></status>'
+  ].join(''));
+  assert.equal(tunein.isLiveRadio, false);
+  assert.equal(tunein.title, 'Some Station');
+  assert.equal(tunein.artist, 'Artist - Song');
+
+  const noUrlRadio = parseStatusXml([
+    '<status etag="nu-1"><state>stream</state><service>Radio</service>',
+    '<streamUrl/><title1>Some Station</title1>',
+    '<title2>Artist - Song</title2><totlen>0</totlen></status>'
+  ].join(''));
+  assert.equal(noUrlRadio.isLiveRadio, false);
+
+  const tidal = parseStatusXml([
+    '<status etag="td-1"><state>play</state><service>TIDAL</service>',
+    '<title1>Bet</title1><title2>Snarky Puppy</title2><artist>Snarky Puppy</artist>',
+    '<album>Bet</album><totlen>334</totlen></status>'
+  ].join(''));
+  assert.equal(tidal.isLiveRadio, false);
+  assert.equal(tidal.title, 'Bet');
+  assert.equal(tidal.artist, 'Snarky Puppy');
+
+  const rp = parseStatusXml([
+    '<status etag="rp-1"><state>stream</state><serviceName>Radio Paradise</serviceName>',
+    '<streamUrl>RadioParadise:/1:4/Mellow%20Mix</streamUrl><title1>Mellow Mix</title1>',
+    '<title2>On The Road To Find Out</title2><artist>Cat Stevens</artist>',
+    '<album>Tea for the Tillerman</album><totlen>299</totlen></status>'
+  ].join(''));
+  assert.equal(rp.isLiveRadio, false);
+  assert.equal(rp.station, 'Mellow Mix');
+
+  // Airable with explicit artist tag or totlen > 0 must NOT trigger Airable live-radio parser
+  const airableWithDur = parseStatusXml([
+    '<status etag="ad-1"><state>stream</state><service>Radio</service>',
+    '<streamUrl>Airable:radio:https://x.airable.io/1</streamUrl><title1>Show</title1>',
+    '<title2>Band - Track</title2><totlen>210</totlen></status>'
+  ].join(''));
+  assert.equal(airableWithDur.isLiveRadio, false);
 });
