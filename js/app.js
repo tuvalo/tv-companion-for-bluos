@@ -234,7 +234,7 @@
     this.scrobbler = null;
     this.bluosController = null;
     this.renewalHandle = null;
-    this.tizenNav = null;
+    this.dpadNav = null;
     this._lastRuntimeError = '';
     this._tickTimer = null;
     this._pinnedHoldTimer = null;
@@ -270,7 +270,7 @@
     var Metadata = root.BluOSTV.Metadata;
     var WebOSRenewal = root.BluOSTV.WebOSRenewal;
     var Platform = root.BluOSTV.Platform;
-    var TizenNav = root.BluOSTV.TizenNav;
+    var DpadNav = root.BluOSTV.DpadNav;
     var UI = root.BluOSTV.UI;
     var self = this;
 
@@ -338,9 +338,9 @@
     this._initBluOSController();
     this._initUserInterface();
 
-    // 5b. Initialize Option B D-pad focus controller (Samsung Tizen only; dormant on LG/browser)
-    if (Platform && typeof Platform.isDpadOnly === 'function' && Platform.isDpadOnly() && TizenNav && TizenNav.TizenNavController) {
-      this.tizenNav = new TizenNav.TizenNavController({
+    // 5b. Initialize Option B D-pad focus controller (Samsung Tizen & Google TV; dormant on LG/browser)
+    if (Platform && typeof Platform.isDpadOnly === 'function' && Platform.isDpadOnly() && DpadNav && DpadNav.DpadNavController) {
+      this.dpadNav = new DpadNav.DpadNavController({
         enabled: true,
         isShowcaseLocked: function () { return Boolean(self.state.userLockedShowcase); },
         isExploring: function () { return Boolean(self.state.exploreTrail && self.state.exploreTrail.length > 0); },
@@ -3811,8 +3811,8 @@
       return;
     }
 
-    // Samsung Tizen Option B D-pad focus controller (no-op / null on LG webOS & desktop browser)
-    if (this.tizenNav && this.tizenNav.handleKeyDown(event)) {
+    // Shared D-pad focus controller (Samsung Tizen & Google TV; null on LG webOS & desktop browser)
+    if (this.dpadNav && this.dpadNav.handleKeyDown(event)) {
       return;
     }
 
@@ -3849,7 +3849,7 @@
       if (UI && typeof UI.isPlayerSwitcherOpen === 'function' && UI.isPlayerSwitcherOpen()) {
         event.preventDefault();
         UI.closePlayerSwitcherPopover();
-        if (this.tizenNav && this.tizenNav.focusModeActive && typeof document !== 'undefined') {
+        if (this.dpadNav && this.dpadNav.focusModeActive && typeof document !== 'undefined') {
           var pillBackEl = document.getElementById('connection-pill');
           if (pillBackEl && typeof pillBackEl.focus === 'function') {
             try {
@@ -3872,10 +3872,10 @@
         this.toggleUserShowcase();
         return;
       }
-      // On Samsung Tizen, root Back opens the Exit Confirmation dialog
-      if (this.tizenNav && isHwBack) {
+      // On D-pad TVs (Samsung Tizen & Google TV), root Back opens the Exit Confirmation dialog
+      if (this.dpadNav && isHwBack) {
         event.preventDefault();
-        this.tizenNav.openExitConfirmDialog();
+        this.dpadNav.openExitConfirmDialog();
         return;
       }
     }

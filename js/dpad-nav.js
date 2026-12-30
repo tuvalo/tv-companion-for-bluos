@@ -1,21 +1,22 @@
 /**
- * @fileoverview Samsung Tizen Option B D-pad focus controller & exit confirmation modal.
+ * @fileoverview Shared D-pad focus controller & exit confirmation modal for Samsung Tizen & Google TV / Android TV.
  *
  * Responsibilities:
  * - Stays completely dormant on LG webOS & desktop browsers (`Platform.isDpadOnly()` is false).
- * - Implements Option B Lean-Back + Focus Mode state machine on the main stage:
+ * - Implements Lean-Back + Focus Mode state machine on the main stage:
  *   - Lean-Back Mode (default): no focus ring; `ArrowLeft`/`ArrowRight` switch views,
  *     `ArrowUp`/`ArrowDown` scroll, `OK`/`Enter` enters Focus Mode.
  *   - Focus Mode: geometric 2D spatial arrow navigation (OLED-mirror safe) across all
  *     visible interactive controls; `Back` returns to Lean-Back Mode; auto-clears after
  *     15 seconds idle to protect OLED panels.
  * - Keeps spatial arrow navigation always active inside open `<dialog>` modals
- *   (`#settings-dialog`, `#onboarding-dialog`, `#exit-confirm-dialog`) while preserving
- *   Left/Right cursor movement inside text `<input>`/`<textarea>` elements.
- * - Manages `#exit-confirm-dialog` when Back is pressed at the root screen on Tizen.
+ *   (`#settings-dialog`, `#onboarding-dialog`, `#exit-confirm-dialog`) with Explicit Edit
+ *   Mode for text inputs (locked `readOnly` + `inputmode="none"` until `OK` is pressed so
+ *   on-screen keyboards never trap D-pad browsing) and free `Up`/`Down` past `<select>`.
+ * - Manages `#exit-confirm-dialog` when Back is pressed at the root screen on D-pad TVs.
  *
  * Dependencies: Optional `BluOSTV.Platform`.
- * Exports: `window.BluOSTV.TizenNav` / `module.exports`
+ * Exports: `window.BluOSTV.DpadNav` / `module.exports`
  */
 (function (root) {
   'use strict';
@@ -65,19 +66,100 @@
     return code === 10009 || code === 461 || key === 'BrowserBack' || key === 'Escape';
   }
 
-  function isTextEditableElement(el) {
+  function isTextInputControl(el) {
     if (!el || !el.tagName) {
       return false;
     }
     var tag = el.tagName.toLowerCase();
+    var isDpadLocked = typeof el.getAttribute === 'function' && el.getAttribute('data-dpad-locked') === '1';
+    if (el.disabled) {
+      return false;
+    }
+    if (el.readOnly && !isDpadLocked) {
+      return false;
+    }
     if (tag === 'textarea') {
-      return !el.disabled && !el.readOnly;
+      return true;
     }
     if (tag === 'input') {
       var type = (el.type || 'text').toLowerCase();
-      return Boolean(TEXT_INPUT_TYPES[type]) && !el.disabled && !el.readOnly;
+      return Boolean(TEXT_INPUT_TYPES[type]);
     }
     return false;
+  }
+
+  function isTextareaControl(el) {
+    return Boolean(el && el.tagName && el.tagName.toLowerCase() === 'textarea');
+  }
+
+  function lockInputElement(el) {
+    if (!isTextInputControl(el)) {
+      return false;
+    }
+    var alreadyLocked = typeof el.getAttribute === 'function' && el.getAttribute('data-dpad-locked') === '1';
+    if (!alreadyLocked) {
+      if (typeof el.getAttribute === 'function' && typeof el.setAttribute === 'function') {
+        var existingMode = el.getAttribute('inputmode');
+        if (existingMode !== null && existingMode !== '' && existingMode !== 'none') {
+          el.setAttribute('data-dpad-orig-inputmode', existingMode);
+        }
+      }
+      el.readOnly = true;
+      if (typeof el.setAttribute === 'function') {
+        el.setAttribute('readonly', '');
+        el.setAttribute('inputmode', 'none');
+        el.setAttribute('data-dpad-locked', '1');
+      }
+    }
+    if (el.classList && typeof el.classList.remove === 'function') {
+      el.classList.remove('is-dpad-editing');
+    }
+    return true;
+  }
+
+  function unlockInputElement(el) {
+    if (!el) {
+      return false;
+    }
+    el.readOnly = false;
+    if (typeof el.removeAttribute === 'function') {
+      el.removeAttribute('readonly');
+      el.removeAttribute('data-dpad-locked');
+      var origMode = typeof el.getAttribute === 'function' ? el.getAttribute('data-dpad-orig-inputmode') : null;
+      if (origMode) {
+        el.setAttribute('inputmode', origMode);
+      } else {
+        el.removeAttribute('inputmode');
+      }
+      el.removeAttribute('data-dpad-orig-inputmode');
+    }
+    if (el.classList && typeof el.classList.add === 'function') {
+      el.classList.add('is-dpad-editing');
+    }
+    return true;
+  }
+
+  function lockInputsIn(containerEl, skipEl) {
+    var Platform = root.BluOSTV && root.BluOSTV.Platform;
+    var dpadOnly = Boolean(Platform && typeof Platform.isDpadOnly === 'function' && Platform.isDpadOnly());
+    if (!dpadOnly || !containerEl || typeof containerEl.querySelectorAll !== 'function') {
+      return 0;
+    }
+    var nodes = containerEl.querySelectorAll('input, textarea');
+    var count = 0;
+    for (var i = 0; i < nodes.length; i += 1) {
+      var node = nodes[i];
+      if (!node || node === skipEl) {
+        continue;
+      }
+      if (node.classList && typeof node.classList.contains === 'function' && node.classList.contains('is-dpad-editing')) {
+        continue;
+      }
+      if (lockInputElement(node)) {
+        count += 1;
+      }
+    }
+    return count;
   }
 
   function isSelectElement(el) {
@@ -321,7 +403,7 @@
     }
   }
 
-  function TizenNavController(options) {
+  function DpadNavController(options) {
     var opts = options || {};
     this._doc = opts.document || (typeof document !== 'undefined' ? document : null);
     this._win = opts.window || (typeof window !== 'undefined' ? window : root);
@@ -344,21 +426,107 @@
     this._exitSimTimerId = null;
     this._lastFocusedEl = null;
     this._exitDialogBound = false;
+    this._editingInput = null;
+    this._boundFocusIn = null;
+    this._boundFocusOut = null;
+    this._boundImeHidden = null;
 
     if (this.enabled) {
       this._bindExitConfirmDialog();
+      this._bindEditModeListeners();
       this.syncRemoteHints();
     }
   }
 
-  TizenNavController.prototype._getElById = function (id) {
+  DpadNavController.prototype._bindEditModeListeners = function () {
+    var self = this;
+    if (this._doc && typeof this._doc.addEventListener === 'function') {
+      this._boundFocusIn = function (evt) {
+        var target = evt && evt.target;
+        if (!target || target === self._editingInput || !isTextInputControl(target)) {
+          return;
+        }
+        var modal = self._getActiveModalEl();
+        if (modal && modal.id !== 'exit-confirm-dialog') {
+          lockInputElement(target);
+        }
+      };
+      this._boundFocusOut = function (evt) {
+        if (self._editingInput && evt && evt.target === self._editingInput) {
+          self.exitInputEditMode(false);
+        }
+      };
+      this._doc.addEventListener('focusin', this._boundFocusIn, true);
+      this._doc.addEventListener('focusout', this._boundFocusOut, true);
+    }
+    if (this._win && typeof this._win.addEventListener === 'function') {
+      this._boundImeHidden = function () {
+        if (self._editingInput) {
+          self.exitInputEditMode(true);
+        }
+      };
+      this._win.addEventListener('bluos-ime-hidden', this._boundImeHidden);
+    }
+  };
+
+  DpadNavController.prototype.isEditingInput = function () {
+    return Boolean(this._editingInput);
+  };
+
+  DpadNavController.prototype.enterInputEditMode = function (el) {
+    if (!isTextInputControl(el)) {
+      return false;
+    }
+    if (this._editingInput && this._editingInput !== el) {
+      this.exitInputEditMode(false);
+    }
+    this._editingInput = el;
+    unlockInputElement(el);
+
+    var Platform = root.BluOSTV && root.BluOSTV.Platform;
+    var openedNative = Boolean(Platform && typeof Platform.showNativeKeyboard === 'function' && Platform.showNativeKeyboard(this._win));
+    if (!openedNative && typeof el.blur === 'function') {
+      el.blur();
+    }
+    safeFocus(el);
+    if (typeof el.setSelectionRange === 'function' && typeof el.value === 'string') {
+      try {
+        var len = el.value.length;
+        el.setSelectionRange(len, len);
+      } catch (_errSel) {
+        // Ignore setSelectionRange errors on number/email inputs
+      }
+    }
+    return true;
+  };
+
+  DpadNavController.prototype.exitInputEditMode = function (keepFocus) {
+    var el = this._editingInput;
+    if (!el) {
+      return false;
+    }
+    this._editingInput = null;
+    lockInputElement(el);
+
+    var Platform = root.BluOSTV && root.BluOSTV.Platform;
+    var hidNative = Boolean(Platform && typeof Platform.hideNativeKeyboard === 'function' && Platform.hideNativeKeyboard(this._win));
+    if (!hidNative && typeof el.blur === 'function') {
+      el.blur();
+    }
+    if (keepFocus) {
+      safeFocus(el);
+    }
+    return true;
+  };
+
+  DpadNavController.prototype._getElById = function (id) {
     if (!this._doc || typeof this._doc.getElementById !== 'function') {
       return null;
     }
     return this._doc.getElementById(id);
   };
 
-  TizenNavController.prototype._setBodyFocusClass = function (active) {
+  DpadNavController.prototype._setBodyFocusClass = function (active) {
     var body = this._doc && this._doc.body;
     if (!body || !body.classList) {
       return;
@@ -370,14 +538,14 @@
     }
   };
 
-  TizenNavController.prototype._clearIdleTimer = function () {
+  DpadNavController.prototype._clearIdleTimer = function () {
     if (this._idleTimerId !== null) {
       clearTimeout(this._idleTimerId);
       this._idleTimerId = null;
     }
   };
 
-  TizenNavController.prototype._resetIdleTimer = function () {
+  DpadNavController.prototype._resetIdleTimer = function () {
     var self = this;
     this._clearIdleTimer();
     if (!this.focusModeActive || this._getActiveModalEl()) {
@@ -394,7 +562,7 @@
     }
   };
 
-  TizenNavController.prototype._getActiveModalEl = function () {
+  DpadNavController.prototype._getActiveModalEl = function () {
     var exitDialog = this._getElById('exit-confirm-dialog');
     if (exitDialog && (exitDialog.open || hasAttr(exitDialog, 'open'))) {
       return exitDialog;
@@ -416,12 +584,12 @@
     return null;
   };
 
-  TizenNavController.prototype.isExitConfirmOpen = function () {
+  DpadNavController.prototype.isExitConfirmOpen = function () {
     var dlg = this._getElById('exit-confirm-dialog');
     return Boolean(dlg && (dlg.open || hasAttr(dlg, 'open')));
   };
 
-  TizenNavController.prototype._bindExitConfirmDialog = function () {
+  DpadNavController.prototype._bindExitConfirmDialog = function () {
     if (this._exitDialogBound) {
       return;
     }
@@ -459,7 +627,7 @@
     }
   };
 
-  TizenNavController.prototype.openExitConfirmDialog = function () {
+  DpadNavController.prototype.openExitConfirmDialog = function () {
     if (!this.enabled) {
       return false;
     }
@@ -493,7 +661,7 @@
     return true;
   };
 
-  TizenNavController.prototype.closeExitConfirmDialog = function () {
+  DpadNavController.prototype.closeExitConfirmDialog = function () {
     if (this._exitSimTimerId !== null) {
       clearTimeout(this._exitSimTimerId);
       this._exitSimTimerId = null;
@@ -521,7 +689,7 @@
     }
   };
 
-  TizenNavController.prototype.confirmExitApp = function () {
+  DpadNavController.prototype.confirmExitApp = function () {
     var exited = false;
     if (this._onConfirmExit) {
       exited = Boolean(this._onConfirmExit());
@@ -551,7 +719,7 @@
     return false;
   };
 
-  TizenNavController.prototype.pickInitialFocusTarget = function () {
+  DpadNavController.prototype.pickInitialFocusTarget = function () {
     if (!this._doc) {
       return null;
     }
@@ -620,7 +788,7 @@
     return this._getElById('btn-settings');
   };
 
-  TizenNavController.prototype.enterFocusMode = function (explicitTarget) {
+  DpadNavController.prototype.enterFocusMode = function (explicitTarget) {
     if (!this.enabled) {
       return false;
     }
@@ -637,7 +805,7 @@
     return true;
   };
 
-  TizenNavController.prototype.exitFocusMode = function () {
+  DpadNavController.prototype.exitFocusMode = function () {
     this._clearIdleTimer();
     this.focusModeActive = false;
     if (!this._getActiveModalEl()) {
@@ -651,7 +819,7 @@
     this.syncRemoteHints();
   };
 
-  TizenNavController.prototype.syncRemoteHints = function () {
+  DpadNavController.prototype.syncRemoteHints = function () {
     if (!this.enabled || !this._doc || typeof this._doc.querySelector !== 'function') {
       return;
     }
@@ -672,7 +840,7 @@
     }
   };
 
-  TizenNavController.prototype._moveFocusInScope = function (scopeEl, direction) {
+  DpadNavController.prototype._moveFocusInScope = function (scopeEl, direction) {
     var candidates = getFocusableElements(scopeEl, this._win);
     if (candidates.length === 0) {
       return false;
@@ -693,7 +861,7 @@
     return false;
   };
 
-  TizenNavController.prototype._handleExitConfirmKey = function (event) {
+  DpadNavController.prototype._handleExitConfirmKey = function (event) {
     var dir = getDirectionFromEvent(event);
     var cancelBtn = this._getElById('btn-exit-cancel');
     var confirmBtn = this._getElById('btn-exit-confirm');
@@ -726,22 +894,46 @@
     return true;
   };
 
-  TizenNavController.prototype._handleModalKey = function (modalEl, event) {
+  DpadNavController.prototype._handleModalKey = function (modalEl, event) {
     this._clearIdleTimer();
     this._setBodyFocusClass(true);
+
+    // Keep all non-editing text inputs locked so arrowing never triggers TV IME
+    var lockNodes = typeof modalEl.querySelectorAll === 'function'
+      ? modalEl.querySelectorAll('input, textarea')
+      : [];
+    for (var li = 0; li < lockNodes.length; li += 1) {
+      if (lockNodes[li] && lockNodes[li] !== this._editingInput) {
+        lockInputElement(lockNodes[li]);
+      }
+    }
 
     var active = this._doc && this._doc.activeElement;
     var dir = getDirectionFromEvent(event);
 
+    // Back while editing exits edit mode WITHOUT closing Settings/Onboarding
+    if (isBackEvent(event) && this._editingInput) {
+      event.preventDefault();
+      this.exitInputEditMode(true);
+      return true;
+    }
+
     if (dir) {
-      // Preserve text cursor movement on Left/Right inside text inputs and textareas
-      if (isTextEditableElement(active) && (dir === 'left' || dir === 'right')) {
+      if (this._editingInput && active === this._editingInput) {
+        // Preserve text cursor movement on Left/Right inside actively edited field
+        if (dir === 'left' || dir === 'right') {
+          return true;
+        }
+        // On single-line inputs, Up/Down exits edit mode and moves focus smoothly
+        if (!isTextareaControl(active)) {
+          this.exitInputEditMode(false);
+          event.preventDefault();
+          this._moveFocusInScope(modalEl, dir);
+          return true;
+        }
         return true;
       }
-      // Preserve native select option cycling on Up/Down
-      if (isSelectElement(active) && (dir === 'up' || dir === 'down')) {
-        return true;
-      }
+      // Browsing mode: glide freely across all controls (including inputs & selects)
       event.preventDefault();
       this._moveFocusInScope(modalEl, dir);
       return true;
@@ -753,8 +945,21 @@
         toggleCheckbox(active, this._doc);
         return true;
       }
-      if (isTextEditableElement(active) || isSelectElement(active)) {
-        // Allow native IME / dropdown activation
+      if (isSelectElement(active)) {
+        // Allow native TV dropdown picker on OK
+        return true;
+      }
+      if (isTextInputControl(active)) {
+        if (this._editingInput === active) {
+          if (!isTextareaControl(active)) {
+            event.preventDefault();
+            this.exitInputEditMode(true);
+            return true;
+          }
+          return true;
+        }
+        event.preventDefault();
+        this.enterInputEditMode(active);
         return true;
       }
       if (active && typeof active.click === 'function' && active !== this._doc.body) {
@@ -765,11 +970,11 @@
       return true;
     }
 
-    // Back inside Settings/Onboarding delegates back to AppController
+    // Back inside Settings/Onboarding (when not editing) delegates back to AppController
     return false;
   };
 
-  TizenNavController.prototype.handleKeyDown = function (event) {
+  DpadNavController.prototype.handleKeyDown = function (event) {
     if (!this.enabled || !event) {
       return false;
     }
@@ -853,25 +1058,41 @@
     return false;
   };
 
-  TizenNavController.prototype.destroy = function () {
+  DpadNavController.prototype.destroy = function () {
     this._clearIdleTimer();
     if (this._exitSimTimerId !== null) {
       clearTimeout(this._exitSimTimerId);
       this._exitSimTimerId = null;
     }
+    if (this._doc && typeof this._doc.removeEventListener === 'function') {
+      if (this._boundFocusIn) {
+        this._doc.removeEventListener('focusin', this._boundFocusIn, true);
+        this._boundFocusIn = null;
+      }
+      if (this._boundFocusOut) {
+        this._doc.removeEventListener('focusout', this._boundFocusOut, true);
+        this._boundFocusOut = null;
+      }
+    }
+    if (this._win && typeof this._win.removeEventListener === 'function' && this._boundImeHidden) {
+      this._win.removeEventListener('bluos-ime-hidden', this._boundImeHidden);
+      this._boundImeHidden = null;
+    }
+    this._editingInput = null;
   };
 
-  var TizenNav = {
+  var DpadNav = {
     DEFAULT_IDLE_CLEAR_MS: DEFAULT_IDLE_CLEAR_MS,
-    TizenNavController: TizenNavController,
+    DpadNavController: DpadNavController,
     getFocusableElements: getFocusableElements,
-    findNextFocusable: findNextFocusable
+    findNextFocusable: findNextFocusable,
+    lockInputsIn: lockInputsIn
   };
 
   root.BluOSTV = root.BluOSTV || {};
-  root.BluOSTV.TizenNav = TizenNav;
+  root.BluOSTV.DpadNav = DpadNav;
 
   if (typeof module !== 'undefined' && module.exports) {
-    module.exports = TizenNav;
+    module.exports = DpadNav;
   }
 })(typeof window !== 'undefined' ? window : globalThis);

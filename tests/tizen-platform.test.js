@@ -6,7 +6,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 
 const Platform = require('../js/platform.js');
-const TizenNav = require('../js/tizen-nav.js');
+const DpadNav = require('../js/dpad-nav.js');
 const BluOS = require('../js/bluos.js');
 const UIOnboarding = require('../js/ui-onboarding.js');
 
@@ -284,7 +284,7 @@ test('BluOSController._fetchWithTimeout rejects cleanly without AbortController 
   }
 });
 
-test('TizenNav Option B state machine: Lean-Back, Focus Mode, OLED mirror spatial nav, inert filtering, modals, and Exit dialog', async () => {
+test('DpadNav Lean-Back + Focus Mode state machine: spatial nav, OLED mirror, inert filtering, Explicit Edit Mode, and Exit dialog', async () => {
   const body = makeFakeElement('body', 'body');
   const doc = {
     body,
@@ -340,11 +340,11 @@ test('TizenNav Option B state machine: Lean-Back, Focus Mode, OLED mirror spatia
   body.querySelectorAll = () => [btnLeft, btnSettings, tabActive, chip1, hiddenChip];
 
   // Disabled (LG webOS) ignores everything
-  const lgNav = new TizenNav.TizenNavController({ enabled: false, document: doc, window: {} });
+  const lgNav = new DpadNav.DpadNavController({ enabled: false, document: doc, window: {} });
   assert.equal(lgNav.handleKeyDown(makeKeyEvent('Enter', 13)), false);
 
   let exited = false;
-  const nav = new TizenNav.TizenNavController({
+  const nav = new DpadNav.DpadNavController({
     enabled: true,
     document: doc,
     window: {},
@@ -372,8 +372,8 @@ test('TizenNav Option B state machine: Lean-Back, Focus Mode, OLED mirror spatia
   // 4. OLED mirror swap test: findNextFocusable adapts purely via rect coordinates
   const leftPanelBtn = makeFakeElement('button', 'p-left', { left: 100, top: 300, right: 200, bottom: 350, width: 100, height: 50 });
   const rightPanelBtn = makeFakeElement('button', 'p-right', { left: 1200, top: 300, right: 1300, bottom: 350, width: 100, height: 50 });
-  assert.equal(TizenNav.findNextFocusable(rightPanelBtn, 'left', [leftPanelBtn, rightPanelBtn]), leftPanelBtn);
-  assert.equal(TizenNav.findNextFocusable(leftPanelBtn, 'right', [leftPanelBtn, rightPanelBtn]), rightPanelBtn);
+  assert.equal(DpadNav.findNextFocusable(rightPanelBtn, 'left', [leftPanelBtn, rightPanelBtn]), leftPanelBtn);
+  assert.equal(DpadNav.findNextFocusable(leftPanelBtn, 'right', [leftPanelBtn, rightPanelBtn]), rightPanelBtn);
 
   // 5. Back exits Focus Mode
   assert.equal(nav.handleKeyDown(makeKeyEvent('', 10009)), true);
@@ -386,12 +386,37 @@ test('TizenNav Option B state machine: Lean-Back, Focus Mode, OLED mirror spatia
   await new Promise((r) => setTimeout(r, 70));
   assert.equal(nav.focusModeActive, false);
 
-  // 7. Settings modal: Left/Right preserves text cursor inside input; Down moves to next control
+  // 7. Settings modal Explicit Edit Mode:
+  //    - While browsing, inputs stay locked readOnly so Down/Left/Right glide freely without opening IME
+  //    - Pressing Enter unlocks input for editing (Left preserves cursor)
+  //    - Pressing Back exits edit mode and re-locks input WITHOUT closing Settings
   settingsDialog.showModal();
   doc.activeElement = ipInput;
-  const lrEvt = makeKeyEvent('ArrowLeft', 37);
-  assert.equal(nav.handleKeyDown(lrEvt), true);
-  assert.equal(lrEvt.defaultPrevented, false);
+  const browseLeftEvt = makeKeyEvent('ArrowLeft', 37);
+  assert.equal(nav.handleKeyDown(browseLeftEvt), true);
+  assert.equal(browseLeftEvt.defaultPrevented, true);
+  assert.equal(ipInput.readOnly, true);
+
+  // Press Enter to enter Edit Mode
+  const enterEditEvt = makeKeyEvent('Enter', 13);
+  assert.equal(nav.handleKeyDown(enterEditEvt), true);
+  assert.equal(enterEditEvt.defaultPrevented, true);
+  assert.equal(ipInput.readOnly, false);
+  assert.equal(nav.isEditingInput(), true);
+
+  // Left inside Edit Mode preserves text cursor movement
+  const editLeftEvt = makeKeyEvent('ArrowLeft', 37);
+  assert.equal(nav.handleKeyDown(editLeftEvt), true);
+  assert.equal(editLeftEvt.defaultPrevented, false);
+
+  // Back exits Edit Mode without closing Settings
+  const backEditEvt = makeKeyEvent('', 10009);
+  assert.equal(nav.handleKeyDown(backEditEvt), true);
+  assert.equal(backEditEvt.defaultPrevented, true);
+  assert.equal(ipInput.readOnly, true);
+  assert.equal(nav.isEditingInput(), false);
+
+  // Down moves cleanly to next control
   const downEvt = makeKeyEvent('ArrowDown', 40);
   assert.equal(nav.handleKeyDown(downEvt), true);
   assert.equal(downEvt.defaultPrevented, true);
@@ -672,7 +697,8 @@ test('scripts/build-tizen.js stages prod & --with-demo bundles, injects $WEBAPIS
     assert.ok(fs.existsSync(path.join(prod.outDir, 'icon.png')));
     assert.ok(fs.existsSync(path.join(prod.outDir, 'css', 'styles.css')));
     assert.ok(fs.existsSync(path.join(prod.outDir, 'js', 'platform.js')));
-    assert.ok(fs.existsSync(path.join(prod.outDir, 'js', 'tizen-nav.js')));
+    assert.ok(fs.existsSync(path.join(prod.outDir, 'js', 'dpad-nav.js')));
+    assert.equal(fs.existsSync(path.join(prod.outDir, 'js', 'tizen-nav.js')), false);
     assert.ok(fs.existsSync(path.join(prod.outDir, 'js', 'app.js')));
     assert.equal(fs.existsSync(path.join(prod.outDir, 'js', 'mock-bluos.js')), false);
     assert.equal(fs.existsSync(path.join(prod.outDir, 'js', 'demo-bootstrap.js')), false);
@@ -760,7 +786,7 @@ test('DemoBootstrap.initWebDemo skips is-web-demo class on Tizen while still ena
   assert.equal(Config.loadSettings(webLocal).demo.enabled, true);
 });
 
-test('TizenNav scopes D-pad focus inside open player-switcher-popover and delegates Back to close it', () => {
+test('DpadNav scopes D-pad focus inside open player-switcher-popover and delegates Back to close it', () => {
   const doc = {
     body: null,
     activeElement: null,
@@ -788,7 +814,7 @@ test('TizenNav scopes D-pad focus inside open player-switcher-popover and delega
     ['ps-2', row2]
   ]);
 
-  const nav = new TizenNav.TizenNavController({
+  const nav = new DpadNav.DpadNavController({
     enabled: true,
     document: doc,
     window: { getComputedStyle: () => ({ display: 'block', visibility: 'visible', opacity: '1' }) },

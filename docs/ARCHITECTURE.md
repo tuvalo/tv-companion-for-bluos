@@ -49,7 +49,7 @@ Files are loaded in [index.html](../index.html) in this dependency order:
 | **Session & App** | `js/album-session.js` | `AlbumSession` | `AlbumSessionTracker` heuristics for contiguous album sessions, seen-story/whisper deduplication, and album-wide vs. per-track credits delta grouping. |
 | | `js/scrobbler.js` | `Scrobbler` | Opt-in ListenBrainz scrobbler (`playing_now`, `single`, offline `import` queue) with honest accumulated playback timing, Repeat-1 detection, and radio/passthrough exclusions. |
 | | `js/demo-bootstrap.js` *(Demo only)* | `DemoBootstrap` | Interactive web demo bootstrap: activates Demo Mode immediately and manages the dismissible tour banner. |
-| | `js/tizen-nav.js` | `TizenNav` | Samsung Tizen D-pad focus controller (Lean-Back default, `OK` Focus Mode, spatial modal nav, and Exit Confirmation dialog; dormant on LG/browser). |
+| | `js/dpad-nav.js` | `DpadNav` | Shared D-pad focus controller for Samsung Tizen & Google TV / Android TV (Lean-Back default, `OK` Focus Mode, spatial modal nav, Explicit Edit Mode for text inputs, and Exit Confirmation dialog; dormant on LG/browser). |
 | | `js/app.js` | `App` | `AppController` orchestrator: wires BluOS polling, track changes, progressive metadata updates, auto-cycling, OLED protection, and LG Magic Remote / Tizen keys. |
 
 ---

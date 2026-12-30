@@ -9,6 +9,7 @@ import android.os.Build
 import android.os.Bundle
 import android.view.KeyEvent
 import android.view.WindowManager
+import android.view.inputmethod.InputMethodManager
 import android.webkit.ConsoleMessage
 import android.webkit.JavascriptInterface
 import android.webkit.WebChromeClient
@@ -19,6 +20,7 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.activity.ComponentActivity
 import androidx.activity.OnBackPressedCallback
+import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
@@ -39,6 +41,7 @@ class MainActivity : ComponentActivity() {
 
     private lateinit var webView: WebView
     private lateinit var assetLoader: WebViewAssetLoader
+    private var imeVisible = false
 
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -110,6 +113,18 @@ class MainActivity : ComponentActivity() {
 
         setContentView(webView)
         webView.requestFocus()
+
+        ViewCompat.setOnApplyWindowInsetsListener(window.decorView) { v, insets ->
+            val nowVisible = insets.isVisible(WindowInsetsCompat.Type.ime())
+            if (imeVisible && !nowVisible) {
+                webView.evaluateJavascript(
+                    "window.dispatchEvent(new CustomEvent('bluos-ime-hidden'));",
+                    null
+                )
+            }
+            imeVisible = nowVisible
+            ViewCompat.onApplyWindowInsets(v, insets)
+        }
 
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
@@ -275,6 +290,23 @@ class MainActivity : ComponentActivity() {
         fun exitApp() {
             runOnUiThread {
                 finish()
+            }
+        }
+
+        @JavascriptInterface
+        fun showKeyboard() {
+            runOnUiThread {
+                webView.requestFocus()
+                val imm = getSystemService(InputMethodManager::class.java)
+                imm?.showSoftInput(webView, InputMethodManager.SHOW_IMPLICIT)
+            }
+        }
+
+        @JavascriptInterface
+        fun hideKeyboard() {
+            runOnUiThread {
+                val imm = getSystemService(InputMethodManager::class.java)
+                imm?.hideSoftInputFromWindow(webView.windowToken, 0)
             }
         }
 

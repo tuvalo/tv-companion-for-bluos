@@ -5162,6 +5162,14 @@ body.is-dpad-focus-mode textarea:focus {
   outline-offset: 2px !important;
 }
 
+body.is-dpad-focus-mode input.is-dpad-editing,
+body.is-dpad-focus-mode textarea.is-dpad-editing {
+  outline: 3px solid var(--accent-primary, #38bdf8) !important;
+  outline-offset: 1px !important;
+  border-color: var(--accent-primary, #38bdf8) !important;
+  background-color: rgba(56, 189, 248, 0.1) !important;
+}
+
 .settings-diagnostics-line {
   font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
   font-size: 0.85rem;

@@ -178,12 +178,133 @@ test('build-android.js rewrites viewport to 1920px, excludes demo assets, and co
     assert.ok(fs.existsSync(path.join(tmpDir, 'index.html')));
     assert.ok(fs.existsSync(path.join(tmpDir, 'css', 'styles.css')));
     assert.ok(fs.existsSync(path.join(tmpDir, 'js', 'platform.js')));
+    assert.ok(fs.existsSync(path.join(tmpDir, 'js', 'dpad-nav.js')));
+    assert.equal(fs.existsSync(path.join(tmpDir, 'js', 'tizen-nav.js')), false);
     assert.ok(fs.existsSync(path.join(tmpDir, 'js', 'app.js')));
     assert.equal(fs.existsSync(path.join(tmpDir, 'js', 'mock-bluos.js')), false);
     assert.equal(fs.existsSync(path.join(tmpDir, 'js', 'demo-bootstrap.js')), false);
     assert.equal(fs.existsSync(path.join(tmpDir, 'demo-assets')), false);
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('Platform keyboard bridge & DpadNav Explicit Edit Mode on Android TV (locks inputs, glides past selects, exits on IME hide)', () => {
+  const DpadNav = require('../js/dpad-nav.js');
+  const kbCalls = [];
+  const winListeners = new Map();
+  const win = {
+    AndroidTV: {
+      showKeyboard: () => kbCalls.push('show'),
+      hideKeyboard: () => kbCalls.push('hide')
+    },
+    addEventListener: (t, fn) => {
+      if (!winListeners.has(t)) winListeners.set(t, []);
+      winListeners.get(t).push(fn);
+    },
+    removeEventListener: (t, fn) => {
+      const list = winListeners.get(t) || [];
+      const idx = list.indexOf(fn);
+      if (idx !== -1) list.splice(idx, 1);
+    },
+    dispatchEvent: (evt) => {
+      (winListeners.get(evt.type) || []).forEach((fn) => fn(evt));
+    }
+  };
+
+  assert.equal(Platform.showNativeKeyboard(win), true);
+  assert.equal(Platform.hideNativeKeyboard(win), true);
+  assert.deepEqual(kbCalls, ['show', 'hide']);
+  kbCalls.length = 0;
+
+  function makeEl(tag, id, rect, extra) {
+    const attrs = new Map();
+    const classes = new Set();
+    const opts = extra || {};
+    const el = {
+      tagName: tag.toUpperCase(),
+      id,
+      type: opts.type || '',
+      disabled: false,
+      readOnly: Boolean(opts.readOnly),
+      open: Boolean(opts.open),
+      value: opts.value || '',
+      parentNode: null,
+      classList: {
+        add: (c) => classes.add(c),
+        remove: (c) => classes.delete(c),
+        contains: (c) => classes.has(c)
+      },
+      setAttribute: (k, v) => attrs.set(k, String(v)),
+      getAttribute: (k) => (attrs.has(k) ? attrs.get(k) : null),
+      hasAttribute: (k) => attrs.has(k),
+      removeAttribute: (k) => attrs.delete(k),
+      focus: () => { doc.activeElement = el; },
+      blur: () => { if (doc.activeElement === el) doc.activeElement = doc.body; },
+      getBoundingClientRect: () => rect
+    };
+    return el;
+  }
+
+  const body = makeEl('body', '', { left: 0, top: 0, right: 1920, bottom: 1080, width: 1920, height: 1080 });
+  const dialog = makeEl('dialog', 'settings-dialog', { left: 200, top: 100, right: 1700, bottom: 980, width: 1500, height: 880 }, { open: true });
+  const ipInput = makeEl('input', 'set-bluos-ip', { left: 300, top: 200, right: 700, bottom: 250, width: 400, height: 50 }, { type: 'text', value: '192.168.1.50' });
+  const layoutSelect = makeEl('select', 'set-oled-layout', { left: 300, top: 300, right: 700, bottom: 350, width: 400, height: 50 });
+  const nextBtn = makeEl('button', 'btn-save', { left: 300, top: 400, right: 500, bottom: 450, width: 200, height: 50 });
+  ipInput.parentNode = dialog;
+  layoutSelect.parentNode = dialog;
+  nextBtn.parentNode = dialog;
+  dialog.querySelectorAll = () => [ipInput, layoutSelect, nextBtn];
+
+  const doc = {
+    body,
+    activeElement: ipInput,
+    getElementById: (id) => (id === 'settings-dialog' ? dialog : null),
+    querySelector: () => null,
+    addEventListener() {},
+    removeEventListener() {}
+  };
+
+  function keyEvt(key, keyCode) {
+    return { key, keyCode, defaultPrevented: false, preventDefault() { this.defaultPrevented = true; } };
+  }
+
+  const origPlatform = globalThis.BluOSTV && globalThis.BluOSTV.Platform;
+  globalThis.BluOSTV = globalThis.BluOSTV || {};
+  globalThis.BluOSTV.Platform = Platform;
+
+  const nav = new DpadNav.DpadNavController({ enabled: true, document: doc, window: win });
+  try {
+    // 1. ArrowDown glides past ipInput (locking it) -> layoutSelect -> nextBtn
+    const d1 = keyEvt('ArrowDown', 40);
+    assert.equal(nav.handleKeyDown(d1), true);
+    assert.equal(ipInput.readOnly, true);
+    assert.equal(ipInput.getAttribute('inputmode'), 'none');
+    assert.equal(doc.activeElement, layoutSelect);
+
+    // 2. ArrowDown glides cleanly past <select> without stalling
+    const d2 = keyEvt('ArrowDown', 40);
+    assert.equal(nav.handleKeyDown(d2), true);
+    assert.equal(d2.defaultPrevented, true);
+    assert.equal(doc.activeElement, nextBtn);
+
+    // 3. Enter on ipInput enters Edit Mode and calls AndroidTV.showKeyboard()
+    doc.activeElement = ipInput;
+    const enter = keyEvt('Enter', 13);
+    assert.equal(nav.handleKeyDown(enter), true);
+    assert.equal(ipInput.readOnly, false);
+    assert.equal(ipInput.classList.contains('is-dpad-editing'), true);
+    assert.deepEqual(kbCalls, ['show']);
+
+    // 4. Native Gboard Back (bluos-ime-hidden) exits Edit Mode and re-locks input
+    win.dispatchEvent({ type: 'bluos-ime-hidden' });
+    assert.equal(nav.isEditingInput(), false);
+    assert.equal(ipInput.readOnly, true);
+    assert.equal(ipInput.classList.contains('is-dpad-editing'), false);
+    assert.deepEqual(kbCalls, ['show', 'hide']);
+  } finally {
+    nav.destroy();
+    globalThis.BluOSTV.Platform = origPlatform;
   }
 });
 

@@ -343,6 +343,10 @@
         this.setDiagnosticsSummary(this._handlers.getDiagnosticsSummary());
       }
 
+      if (root.BluOSTV && root.BluOSTV.DpadNav && typeof root.BluOSTV.DpadNav.lockInputsIn === 'function') {
+        root.BluOSTV.DpadNav.lockInputsIn(dialog);
+      }
+
       if (!dialog.open) {
         if (typeof dialog.showModal === 'function') {
           dialog.showModal();

@@ -463,6 +463,34 @@
     return false;
   }
 
+  function showNativeKeyboard(win) {
+    var targetWin = win || (typeof window !== 'undefined' ? window : root);
+    var androidBridge = targetWin && targetWin.AndroidTV;
+    if (androidBridge && typeof androidBridge.showKeyboard === 'function') {
+      try {
+        androidBridge.showKeyboard();
+        return true;
+      } catch (_err) {
+        return false;
+      }
+    }
+    return false;
+  }
+
+  function hideNativeKeyboard(win) {
+    var targetWin = win || (typeof window !== 'undefined' ? window : root);
+    var androidBridge = targetWin && targetWin.AndroidTV;
+    if (androidBridge && typeof androidBridge.hideKeyboard === 'function') {
+      try {
+        androidBridge.hideKeyboard();
+        return true;
+      } catch (_err) {
+        return false;
+      }
+    }
+    return false;
+  }
+
   function isValidIpv4(ip) {
     if (typeof ip !== 'string') {
       return false;
@@ -777,6 +805,8 @@
     isPrevKey: isPrevKey,
     setNativeScreenSaverDisabled: setNativeScreenSaverDisabled,
     exitApp: exitApp,
+    showNativeKeyboard: showNativeKeyboard,
+    hideNativeKeyboard: hideNativeKeyboard,
     extractSubnetPrefix: extractSubnetPrefix,
     getLocalIp: getLocalIp,
     getWebOSLocalIpAsync: getWebOSLocalIpAsync,
