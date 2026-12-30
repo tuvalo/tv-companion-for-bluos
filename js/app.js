@@ -53,6 +53,9 @@
   var EXPLORE_IDLE_TIMEOUT_MS = 3 * 60 * 1000;
   var PINNED_VIEW_HOLD_TIMEOUT_MS = 3000;
   var DEFAULT_RADIO_SETTLE_DELAY_MS = 1800;
+  var SHOWCASE_FALLBACK_EMPTY_TRACK_MS = 3000;
+  var SHOWCASE_FALLBACK_STATION_RADIO_MS = 7000;
+  var SHOWCASE_FALLBACK_NO_VIEWS_MS = 2500;
   var VIEW_DISPLAY_LABELS = {
     lyrics: 'Lyrics',
     credits: 'Credits',
@@ -244,6 +247,12 @@
     this._pinnedHoldTimeoutMs = PINNED_VIEW_HOLD_TIMEOUT_MS;
     this._radioSettleTimer = null;
     this._radioSettleDelayMs = DEFAULT_RADIO_SETTLE_DELAY_MS;
+    this._showcaseFallbackTimer = null;
+    this._showcaseFallbackDelaysMs = {
+      emptyTrack: SHOWCASE_FALLBACK_EMPTY_TRACK_MS,
+      stationRadio: SHOWCASE_FALLBACK_STATION_RADIO_MS,
+      noViews: SHOWCASE_FALLBACK_NO_VIEWS_MS
+    };
     this._pendingRadioFetchCtx = null;
     this._startupPruneTimer = null;
     this._metadataAbortController = null;
@@ -892,6 +901,7 @@
         this._metadataAbortController = null;
       }
       this._endPinnedViewHold(false);
+      this._clearShowcaseFallbackTimer();
       if (this.albumSessionTracker) {
         this.albumSessionTracker.reset('connection_changed');
         this._syncAlbumSessionUI();
@@ -931,6 +941,7 @@
       } else if ((viewsChanged || nextBluos.enablePlaybackControls !== prevBluos.enablePlaybackControls) &&
           this.state.currentMetadata && root.BluOSTV.Metadata) {
         this._recomputeTracklistView(false);
+        this._clearShowcaseFallbackTimer();
         var pruned = root.BluOSTV.Metadata.buildAvailableViews(this.state.currentMetadata, nextEnabled);
         this.state.autoFallbackShowcase = pruned.shouldFallbackToShowcase;
         this._syncAvailableViews(pruned.views, true);
@@ -1003,9 +1014,11 @@
     }
     this.state.settings = Config.resetSettings();
     this.state.userLockedShowcase = false;
+    this.state.autoFallbackShowcase = false;
     this.state.cycleUserPaused = false;
     this.state.pinnedViewId = '';
     this._endPinnedViewHold(false);
+    this._clearShowcaseFallbackTimer();
     this.state.lastStatus = null;
     this.state.currentTrackKey = '';
     this.state.trackFetchId += 1;
@@ -1157,6 +1170,74 @@
     return Boolean(this.state.userLockedShowcase || this.state.autoFallbackShowcase);
   };
 
+  AppController.prototype._clearShowcaseFallbackTimer = function () {
+    if (this._showcaseFallbackTimer !== null) {
+      clearTimeout(this._showcaseFallbackTimer);
+      this._showcaseFallbackTimer = null;
+    }
+  };
+
+  AppController.prototype._resolveShowcaseFallbackDelayMs = function (reason) {
+    var overrides = this._showcaseFallbackDelaysMs || {};
+    var val;
+    var fallback;
+    if (reason === 'empty_track') {
+      val = overrides.emptyTrack;
+      fallback = SHOWCASE_FALLBACK_EMPTY_TRACK_MS;
+    } else if (reason === 'station_radio') {
+      val = overrides.stationRadio;
+      fallback = SHOWCASE_FALLBACK_STATION_RADIO_MS;
+    } else if (reason === 'no_views') {
+      val = overrides.noViews;
+      fallback = SHOWCASE_FALLBACK_NO_VIEWS_MS;
+    } else {
+      return 0;
+    }
+    return (typeof val === 'number' && Number.isFinite(val) && val >= 0) ? val : fallback;
+  };
+
+  AppController.prototype._scheduleAutoFallbackShowcase = function (reason, fetchId, options) {
+    var self = this;
+    var opts = options || {};
+    this._clearShowcaseFallbackTimer();
+
+    if (opts.immediate || this.state.autoFallbackShowcase || this.state.userLockedShowcase) {
+      this.state.autoFallbackShowcase = true;
+      this._updateEffectiveMode();
+      return;
+    }
+
+    var delayMs = this._resolveShowcaseFallbackDelayMs(reason);
+    if (delayMs <= 0) {
+      this.state.autoFallbackShowcase = true;
+      this._updateEffectiveMode();
+      return;
+    }
+
+    if (root.BluOSTV.DebugLogger && typeof root.BluOSTV.DebugLogger.logDecision === 'function') {
+      root.BluOSTV.DebugLogger.logDecision('app.mode', 'showcase_fallback_deferred', {
+        reason: reason,
+        delayMs: delayMs,
+        fetchId: fetchId
+      });
+    }
+
+    this._showcaseFallbackTimer = setTimeout(function () {
+      self._showcaseFallbackTimer = null;
+      if (fetchId !== self.state.trackFetchId) {
+        return;
+      }
+      if (Array.isArray(self.state.availableViews) && self.state.availableViews.length > 0) {
+        return;
+      }
+      self.state.autoFallbackShowcase = true;
+      self._updateEffectiveMode();
+    }, delayMs);
+    if (this._showcaseFallbackTimer && typeof this._showcaseFallbackTimer.unref === 'function') {
+      this._showcaseFallbackTimer.unref();
+    }
+  };
+
   AppController.prototype._updateEffectiveMode = function () {
     var effectiveShowcase = this._isEffectiveShowcase();
     if (root.BluOSTV.DebugLogger) {
@@ -1256,6 +1337,7 @@
     this.state.userLockedShowcase = !this.state.userLockedShowcase;
     if (this.state.userLockedShowcase) {
       this._endPinnedViewHold(false);
+      this._clearShowcaseFallbackTimer();
     }
     if (this.state.userLockedShowcase && this.state.exploreTrail && this.state.exploreTrail.length > 0) {
       this.exitExploreToLive({ skipUi: false });
@@ -2501,6 +2583,7 @@
   AppController.prototype._resetTrackSessionState = function (trackKey, prev, nextAlbumActive, nextAlbumKey, continuingSameAlbumSession) {
     var DebugLogger = root.BluOSTV.DebugLogger;
     this._clearPinnedHoldTimer();
+    this._clearShowcaseFallbackTimer();
     this.state.settledMetadataSections = Object.create(null);
     this.state.pinnedHoldActive = false;
     this.state.pinnedHoldExpired = false;
@@ -2541,7 +2624,7 @@
     var uiCfgNow = (this.state.settings && this.state.settings.ui) || {};
     this.state.showcaseWhisperIndex = 0;
     this.state.showcaseTrackWhispers = [];
-    this.state.showcaseWhisperFetchId = (this._isEffectiveShowcase() && uiCfgNow.showcaseAmbientWhisper !== false && nextAlbumActive)
+    this.state.showcaseWhisperFetchId = (this.state.userLockedShowcase && uiCfgNow.showcaseAmbientWhisper !== false && nextAlbumActive)
       ? fetchId
       : 0;
     this.state.lastShowcaseWhisperCycleAt = Date.now();
@@ -2647,6 +2730,9 @@
       DebugLogger.startTrack(trackKey, status);
     }
 
+    var prevTrackKey = this.state.currentTrackKey || '';
+    var wasAutoFallbackShowcase = Boolean(this.state.autoFallbackShowcase);
+    var hadEditorialTrack = Boolean(prevTrackKey && !this._isEffectiveShowcase());
     var prev = this._capturePrevAlbumContext();
 
     if (this.albumSessionTracker) {
@@ -2800,8 +2886,8 @@
 
     if (!trackKey || !this.metadataEngine || !Metadata) {
       this._endPinnedViewHold(false);
-      this.state.autoFallbackShowcase = true;
-      this._updateEffectiveMode();
+      var deferEmptyFallback = Boolean(!trackKey && hadEditorialTrack && this.metadataEngine && Metadata);
+      this._scheduleAutoFallbackShowcase('empty_track', fetchId, { immediate: !deferEmptyFallback });
       this._syncAdaptiveAccentColor();
       return;
     }
@@ -2813,7 +2899,6 @@
     var isNonTrack = this._isNonTrackInputStatus(status);
     var isLiveRadio = Boolean(status && status.isLiveRadio);
     var isStationOnlyRadio = this._isStationOnlyRadioStatus(status);
-    this.state.autoFallbackShowcase = isNonTrack || isStationOnlyRadio;
     if (isNonTrack || isStationOnlyRadio) {
       this._endPinnedViewHold(false);
     }
@@ -2827,7 +2912,20 @@
         this._syncExploreUI();
       }
     }
-    this._updateEffectiveMode();
+    if (isNonTrack) {
+      this._scheduleAutoFallbackShowcase('non_track', fetchId, { immediate: true });
+    } else if (isStationOnlyRadio) {
+      this._scheduleAutoFallbackShowcase('station_radio', fetchId, { immediate: !hadEditorialTrack });
+    } else {
+      if (initialBuilt.views.length > 0) {
+        this.state.autoFallbackShowcase = false;
+      } else if (wasAutoFallbackShowcase) {
+        this.state.autoFallbackShowcase = true;
+      } else {
+        this.state.autoFallbackShowcase = false;
+      }
+      this._updateEffectiveMode();
+    }
 
     var abortController = typeof AbortController !== 'undefined' ? new AbortController() : null;
     this._metadataAbortController = abortController;
@@ -2953,7 +3051,7 @@
       albumSession: this.albumSessionTracker ? this.albumSessionTracker.getPromptContext() : null,
       getAlbumSession: function () { return self.albumSessionTracker ? self.albumSessionTracker.getPromptContext() : null; },
       getPlaylistQueue: function () { return self.state.lastPlaylistQueue || null; },
-      showcaseActive: this._isEffectiveShowcase(),
+      showcaseActive: Boolean(this.state.userLockedShowcase),
       preservedGallery: ctx.preservedGallery || null,
       preservedTracklist: ctx.preservedTracklist || null,
       preservedAlbumBaseline: this.state.preservedAlbumCreditsBaseline || null,
@@ -2983,8 +3081,7 @@
         DebugLogger.logError('metadata.fetchAll', err);
       }
       if (self.state.availableViews.length === 0) {
-        self.state.autoFallbackShowcase = true;
-        self._updateEffectiveMode();
+        self._scheduleAutoFallbackShowcase('no_views', fetchId);
       } else if (!self.state.currentViewId) {
         self._syncAvailableViews(self.state.availableViews, true);
       }
@@ -3046,7 +3143,6 @@
     if (triggerSync) {
       var enabledViews = this.state.settings && this.state.settings.ui && this.state.settings.ui.enabledViews;
       var built = Metadata.buildAvailableViews(this.state.currentMetadata, enabledViews);
-      this.state.autoFallbackShowcase = built.shouldFallbackToShowcase;
       this._syncAvailableViews(built.views, false);
     }
     return nextTracklist;
@@ -3243,9 +3339,17 @@
         : views.length === 0
     );
 
-    this.state.autoFallbackShowcase = shouldFallback;
-    this._syncAvailableViews(views, true);
-    this._updateEffectiveMode();
+    if (shouldFallback && views.length === 0) {
+      this._syncAvailableViews(views, true);
+    } else if (shouldFallback) {
+      this._syncAvailableViews(views, true);
+      this._scheduleAutoFallbackShowcase('no_views', this.state.trackFetchId);
+    } else {
+      this._clearShowcaseFallbackTimer();
+      this.state.autoFallbackShowcase = false;
+      this._syncAvailableViews(views, true);
+      this._updateEffectiveMode();
+    }
     var activeSignal = this._metadataAbortController ? this._metadataAbortController.signal : null;
     if (!this._retryAdaptiveColorFromCredits(fullMetadata && fullMetadata.credits, activeSignal)) {
       this._syncAdaptiveAccentColor(activeSignal);
@@ -3611,14 +3715,14 @@
       UI.renderStageNavigation([], '');
       if (isFinal) {
         this._endPinnedViewHold(true);
-        this.state.autoFallbackShowcase = true;
-        this._updateEffectiveMode();
+        this._scheduleAutoFallbackShowcase('no_views', this.state.trackFetchId);
       } else if (this.state.pinnedHoldActive && this._isPinnedViewSettled(this.state.pinnedViewId)) {
         this._endPinnedViewHold(true);
       }
       return;
     }
 
+    this._clearShowcaseFallbackTimer();
     this.state.autoFallbackShowcase = false;
     this._updateEffectiveMode();
 

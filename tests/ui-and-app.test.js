@@ -1354,3 +1354,270 @@ test('Airable Live Radio UI & AppController: empty artist hides subtitle, LIVE i
     }
   });
 });
+
+test('AppController Showcase auto-fallback hysteresis and Showcase hold prevent mode whiplash', async () => {
+  const prevUI = globalThis.BluOSTV && globalThis.BluOSTV.UI;
+  const prevMetadata = globalThis.BluOSTV && globalThis.BluOSTV.Metadata;
+
+  globalThis.BluOSTV = globalThis.BluOSTV || {};
+  globalThis.BluOSTV.Metadata = require('../js/metadata.js');
+
+  await withMockDocument({}, async () => {
+    const modeChanges = [];
+    globalThis.BluOSTV.UI = {
+      clearStageViews: () => {},
+      clearShowcaseWings: () => {},
+      hideShowcaseWingWhisper: () => {},
+      renderNowPlaying: () => {},
+      updateProgress: () => {},
+      updateActiveLyric: () => {},
+      setShowcaseMode: (flag) => { modeChanges.push(Boolean(flag)); },
+      setCyclePausedState: () => {},
+      setKeepScreenAwake: () => {},
+      setProgressPauseDimmed: () => {},
+      setShowcaseDimmed: () => {},
+      setAppBooting: () => {},
+      renderAllViews: () => {},
+      renderStageNavigation: () => {},
+      switchStageView: () => {},
+      setStageLoadingState: () => {},
+      setCycleStatus: () => {}
+    };
+
+    try {
+      const makeView = (id, title) => ({ id, title, tabLabel: title, type: 'artist', data: { name: title, bio: 'Sample bio text.' } });
+      const makeCtrl = (fetchAllImpl) => {
+        const ctrl = new AppController();
+        ctrl._radioSettleDelayMs = 15;
+        ctrl._showcaseFallbackDelaysMs = {
+          emptyTrack: 35,
+          stationRadio: 55,
+          noViews: 35
+        };
+        ctrl.state.settings = Config.loadSettings();
+        ctrl._syncAdaptiveAccentColor = () => {};
+        ctrl.metadataEngine = { fetchAll: fetchAllImpl };
+        return ctrl;
+      };
+
+      // 1. Editorial -> station-only radio -> new radio song within grace window stays in Editorial
+      {
+        const ctrl = makeCtrl((status) => Promise.resolve({
+          views: [makeView('artist', status.artist || status.title)],
+          shouldFallbackToShowcase: false
+        }));
+        ctrl._handleBluOSStatus({
+          state: 'stream',
+          title: 'Song One',
+          artist: 'Artist One',
+          album: '',
+          station: 'WXPN',
+          service: 'Radio',
+          isLiveRadio: true,
+          radioHasTrack: true,
+          totlen: 0
+        });
+        await new Promise((r) => setTimeout(r, 35));
+        assert.equal(ctrl.state.autoFallbackShowcase, false);
+        modeChanges.length = 0;
+
+        ctrl._handleBluOSStatus({
+          state: 'stream',
+          title: 'WXPN',
+          artist: 'Station ID',
+          album: '',
+          station: 'WXPN',
+          service: 'Radio',
+          isLiveRadio: true,
+          radioHasTrack: false,
+          totlen: 0
+        });
+        assert.equal(ctrl.state.autoFallbackShowcase, false, 'defers Showcase on station-only break after Editorial track');
+        assert.equal(modeChanges.includes(true), false);
+
+        await new Promise((r) => setTimeout(r, 20));
+        ctrl._handleBluOSStatus({
+          state: 'stream',
+          title: 'Song Two',
+          artist: 'Artist Two',
+          album: '',
+          station: 'WXPN',
+          service: 'Radio',
+          isLiveRadio: true,
+          radioHasTrack: true,
+          totlen: 0
+        });
+        await new Promise((r) => setTimeout(r, 70));
+        assert.equal(ctrl.state.autoFallbackShowcase, false);
+        assert.equal(modeChanges.includes(true), false, 'never flashed Showcase during brief station ID');
+      }
+
+      // 2. Editorial -> station-only radio sustained past grace window enters Showcase
+      {
+        const ctrl = makeCtrl(() => Promise.resolve({
+          views: [makeView('artist', 'Artist One')],
+          shouldFallbackToShowcase: false
+        }));
+        ctrl._handleBluOSStatus({
+          state: 'stream',
+          title: 'Song One',
+          artist: 'Artist One',
+          album: '',
+          station: 'WXPN',
+          service: 'Radio',
+          isLiveRadio: true,
+          radioHasTrack: true,
+          totlen: 0
+        });
+        await new Promise((r) => setTimeout(r, 35));
+        assert.equal(ctrl.state.autoFallbackShowcase, false);
+
+        ctrl._handleBluOSStatus({
+          state: 'stream',
+          title: 'WXPN',
+          artist: '',
+          album: '',
+          station: 'WXPN',
+          service: 'Radio',
+          isLiveRadio: true,
+          radioHasTrack: false,
+          totlen: 0
+        });
+        assert.equal(ctrl.state.autoFallbackShowcase, false);
+        await new Promise((r) => setTimeout(r, 75));
+        assert.equal(ctrl.state.autoFallbackShowcase, true, 'enters Showcase after sustained station-only radio');
+      }
+
+      // 3. Editorial -> empty trackKey gap -> new track cancels timer; sustained empty enters Showcase
+      {
+        const ctrl = makeCtrl(() => Promise.resolve({
+          views: [makeView('artist', 'Artist')],
+          shouldFallbackToShowcase: false
+        }));
+        ctrl._onTrackChanged('song a::artist a::album a', { title: 'Song A', artist: 'Artist A', album: 'Album A' });
+        await new Promise((r) => setTimeout(r, 10));
+        assert.equal(ctrl.state.autoFallbackShowcase, false);
+        modeChanges.length = 0;
+
+        ctrl._onTrackChanged('', { state: 'connecting', title: '', artist: '', album: '' });
+        assert.equal(ctrl.state.autoFallbackShowcase, false, 'defers Showcase on empty trackKey gap');
+        await new Promise((r) => setTimeout(r, 15));
+        ctrl._onTrackChanged('song b::artist b::album b', { title: 'Song B', artist: 'Artist B', album: 'Album B' });
+        await new Promise((r) => setTimeout(r, 50));
+        assert.equal(ctrl.state.autoFallbackShowcase, false);
+        assert.equal(modeChanges.includes(true), false, 'cancelled empty-track Showcase timer on next track');
+
+        ctrl._onTrackChanged('', { state: 'stop', title: '', artist: '', album: '' });
+        assert.equal(ctrl.state.autoFallbackShowcase, false);
+        await new Promise((r) => setTimeout(r, 55));
+        assert.equal(ctrl.state.autoFallbackShowcase, true, 'enters Showcase after sustained empty trackKey');
+      }
+
+      // 4a. Showcase hold: track with 0 metadata stays in Showcase (never flashes Editorial)
+      {
+        const showcaseActiveFlags = [];
+        const ctrl = makeCtrl((_status, opts) => {
+          showcaseActiveFlags.push(opts.showcaseActive);
+          return Promise.resolve({ views: [], shouldFallbackToShowcase: true });
+        });
+        ctrl.state.autoFallbackShowcase = true;
+        ctrl.state.currentTrackKey = 'prev::none::';
+        modeChanges.length = 0;
+
+        ctrl._onTrackChanged('no meta::artist::album', { title: 'No Meta', artist: 'Artist', album: 'Album' });
+        assert.equal(ctrl.state.autoFallbackShowcase, true, 'holds Showcase immediately on track change');
+        await new Promise((r) => setTimeout(r, 30));
+        assert.equal(ctrl.state.autoFallbackShowcase, true);
+        assert.equal(modeChanges.includes(false), false, 'never exited Showcase for a 0-view track');
+        assert.deepEqual(showcaseActiveFlags, [false], 'does not falsely mark userLockedShowcase showcaseActive');
+      }
+
+      // 4b. Showcase hold: track emitting a partial view exits Showcase only once first view arrives
+      {
+        let emitSection = null;
+        let resolveAll = null;
+        const ctrl = makeCtrl((_status, opts) => {
+          emitSection = opts.onSection;
+          return new Promise((resolve) => { resolveAll = resolve; });
+        });
+        ctrl.state.autoFallbackShowcase = true;
+        ctrl.state.currentTrackKey = 'prev::none::';
+        modeChanges.length = 0;
+
+        ctrl._onTrackChanged('has meta::artist::album', { title: 'Has Meta', artist: 'Artist', album: 'Album' });
+        assert.equal(ctrl.state.autoFallbackShowcase, true, 'stays in Showcase while fetching');
+        assert.equal(modeChanges.includes(false), false);
+
+        emitSection('artist', { name: 'Artist', bio: 'Bio arrived.' });
+        assert.equal(ctrl.state.autoFallbackShowcase, false, 'exits Showcase as soon as first view arrives');
+        assert.equal(modeChanges.includes(false), true);
+        resolveAll({
+          artist: { name: 'Artist', bio: 'Bio arrived.' },
+          views: [makeView('artist', 'Artist')],
+          shouldFallbackToShowcase: false
+        });
+        await new Promise((r) => setTimeout(r, 15));
+      }
+
+      // 5. Final 0-views grace: skipping cancels fallback; staying enters Showcase after grace
+      {
+        let callIdx = 0;
+        const ctrl = makeCtrl(() => {
+          callIdx += 1;
+          if (callIdx === 2) {
+            return Promise.resolve({ views: [], shouldFallbackToShowcase: true });
+          }
+          return Promise.resolve({ views: [makeView('artist', 'Artist')], shouldFallbackToShowcase: false });
+        });
+        ctrl._onTrackChanged('track 1::a::a', { title: 'Track 1', artist: 'A', album: 'A' });
+        await new Promise((r) => setTimeout(r, 15));
+        assert.equal(ctrl.state.autoFallbackShowcase, false);
+        modeChanges.length = 0;
+
+        ctrl._onTrackChanged('track 2::b::b', { title: 'Track 2', artist: 'B', album: 'B' });
+        await new Promise((r) => setTimeout(r, 15));
+        assert.equal(ctrl.state.autoFallbackShowcase, false, 'defers Showcase when track resolves with 0 views');
+        assert.equal(modeChanges.includes(true), false);
+
+        // Skip within grace window
+        ctrl._onTrackChanged('track 3::c::c', { title: 'Track 3', artist: 'C', album: 'C' });
+        await new Promise((r) => setTimeout(r, 55));
+        assert.equal(ctrl.state.autoFallbackShowcase, false);
+        assert.equal(modeChanges.includes(true), false, 'skipping within noViews grace avoids Showcase flash');
+
+        // Wait past grace window on a 0-views track
+        ctrl.metadataEngine.fetchAll = () => Promise.resolve({ views: [], shouldFallbackToShowcase: true });
+        ctrl._onTrackChanged('track 4::d::d', { title: 'Track 4', artist: 'D', album: 'D' });
+        await new Promise((r) => setTimeout(r, 15));
+        assert.equal(ctrl.state.autoFallbackShowcase, false);
+        await new Promise((r) => setTimeout(r, 50));
+        assert.equal(ctrl.state.autoFallbackShowcase, true, 'enters Showcase after noViews grace expires');
+      }
+
+      // 6. _recomputeTracklistView(true) mid-fetch does NOT prematurely set autoFallbackShowcase
+      {
+        const ctrl = makeCtrl(() => new Promise(() => {}));
+        ctrl.state.autoFallbackShowcase = false;
+        ctrl.state.currentMetadata = {
+          track: { title: 'Mid Fetch', artist: 'Artist', album: 'Album' },
+          coverArt: { url: '', source: 'none', sourceLabel: '' },
+          lyrics: null,
+          artist: null,
+          album: null,
+          anecdotes: null,
+          credits: null,
+          gallery: null,
+          mbTracklist: null,
+          tracklist: null,
+          whispers: null,
+          related: null
+        };
+        ctrl._recomputeTracklistView(true);
+        assert.equal(ctrl.state.autoFallbackShowcase, false, '_recomputeTracklistView(true) must not flip autoFallbackShowcase mid-fetch');
+      }
+    } finally {
+      globalThis.BluOSTV.UI = prevUI;
+      globalThis.BluOSTV.Metadata = prevMetadata;
+    }
+  });
+});
