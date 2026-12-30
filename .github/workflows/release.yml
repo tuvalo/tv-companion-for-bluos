@@ -22,22 +22,29 @@ jobs:
       - name: Run tests
         run: npm test
 
+      - name: Clean dist before packaging
+        run: rm -rf dist
+
       - name: Build .ipk package
         run: npm run build:ipk
 
-      - name: Build Samsung Tizen .wgt package
+      - name: Build Samsung Tizen .wgt package (pre-releases only while Tizen is in beta)
+        if: contains(github.ref_name, '-')
         run: npm run build:tizen
 
       - name: Generate SHA256 checksums
         working-directory: dist
-        run: sha256sum *.ipk *.wgt > SHA256SUMS.txt
+        run: |
+          shopt -s nullglob
+          sha256sum *.ipk *.wgt > SHA256SUMS.txt
 
       - name: Create GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          PRERELEASE_FLAG=""
+          shopt -s nullglob
+          RELEASE_FLAGS="--latest"
           if [[ "${GITHUB_REF_NAME}" == *-* ]]; then
-            PRERELEASE_FLAG="--prerelease"
+            RELEASE_FLAGS="--prerelease"
           fi
-          gh release create "${GITHUB_REF_NAME}" dist/*.ipk dist/*.wgt dist/SHA256SUMS.txt ${PRERELEASE_FLAG} --generate-notes
+          gh release create "${GITHUB_REF_NAME}" dist/*.ipk dist/*.wgt dist/SHA256SUMS.txt ${RELEASE_FLAGS} --generate-notes

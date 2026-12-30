@@ -4,6 +4,15 @@ All notable changes to **TV Companion for BluOS** are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.2.0] - 2026-12-30
+
+### Added
+- **LG webOS Stable Release (`.ipk`):** Promotes the `1.2.0` core improvements to stable for LG webOS TVs, including multi-BluOS device discovery & player switcher popover, smart 4-tier LAN subnet discovery with scan deduplication, Radio Paradise track/mix metadata parsing, and Album Deep-Dive Wikipedia/Search Grounding hardening.
+- *(Samsung Tizen `.wgt` remains in beta and continues to be published in pre-releases such as `v1.2.0-beta.2` while real-device testing finishes.)*
+
+### Changed
+- **License:** Switched to the **PolyForm Noncommercial License 1.0.0** (source-available, non-commercial use only).
+
 ## [1.2.0-beta.2] - 2026-12-29
 
 ### Fixed
