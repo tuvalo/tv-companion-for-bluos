@@ -2403,7 +2403,10 @@ test('OLED Progress Toggles: Playhead Dot defaults off, Album-Art Adaptive Color
   // Verify main UI cyan accents adapt via :root tokens while #settings-dialog stays non-adaptive,
   // and LG TV replaces the blue gear emoji with a monochrome currentColor SVG icon.
   assert.match(css, /\.format-pill\s*\{[\s\S]*?var\(--accent-text\)[\s\S]*?rgba\(var\(--accent-rgb\)/);
-  assert.match(css, /\.primary-transport\s*\{[\s\S]*?rgba\(var\(--accent-rgb\)/);
+  assert.doesNotMatch(css, /\.primary-transport\s*\{[^}]*var\(--accent-rgb\)/);
+  assert.doesNotMatch(css, /body\.is-android-tv\s+\.primary-transport\s*\{[^}]*var\(--accent-rgb\)/);
+  assert.match(css, /\.primary-transport:hover,\s*\.primary-transport:focus-visible\s*\{[^}]*rgba\(var\(--accent-rgb\)/);
+  assert.match(css, /body\.is-dpad-focus-mode\s+\.primary-transport:focus\s*\{[^}]*rgba\(var\(--accent-rgb\)/);
   assert.match(css, /\.stage-tab\.is-active\s*\{[\s\S]*?rgba\(var\(--accent-rgb\)/);
   assert.match(css, /\.cycle-dot\.is-active\s*\{[\s\S]*?var\(--accent-primary\)/);
   assert.match(css, /\.source-badge\s*\{[\s\S]*?border-left:\s*3px\s+solid\s+var\(--accent-primary\)/);

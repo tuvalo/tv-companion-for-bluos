@@ -1222,8 +1222,16 @@ body.mode-showcase .showcase-wing-whisper.is-visible {
   width: 4rem;
   height: 4rem;
   font-size: 1.55rem;
-  background: rgba(var(--accent-rgb), 0.18);
-  border-color: rgba(var(--accent-rgb), 0.45);
+  background: rgba(255, 255, 255, 0.14);
+  border-color: rgba(255, 255, 255, 0.28);
+  color: var(--text-pure);
+}
+
+.primary-transport:hover,
+.primary-transport:focus-visible {
+  background: rgba(var(--accent-rgb), 0.22);
+  border-color: rgba(var(--accent-rgb), 0.6);
+  color: var(--accent-control-text);
 }
 
 .volume-controls {
@@ -1276,8 +1284,20 @@ body.is-android-tv .transport-btn {
 body.is-lg-tv .primary-transport,
 body.is-tizen-tv .primary-transport,
 body.is-android-tv .primary-transport {
-  background: rgba(var(--accent-rgb), 0.2);
-  border-color: rgba(var(--accent-rgb), 0.55);
+  background: rgba(255, 255, 255, 0.14);
+  border-color: rgba(255, 255, 255, 0.28);
+  color: var(--text-pure);
+}
+
+body.is-lg-tv .primary-transport:hover,
+body.is-lg-tv .primary-transport:focus-visible,
+body.is-tizen-tv .primary-transport:hover,
+body.is-tizen-tv .primary-transport:focus-visible,
+body.is-android-tv .primary-transport:hover,
+body.is-android-tv .primary-transport:focus-visible,
+body.is-dpad-focus-mode .primary-transport:focus {
+  background: rgba(var(--accent-rgb), 0.22);
+  border-color: rgba(var(--accent-rgb), 0.6);
   color: var(--accent-control-text);
 }
 
