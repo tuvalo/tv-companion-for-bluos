@@ -4906,33 +4906,6 @@ html.is-tizen-tv .player-switcher-popover.is-popover-open {
   gap: 0.85rem;
 }
 
-.onboarding-accent-block {
-  display: flex;
-  flex-direction: column;
-  gap: 0.45rem;
-}
-
-.onboarding-mode-row {
-  display: flex;
-  align-items: center;
-  gap: 0.45rem;
-}
-
-.onboarding-mode-btn {
-  padding: 0.24rem 0.65rem;
-  border-radius: 8px;
-  border: 0;
-  background: transparent;
-  color: var(--text-muted);
-  font-size: 0.82rem;
-  font-weight: 600;
-}
-
-.onboarding-mode-btn.is-active {
-  background: rgba(255, 255, 255, 0.14);
-  color: var(--text-pure);
-}
-
 .onboarding-summary-surface {
   padding: 0.55rem 1.25rem;
   gap: 0;

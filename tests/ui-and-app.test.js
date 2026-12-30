@@ -213,6 +213,12 @@ test('UISettings: validates port, clamps bounds while preserving 0/blank values,
     };
     uiMgr._bindSettingsDialog();
 
+    // 0. populateSettingsForm({}) defaults adaptive accent ON (vibrant) with mode selector enabled
+    uiMgr.populateSettingsForm({});
+    assert.equal(elements['set-adaptive-accent-color'].checked, true);
+    assert.equal(elements['set-adaptive-accent-mode'].value, 'vibrant');
+    assert.equal(elements['set-adaptive-accent-mode'].disabled, false);
+
     // 1. populateSettingsForm preserves explicit 0 and empty string '' instead of falling back to defaults
     uiMgr.populateSettingsForm({
       bluos: { enableVolumeControls: false, volumeStep: 5 },

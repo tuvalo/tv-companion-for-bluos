@@ -548,10 +548,16 @@ test('UIOnboarding wizard renders 5 steps on webOS and 4 on LAN, splits Get/Past
     assert.equal(ui.handleOnboardingBackKey(), true);
     assert.equal(ui.isOnboardingOpen(), true);
 
-    // 5. Final Step Style & Ready: NO Ambient Whispers toggle, preview controls match app SVG transport + volume pill
+    // 5. Final Step Style & Ready: NO Ambient Whispers toggle, NO adaptive accent prompt, preview shows vibrant accent
     pills[4].click();
     body = byIdMap.get('onboarding-body');
     assert.equal(collectNodes(body, (n) => n.textContent.includes('Ambient Whisper')).length, 0);
+    assert.equal(findNodeById([body], 'onboarding-adaptive-accent'), null);
+    assert.equal(collectNodes(body, (n) => /Adaptive album accent/i.test(n.textContent)).length, 0);
+    assert.equal(collectNodes(body, (n) => n.classList.contains('onboarding-mode-btn')).length, 0);
+    const previewEl = collectNodes(body, (n) => n.classList.contains('onboarding-mini-player'))[0];
+    assert.ok(previewEl);
+    assert.equal(previewEl.classList.contains('is-adaptive-vibrant'), true);
     const previewCtrls = findNodeById([body], 'onboarding-preview-controls');
     assert.ok(previewCtrls);
     assert.equal(collectNodes(previewCtrls, (n) => n.classList.contains('onboarding-mini-btn')).length, 3);
@@ -567,10 +573,29 @@ test('UIOnboarding wizard renders 5 steps on webOS and 4 on LAN, splits Get/Past
     assert.equal(settings.bluos.enablePlaybackControls, false);
     assert.equal(settings.bluos.enableVolumeControls, false);
 
-    // Start Listening finishes onboarding
+    // Start Listening finishes onboarding and preserves default vibrant adaptive accent
     byIdMap.get('btn-onboarding-next').click();
     assert.equal(ui.isOnboardingOpen(), false);
     assert.equal(settings.onboarding.completed, true);
+    assert.equal(settings.ui.adaptiveAccentColor, true);
+    assert.equal(settings.ui.adaptiveAccentMode, 'vibrant');
+
+    // Re-running onboarding must NOT overwrite a user's existing Settings choice (false / legacy)
+    settings = Config.saveSettings({ ui: { adaptiveAccentColor: false, adaptiveAccentMode: 'legacy' } }, storage);
+    ui.openOnboardingWizard({ isWebOSApp: false, autoScan: false });
+    const rerunPills = collectNodes(byIdMap.get('onboarding-step-pills'), (n) => n.tagName === 'BUTTON');
+    rerunPills[rerunPills.length - 1].click();
+    const rerunBody = byIdMap.get('onboarding-body');
+    const rerunPreview = collectNodes(rerunBody, (n) => n.classList.contains('onboarding-mini-player'))[0];
+    assert.ok(rerunPreview);
+    assert.equal(rerunPreview.classList.contains('is-adaptive-vibrant'), false);
+    assert.equal(rerunPreview.classList.contains('is-adaptive-legacy'), false);
+    const rerunShowCtrl = findNodeById([rerunBody], 'onboarding-show-controls');
+    rerunShowCtrl.checked = true;
+    rerunShowCtrl.dispatchEvent({ type: 'change', target: rerunShowCtrl });
+    byIdMap.get('btn-onboarding-next').click();
+    assert.equal(settings.ui.adaptiveAccentColor, false);
+    assert.equal(settings.ui.adaptiveAccentMode, 'legacy');
   });
 });
 

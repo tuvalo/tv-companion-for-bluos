@@ -600,7 +600,7 @@
       setVal('set-keep-screen-awake-minutes', keepAwakeMins);
       this._syncDependentSettingsState();
       setChecked('set-progress-playhead-dot', Boolean(ui.progressPlayheadDot));
-      setChecked('set-adaptive-accent-color', Boolean(ui.adaptiveAccentColor));
+      setChecked('set-adaptive-accent-color', ui.adaptiveAccentColor !== false);
       var adaptiveMode = ui.adaptiveAccentMode === 'legacy' ? 'legacy' : 'vibrant';
       setVal('set-adaptive-accent-mode', adaptiveMode);
       this._syncDependentSettingsState();

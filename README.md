@@ -48,7 +48,7 @@ Most hi-fi streamers show an album thumbnail and a progress bar on a TV—wastin
 - **Liner Notes Rabbit Hole (`Explore` Drawer):** Click any credited songwriter, producer, musician, or recommended artist/track to open a 3-level interactive biography, discography, and collaborator graph without interrupting playback.
 - **Signal Path Popover:** Click the top audio-format pill (`FLAC 24-bit/96kHz`, etc.) to inspect BluOS playback telemetry—source service, stream encoding, sample rate/bit depth, player model, and volume.
 - **OLED Burn-In Protection:**
-  - True `#000000` canvas with max `12%` opacity ambient cover backdrop and optional adaptive album-art accent palette.
+  - True `#000000` canvas with max `12%` opacity ambient cover backdrop and vibrant adaptive album-art accent palette enabled by default (toggleable in Settings).
   - **Coprime Lissajous pixel orbit** (`887 s` X / `1031 s` Y, `±6 px`) to prevent repetitive pixel trails.
   - **15-minute** split-screen layout mirroring and Showcase horizontal panning.
   - **5-minute** paused/stopped drifting digital-clock screensaver, plus LG TV keep-awake during active playback.

@@ -105,6 +105,26 @@ test('Config: loadSettings, saveSettings, volume migration, and localStorage per
   assert.equal(rawAfterSave.ui.adaptiveAccentColor, true);
   assert.equal('progressAdaptiveColor' in rawAfterSave.ui, false);
 
+  // Legacy ui.progressAdaptiveColor: false migrates to adaptiveAccentColor: false and persists across save/load
+  const legacyOffStorage = createMemoryStorage();
+  legacyOffStorage.setItem(
+    Config.STORAGE_KEY,
+    JSON.stringify({
+      ui: { progressAdaptiveColor: false }
+    })
+  );
+  const migratedOff = Config.loadSettings(legacyOffStorage);
+  assert.equal(migratedOff.ui.adaptiveAccentColor, false);
+  Config.saveSettings({ ui: { viewMode: 'showcase' } }, legacyOffStorage);
+  assert.equal(Config.loadSettings(legacyOffStorage).ui.adaptiveAccentColor, false);
+
+  // Explicit adaptiveAccentColor: false persists across save/load
+  const explicitOffStorage = createMemoryStorage();
+  Config.saveSettings({ ui: { adaptiveAccentColor: false } }, explicitOffStorage);
+  assert.equal(Config.loadSettings(explicitOffStorage).ui.adaptiveAccentColor, false);
+  Config.saveSettings({ ui: { viewMode: 'cycling' } }, explicitOffStorage);
+  assert.equal(Config.loadSettings(explicitOffStorage).ui.adaptiveAccentColor, false);
+
   const reset = Config.resetSettings(storage);
   assert.equal(reset.bluos.ip, '');
   assert.equal(Config.isInitialSetupNeeded(reset), true);
@@ -2356,18 +2376,18 @@ test('OLED Progress Protection: horizontal/vertical orbit, 15s pause dimming, an
 });
 
 
-test('OLED Progress Toggles: defaults off, Playhead Dot mode, and Album-Art Adaptive Color with Cover Art Archive -> default palette fallback', async () => {
+test('OLED Progress Toggles: Playhead Dot defaults off, Album-Art Adaptive Color defaults on (vibrant) with Cover Art Archive -> default palette fallback', async () => {
   const rootDir = path.resolve(__dirname, '..');
   const html = fs.readFileSync(path.join(rootDir, 'index.html'), 'utf8');
   const css = fs.readFileSync(path.join(rootDir, 'css', 'styles.css'), 'utf8');
 
-  // 1. Both independent toggles exist in Display settings and default to false (unchecked)
+  // 1. Both independent toggles exist in Display settings: playhead dot defaults off, adaptive accent defaults on (vibrant)
   const defaults = Config.loadSettings(createMemoryStorage());
   assert.equal(defaults.ui.progressPlayheadDot, false);
-  assert.equal(defaults.ui.adaptiveAccentColor, false);
+  assert.equal(defaults.ui.adaptiveAccentColor, true);
   assert.equal(defaults.ui.adaptiveAccentMode, 'vibrant');
   assert.ok(html.includes('id="set-progress-playhead-dot" type="checkbox"'));
-  assert.ok(html.includes('id="set-adaptive-accent-color" type="checkbox"'));
+  assert.ok(html.includes('id="set-adaptive-accent-color" type="checkbox" checked'));
   assert.ok(html.includes('id="set-adaptive-accent-mode"'));
   assert.ok(html.includes('Album-Art Adaptive Accent Color'));
   assert.match(css, /\.progress-section\.is-playhead-dot\s+\.progress-fill\s*\{[\s\S]*?opacity:\s*0;/);
@@ -2523,6 +2543,7 @@ test('OLED Progress Toggles: defaults off, Playhead Dot mode, and Album-Art Adap
 
     // Case A: Toggle OFF -> keeps default cyan-violet palette (null) and skips sampling/CAA
     ctrl.state.settings = Config.loadSettings(createMemoryStorage());
+    ctrl.state.settings.ui.adaptiveAccentColor = false;
     ctrl.state.currentTrackKey = 'song::band::album';
     ctrl.state.lastStatus = { title: 'Song', artist: 'Band', album: 'Album', image: 'https://resources.tidal.com/art.jpg' };
     await ctrl._syncAdaptiveAccentColor();

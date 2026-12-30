@@ -8,8 +8,8 @@
  * - Guides BYOK setup for Google Gemini (free-tier) and ListenBrainz (discovery-first +
  *   auto-enabled optional scrobbling) with live key verification and two-part instructions
  *   (1. Get the key via offline SVG QR/URL, 2. Paste into TV via LG ThinQ + expandable app QR drawer).
- * - Consolidates quick OLED visual personalization (Adaptive Accent Color & Playback/Volume
- *   controls) alongside a clickable Setup Summary checklist on the final step.
+ * - Consolidates quick Playback/Volume controls personalization alongside a clickable
+ *   Setup Summary checklist on the final step.
  *
  * Dependencies: `UIManager` (attached via `BluOSTV.UIOnboarding.attach`).
  * Exports: `window.BluOSTV.UIOnboarding` / `module.exports`
@@ -939,7 +939,7 @@
         listenbrainzToken: '',
         enableListenBrainzScrobble: false,
         lgDevSessionToken: '',
-        adaptiveAccentColor: false,
+        adaptiveAccentColor: true,
         adaptiveAccentMode: 'vibrant',
         showControls: true
       };
@@ -1115,10 +1115,6 @@
           listenbrainzToken: trimStr(st.listenbrainzToken),
           enableListenBrainzScrobble: Boolean(st.enableListenBrainzScrobble && trimStr(st.listenbrainzToken))
         },
-        ui: {
-          adaptiveAccentColor: Boolean(st.adaptiveAccentColor),
-          adaptiveAccentMode: st.adaptiveAccentMode === 'legacy' ? 'legacy' : 'vibrant'
-        },
         webos: {
           lgDevSessionToken: trimStr(st.lgDevSessionToken)
         }
@@ -1177,7 +1173,7 @@
       st.enableListenBrainzScrobble = Boolean(apis.enableListenBrainzScrobble);
       st.lbScrobbleUserOverrode = false;
       st.lgDevSessionToken = trimStr(webos.lgDevSessionToken);
-      st.adaptiveAccentColor = Boolean(ui.adaptiveAccentColor);
+      st.adaptiveAccentColor = ui.adaptiveAccentColor !== false;
       st.adaptiveAccentMode = ui.adaptiveAccentMode === 'legacy' ? 'legacy' : 'vibrant';
       st.showControls = (bluos.enablePlaybackControls !== false) || (bluos.enableVolumeControls !== false);
       st.manualIpOpen = Boolean(st.bluosHostname && !st.bluosIp);
@@ -2285,44 +2281,6 @@
       left.appendChild(preview);
 
       var togglesWrap = el('div', 'onboarding-style-toggles');
-      var accentBlock = el('div', 'onboarding-accent-block');
-      var accentSwitch = buildSwitchLabel(
-        'onboarding-adaptive-accent',
-        'Adaptive album accent color',
-        '',
-        st.adaptiveAccentColor,
-        false
-      );
-      accentSwitch.input.addEventListener('change', function () {
-        st.adaptiveAccentColor = Boolean(accentSwitch.input.checked);
-        self._commitOnboardingPatch({ ui: { adaptiveAccentColor: st.adaptiveAccentColor } }, 'Visual style saved');
-        self._renderOnboardingStepBody();
-      });
-      accentBlock.appendChild(accentSwitch.row);
-
-      if (st.adaptiveAccentColor) {
-        var modeRow = el('div', 'onboarding-mode-row');
-        var modes = [
-          { id: 'vibrant', label: 'Vibrant' },
-          { id: 'legacy', label: 'Muted' }
-        ];
-        var m;
-        for (m = 0; m < modes.length; m += 1) {
-          (function (mode) {
-            var btn = el('button', 'onboarding-mode-btn' + (st.adaptiveAccentMode === mode.id ? ' is-active' : ''), mode.label);
-            btn.type = 'button';
-            btn.addEventListener('click', function () {
-              st.adaptiveAccentMode = mode.id;
-              self._commitOnboardingPatch({ ui: { adaptiveAccentMode: st.adaptiveAccentMode } }, 'Color style saved');
-              self._renderOnboardingStepBody();
-            });
-            modeRow.appendChild(btn);
-          })(modes[m]);
-        }
-        accentBlock.appendChild(modeRow);
-      }
-      togglesWrap.appendChild(accentBlock);
-
       var controlsSwitch = buildSwitchLabel(
         'onboarding-show-controls',
         'Playback & volume controls',

@@ -54,7 +54,7 @@
       keepScreenAwake: true,
       keepScreenAwakeMinutes: 30,
       progressPlayheadDot: false,
-      adaptiveAccentColor: false,
+      adaptiveAccentColor: true,
       adaptiveAccentMode: 'vibrant',
       showcaseAlbumRotation: true,
       showcaseAmbientWhisper: true,
