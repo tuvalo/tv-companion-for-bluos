@@ -19,15 +19,13 @@ jobs:
         with:
           node-version: '24'
 
-      - name: Set up JDK 17 (for Google TV APK on pre-releases)
-        if: contains(github.ref_name, '-')
+      - name: Set up JDK 17 (for Google TV APK)
         uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: '17'
 
-      - name: Set up Gradle (for Google TV APK on pre-releases)
-        if: contains(github.ref_name, '-')
+      - name: Set up Gradle (for Google TV APK)
         uses: gradle/actions/setup-gradle@v5
 
       - name: Run tests
@@ -43,8 +41,7 @@ jobs:
         if: contains(github.ref_name, '-')
         run: npm run build:tizen
 
-      - name: Build signed Google TV / Android TV .apk package (pre-releases only while in beta)
-        if: contains(github.ref_name, '-')
+      - name: Build signed Google TV / Android TV .apk package
         env:
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}

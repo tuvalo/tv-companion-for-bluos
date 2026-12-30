@@ -4,6 +4,24 @@ All notable changes to **TV Companion for BluOS** are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.3.0] - 2026-12-30
+
+### Added
+- **Google TV / Android TV 10+ Support (Beta — `.apk`):** Ships a signed production `.apk` alongside the LG webOS `.ipk` on the `Latest` release for easy installation via Downloader by AFTVnews or `adb install` (`android/` Kotlin WebView wrapper served on `http://localhost/` via `WebViewAssetLoader`, cleartext LAN BluOS access, `FLAG_KEEP_SCREEN_ON`, local IP bridge, Back/media key forwarding, and Google TV / Google Home mobile keyboard QR codes).
+- **Custom Google TV Icon & 16:9 Banner:** Frosted-glass vinyl artwork matched to the LG webOS icon on a midnight-slate ambient tile for both adaptive circular launchers (`ic_launcher_foreground.png`) and classic Android TV banners (`tv_banner.png`).
+- **Google TV Setup Guide:** Added [`docs/SETUP_GOOGLETV.md`](./docs/SETUP_GOOGLETV.md) with Downloader, ADB, remote controls, and diagnostics instructions.
+- *(Samsung Tizen `.wgt` remains in pre-releases while physical TV testing continues.)*
+
+### Changed
+- **Unified D-Pad Navigation (`js/dpad-nav.js`):** Renamed `js/tizen-nav.js` to `js/dpad-nav.js` (shared across Google TV and Samsung Tizen) and replaced the hidden `OK`-gated mode with direct spatial zone navigation, instant live tab switching, prose scrolling (`▲` at top climbs back to tabs), and a 15 s OLED-safe auto-fading focus ring.
+- **Explicit Edit Mode in Modals:** Text/number/password inputs inside Settings and Onboarding stay locked until `OK` is pressed (preventing Gboard TV / Samsung IME from trapping D-pad browsing), `<select>` dropdowns allow free `▲`/`▼` navigation, and `Back` / dismissing the keyboard cleanly exits edit mode without closing Settings.
+- **Refined Phone-Keyboard Copy:** Updated onboarding and setup guides with accurate tips for **Google TV / Google Home** and **Samsung SmartThings**.
+- **CI/CD:** Upgraded `actions/setup-java` and `gradle/actions/setup-gradle` to `v5` (Node 24).
+
+### Fixed
+- **Fullscreen Button Hidden on Packaged TV Apps:** Hid `#btn-fullscreen` on Google TV (`.apk`) and Samsung Tizen (`.wgt`) in addition to LG webOS (`.ipk`), while keeping it available on web browsers.
+- **Instant D-Pad Tab Switching:** Skipped async View Transitions on D-pad tab switches and suppressed focus outlines on the scrollable stage container so focus stays pinned cleanly on the active tab.
+
 ## [1.2.0] - 2026-12-30
 
 ### Added
