@@ -265,7 +265,8 @@ button {
    and hidden scrollbars prevent a vertical right-edge line */
 html.is-tv,
 html.is-lg-tv,
-html.is-tizen-tv {
+html.is-tizen-tv,
+html.is-android-tv {
   min-height: calc(100vh + 4px);
   overflow-x: hidden;
   overflow-y: auto;
@@ -273,7 +274,8 @@ html.is-tizen-tv {
 }
 
 body.is-lg-tv,
-body.is-tizen-tv {
+body.is-tizen-tv,
+body.is-android-tv {
   min-height: calc(100vh + 4px);
   overflow-x: hidden;
   overflow-y: auto;
@@ -283,8 +285,10 @@ body.is-tizen-tv {
 html.is-tv::-webkit-scrollbar,
 html.is-lg-tv::-webkit-scrollbar,
 html.is-tizen-tv::-webkit-scrollbar,
+html.is-android-tv::-webkit-scrollbar,
 body.is-lg-tv::-webkit-scrollbar,
-body.is-tizen-tv::-webkit-scrollbar {
+body.is-tizen-tv::-webkit-scrollbar,
+body.is-android-tv::-webkit-scrollbar {
   display: none;
   width: 0;
   height: 0;
@@ -302,7 +306,8 @@ body.is-lg-tv #tv-shell {
   height: 100%;
 }
 
-body.is-tizen-tv #tv-shell {
+body.is-tizen-tv #tv-shell,
+body.is-android-tv #tv-shell {
   position: fixed;
   top: 0;
   right: 0;
@@ -1247,23 +1252,26 @@ body.mode-showcase .showcase-wing-whisper.is-visible {
   letter-spacing: 0.06em;
 }
 
-/* LG webOS & Samsung Tizen TV SVG icon sizing & glass styling (leaves desktop Chrome unchanged) */
+/* Smart TV SVG icon sizing & glass styling (leaves desktop Chrome unchanged) */
 body.is-lg-tv .transport-btn,
-body.is-tizen-tv .transport-btn {
+body.is-tizen-tv .transport-btn,
+body.is-android-tv .transport-btn {
   background: rgba(255, 255, 255, 0.08);
   border-color: rgba(255, 255, 255, 0.18);
   color: var(--text-pure);
 }
 
 body.is-lg-tv .primary-transport,
-body.is-tizen-tv .primary-transport {
+body.is-tizen-tv .primary-transport,
+body.is-android-tv .primary-transport {
   background: rgba(var(--accent-rgb), 0.2);
   border-color: rgba(var(--accent-rgb), 0.55);
   color: var(--accent-control-text);
 }
 
 body.is-lg-tv .transport-btn svg,
-body.is-tizen-tv .transport-btn svg {
+body.is-tizen-tv .transport-btn svg,
+body.is-android-tv .transport-btn svg {
   width: 1.45rem;
   height: 1.45rem;
   display: block;
@@ -1271,7 +1279,8 @@ body.is-tizen-tv .transport-btn svg {
 }
 
 body.is-lg-tv .primary-transport svg,
-body.is-tizen-tv .primary-transport svg {
+body.is-tizen-tv .primary-transport svg,
+body.is-android-tv .primary-transport svg {
   width: 1.7rem;
   height: 1.7rem;
 }
@@ -1279,7 +1288,9 @@ body.is-tizen-tv .primary-transport svg {
 body.is-lg-tv .volume-btn svg,
 body.is-lg-tv .header-btn svg,
 body.is-tizen-tv .volume-btn svg,
-body.is-tizen-tv .header-btn svg {
+body.is-tizen-tv .header-btn svg,
+body.is-android-tv .volume-btn svg,
+body.is-android-tv .header-btn svg {
   width: 1.15rem;
   height: 1.15rem;
   display: block;

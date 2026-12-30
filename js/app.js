@@ -298,9 +298,10 @@
       this._scheduleStartupCachePrune(3000);
     }
 
-    // 3. Initialize LG webOS Developer Mode 24h Session Auto-Renewal (LG only; skipped on Tizen)
+    // 3. Initialize LG webOS Developer Mode 24h Session Auto-Renewal (LG only; skipped on Tizen/Android TV)
     var isTizen = Boolean(Platform && typeof Platform.isTizen === 'function' && Platform.isTizen());
-    if (!isTizen && WebOSRenewal && typeof WebOSRenewal.initWebOSDevSessionRenewal === 'function') {
+    var isAndroidTV = Boolean(Platform && typeof Platform.isAndroidTV === 'function' && Platform.isAndroidTV());
+    if (!isTizen && !isAndroidTV && WebOSRenewal && typeof WebOSRenewal.initWebOSDevSessionRenewal === 'function') {
       this.renewalHandle = WebOSRenewal.initWebOSDevSessionRenewal(
         function () { return self.state.settings; },
         {

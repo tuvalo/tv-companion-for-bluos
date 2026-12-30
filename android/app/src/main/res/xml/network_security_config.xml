@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<network-security-config>
+    <!-- Required on Android 9+ to poll local LAN BluOS players over http://<IP>:11000
+         and serve bundled assets from http://localhost/. -->
+    <base-config cleartextTrafficPermitted="true" />
+</network-security-config>

@@ -12,8 +12,14 @@ const path = require('path');
 const ROOT_DIR = path.resolve(__dirname, '..');
 const DEFAULT_OUT_DIR = path.join(ROOT_DIR, 'dist', 'demo');
 
+function readPackageVersion() {
+  const pkg = JSON.parse(fs.readFileSync(path.join(ROOT_DIR, 'package.json'), 'utf8'));
+  return String(pkg.version || '1.0.0').trim();
+}
+
 function buildDemoHtml(rawIndexHtml) {
   let html = String(rawIndexHtml || '');
+  const version = readPackageVersion();
 
   if (!html.includes('<title>TV Companion for BluOS</title>')) {
     throw new Error('Expected <title>TV Companion for BluOS</title> in index.html');
@@ -28,22 +34,22 @@ function buildDemoHtml(rawIndexHtml) {
   }
   html = html.replace(/<body(\b[^>]*\bclass=")([^"]*)"/, '<body$1$2 is-web-demo"');
 
-  const bluosTag = '  <script defer src="./js/bluos.js?v=1.2.0"></script>';
+  const bluosTag = `  <script defer src="./js/bluos.js?v=${version}"></script>`;
   if (!html.includes(bluosTag)) {
     throw new Error('Expected bluos.js script tag in index.html');
   }
   html = html.replace(
     bluosTag,
-    '  <script defer src="./js/mock-bluos.js?v=1.2.0"></script>\n' + bluosTag
+    `  <script defer src="./js/mock-bluos.js?v=${version}"></script>\n` + bluosTag
   );
 
-  const appTag = '  <script defer src="./js/app.js?v=1.2.0"></script>';
+  const appTag = `  <script defer src="./js/app.js?v=${version}"></script>`;
   if (!html.includes(appTag)) {
     throw new Error('Expected app.js script tag in index.html');
   }
   html = html.replace(
     appTag,
-    '  <script defer src="./js/demo-bootstrap.js?v=1.2.0"></script>\n' + appTag
+    `  <script defer src="./js/demo-bootstrap.js?v=${version}"></script>\n` + appTag
   );
 
   // Strip onboarding wizard dialog, Settings banner, Run Wizard button, exit confirm dialog, and script tag from Interactive Demo
@@ -51,7 +57,7 @@ function buildDemoHtml(rawIndexHtml) {
   html = html.replace(/\s*<!-- RUN_ONBOARDING_BTN_START -->[\s\S]*?<!-- RUN_ONBOARDING_BTN_END -->/g, '');
   html = html.replace(/\s*<!-- ONBOARDING_DIALOG_START -->[\s\S]*?<!-- ONBOARDING_DIALOG_END -->/g, '');
   html = html.replace(/\s*<!-- EXIT_CONFIRM_DIALOG_START -->[\s\S]*?<!-- EXIT_CONFIRM_DIALOG_END -->/g, '');
-  html = html.replace(/\s*<script defer src="\.\/js\/ui-onboarding\.js\?v=1\.2\.0"><\/script>/g, '');
+  html = html.replace(/\s*<script defer src="\.\/js\/ui-onboarding\.js\?v=[^"]+"><\/script>/g, '');
 
   return html;
 }

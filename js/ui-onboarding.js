@@ -25,6 +25,8 @@
   var THINQ_ANDROID_URL = 'https://play.google.com/store/apps/details?id=com.lge.thinq';
   var SMARTTHINGS_IOS_URL = 'https://apps.apple.com/app/smartthings/id1222822904';
   var SMARTTHINGS_ANDROID_URL = 'https://play.google.com/store/apps/details?id=com.samsung.android.oneconnect';
+  var GOOGLETV_IOS_URL = 'https://apps.apple.com/app/google-tv/id746894884';
+  var GOOGLETV_ANDROID_URL = 'https://play.google.com/store/apps/details?id=com.google.android.videos';
 
   // ============================================================================
   // 1. Pure ES5 Offline ISO/IEC 18004 Byte-Mode QR Encoder (EC Level M, V1-V6)
@@ -652,12 +654,30 @@
     return false;
   }
 
+  function isAndroidTVAppRuntime() {
+    var Platform = root.BluOSTV && root.BluOSTV.Platform;
+    if (Platform && typeof Platform.isAndroidTV === 'function') {
+      return Platform.isAndroidTV();
+    }
+    try {
+      if (typeof window !== 'undefined' && window.AndroidTV) {
+        return true;
+      }
+      if (typeof navigator !== 'undefined' && /BluOSAndroidTV/i.test(String(navigator.userAgent || ''))) {
+        return true;
+      }
+    } catch (_err) {
+      // Ignore runtime detection errors
+    }
+    return false;
+  }
+
   function isWebOSAppRuntime() {
     var Platform = root.BluOSTV && root.BluOSTV.Platform;
     if (Platform && typeof Platform.isWebOS === 'function') {
       return Platform.isWebOS();
     }
-    if (isTizenAppRuntime()) {
+    if (isTizenAppRuntime() || isAndroidTVAppRuntime()) {
       return false;
     }
     if (typeof window !== 'undefined' && window.webOS) {
@@ -760,17 +780,27 @@
       if (options && typeof options.isTizenApp === 'boolean') {
         return options.isTizenApp;
       }
-      if (options && options.isWebOSApp === true) {
+      if (options && (options.isWebOSApp === true || options.isAndroidTVApp === true)) {
         return false;
       }
       return isTizenAppRuntime();
+    }
+
+    function resolveIsAndroidTV(options) {
+      if (options && typeof options.isAndroidTVApp === 'boolean') {
+        return options.isAndroidTVApp;
+      }
+      if (options && (options.isWebOSApp === true || options.isTizenApp === true)) {
+        return false;
+      }
+      return isAndroidTVAppRuntime();
     }
 
     function resolveIsWebOS(options) {
       if (options && typeof options.isWebOSApp === 'boolean') {
         return options.isWebOSApp;
       }
-      if (options && options.isTizenApp === true) {
+      if (options && (options.isTizenApp === true || options.isAndroidTVApp === true)) {
         return false;
       }
       return isWebOSAppRuntime();
@@ -811,16 +841,16 @@
       return { row: row, input: input };
     }
 
-    function buildThinqFooter(self, isWebOS, isTizen) {
-      if (!isWebOS && !isTizen) {
+    function buildThinqFooter(self, isWebOS, isTizen, isAndroidTV) {
+      if (!isWebOS && !isTizen && !isAndroidTV) {
         return null;
       }
       var st = self._onboardingState;
       var wrap = el('div', 'onboarding-thinq-footer');
-      var appName = isTizen ? 'Samsung SmartThings' : 'LG ThinQ';
-      var shortName = isTizen ? 'SmartThings' : 'ThinQ';
-      var iosUrl = isTizen ? SMARTTHINGS_IOS_URL : THINQ_IOS_URL;
-      var androidUrl = isTizen ? SMARTTHINGS_ANDROID_URL : THINQ_ANDROID_URL;
+      var appName = isTizen ? 'Samsung SmartThings' : (isAndroidTV ? 'Google TV' : 'LG ThinQ');
+      var shortName = isTizen ? 'SmartThings' : (isAndroidTV ? 'Google TV' : 'ThinQ');
+      var iosUrl = isTizen ? SMARTTHINGS_IOS_URL : (isAndroidTV ? GOOGLETV_IOS_URL : THINQ_IOS_URL);
+      var androidUrl = isTizen ? SMARTTHINGS_ANDROID_URL : (isAndroidTV ? GOOGLETV_ANDROID_URL : THINQ_ANDROID_URL);
 
       var line = el('div', 'onboarding-thinq-line');
       line.appendChild(createMixedTextParagraph('onboarding-thinq-hint', [
@@ -1112,12 +1142,14 @@
 
       var isWebOS = resolveIsWebOS(opts);
       var isTizen = resolveIsTizen(opts);
+      var isAndroidTV = resolveIsAndroidTV(opts);
       var steps = getOnboardingSteps(isWebOS);
       var st = this._onboardingState;
 
       st.isWebOS = isWebOS;
       st.isTizen = isTizen;
-      st.isTv = Boolean(isWebOS || isTizen);
+      st.isAndroidTV = isAndroidTV;
+      st.isTv = Boolean(isWebOS || isTizen || isAndroidTV);
       st.steps = steps;
       st.thinqQrOpen = false;
       st.bluosIp = trimStr(bluos.ip);
@@ -1929,7 +1961,7 @@
       actionRow.appendChild(inputCol);
       surface.appendChild(actionRow);
 
-      var thinqFooter = buildThinqFooter(this, st.isWebOS, st.isTizen);
+      var thinqFooter = buildThinqFooter(this, st.isWebOS, st.isTizen, st.isAndroidTV);
       if (thinqFooter) {
         surface.appendChild(thinqFooter);
       }
@@ -2037,7 +2069,7 @@
       surface.appendChild(actionRow);
       surface.appendChild(scrobbleSwitch.row);
 
-      var thinqFooter = buildThinqFooter(this, st.isWebOS, st.isTizen);
+      var thinqFooter = buildThinqFooter(this, st.isWebOS, st.isTizen, st.isAndroidTV);
       if (thinqFooter) {
         surface.appendChild(thinqFooter);
       }
@@ -2146,7 +2178,7 @@
       inputGroup.appendChild(statusEl);
       surface.appendChild(inputGroup);
 
-      var thinqFooter = buildThinqFooter(this, st.isWebOS, st.isTizen);
+      var thinqFooter = buildThinqFooter(this, st.isWebOS, st.isTizen, st.isAndroidTV);
       if (thinqFooter) {
         surface.appendChild(thinqFooter);
       }
@@ -2379,6 +2411,7 @@
     renderQrSvg: renderQrSvg,
     isWebOSAppRuntime: isWebOSAppRuntime,
     isTizenAppRuntime: isTizenAppRuntime,
+    isAndroidTVAppRuntime: isAndroidTVAppRuntime,
     getOnboardingSteps: getOnboardingSteps,
     attach: attach
   };

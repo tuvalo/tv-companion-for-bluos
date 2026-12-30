@@ -1,6 +1,15 @@
 node_modules/
 dist/
 *.ipk
+*.apk
+*.jks
+*.keystore
+android/app/src/main/assets/
+android/.gradle/
+android/build/
+android/app/build/
+android/local.properties
+android/keystore.properties
 .DS_Store
 .env*
 *.local*

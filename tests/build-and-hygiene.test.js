@@ -152,7 +152,7 @@ function stripCommentsStringsAndRegex(source) {
   return { stripped: out, hasTemplateLiteral };
 }
 
-test('TV .ipk excludes demo-only scripts and demo-assets, and index.html uses uniform ?v=1.2.0 cache busting', () => {
+test('TV .ipk excludes demo-only scripts and demo-assets, and index.html uses uniform ?v=1.3.0 cache busting', () => {
   const entries = gatherAppEntries('io.github.tuvalo.bluoscompanion');
   const tarPaths = entries.map((e) => e.tarPath);
 
@@ -169,7 +169,7 @@ test('TV .ipk excludes demo-only scripts and demo-assets, and index.html uses un
   const assetRefs = Array.from(html.matchAll(/(?:href|src)="(\.\/(?:css|js)\/[^"]+)"/g)).map((m) => m[1]);
   assert.ok(assetRefs.length >= 20);
   for (const ref of assetRefs) {
-    assert.ok(ref.endsWith('?v=1.2.0'), `Expected uniform ?v=1.2.0 on ${ref}`);
+    assert.ok(ref.endsWith('?v=1.3.0'), `Expected uniform ?v=1.3.0 on ${ref}`);
   }
 });
 
@@ -196,10 +196,10 @@ test('Interactive Demo build: transforms index.html and emits complete static si
     assert.equal(demoHtml.includes('settings-onboarding-banner'), false);
     assert.equal(demoHtml.includes('btn-run-onboarding-wizard'), false);
 
-    const mockIdx = demoHtml.indexOf('./js/mock-bluos.js?v=1.2.0');
-    const bluosIdx = demoHtml.indexOf('./js/bluos.js?v=1.2.0');
-    const bootIdx = demoHtml.indexOf('./js/demo-bootstrap.js?v=1.2.0');
-    const appIdx = demoHtml.indexOf('./js/app.js?v=1.2.0');
+    const mockIdx = demoHtml.indexOf('./js/mock-bluos.js?v=1.3.0');
+    const bluosIdx = demoHtml.indexOf('./js/bluos.js?v=1.3.0');
+    const bootIdx = demoHtml.indexOf('./js/demo-bootstrap.js?v=1.3.0');
+    const appIdx = demoHtml.indexOf('./js/app.js?v=1.3.0');
     assert.ok(mockIdx !== -1 && bluosIdx !== -1 && mockIdx < bluosIdx);
     assert.ok(bootIdx !== -1 && appIdx !== -1 && bootIdx < appIdx);
   } finally {
@@ -258,8 +258,8 @@ test('serve.js defaults to read-only (disables /api/debug-log), detects npm --de
     const demoRes = await fetch(`${origin}/demo.html`);
     assert.equal(demoRes.status, 200);
     const demoHtml = await demoRes.text();
-    assert.ok(demoHtml.includes('mock-bluos.js?v=1.2.0'));
-    assert.ok(demoHtml.includes('demo-bootstrap.js?v=1.2.0'));
+    assert.ok(demoHtml.includes('mock-bluos.js?v=1.3.0'));
+    assert.ok(demoHtml.includes('demo-bootstrap.js?v=1.3.0'));
   } finally {
     await new Promise((resolve) => server.close(resolve));
   }

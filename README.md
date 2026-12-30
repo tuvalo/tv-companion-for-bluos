@@ -7,6 +7,7 @@
 [![Zero Dependencies](https://img.shields.io/badge/dependencies-0-success.svg)](#architecture--ai-pipeline)
 [![LG webOS](https://img.shields.io/badge/platform-LG%20webOS%20TV-a50034.svg)](./docs/SETUP_WEBOS.md)
 [![Samsung Tizen](https://img.shields.io/badge/platform-Samsung%20Tizen%205.0%2B-1428a0.svg)](./docs/SETUP_TIZEN.md)
+[![Google TV (Beta)](https://img.shields.io/badge/platform-Google%20TV%2010%2B%20(Beta)-34a853.svg)](./docs/SETUP_GOOGLETV.md)
 [![Interactive Demo](https://img.shields.io/badge/demo-Interactive%20Web%20Demo-38bdf8.svg)](https://tuvalo.github.io/tv-companion-for-bluos/)
 
 > **[Try the Interactive Web Demo &rarr;](https://tuvalo.github.io/tv-companion-for-bluos/)**
@@ -119,7 +120,12 @@ Supports **2019 and newer Samsung TVs (Tizen 5.0+ / Chromium 63+)**. Download th
 
 Sideloaded Samsung `.wgt` apps **never expire**. See **[`docs/SETUP_TIZEN.md`](./docs/SETUP_TIZEN.md)** for full step-by-step instructions, Samsung remote controls, and SmartThings tips.
 
-### 4. Run Local LAN HTTP Server (No Sideloading)
+### 4. Install on Google TV / Android TV 10+ (Beta — `.apk`)
+Supports **Google TV & Android TV 10+ (API 29+)** — Sony Bravia, Philips, TCL, Hisense, Nvidia Shield TV / Pro, Chromecast with Google TV, Google TV Streamer, and onn. 4K boxes. Download the latest `io.github.tuvalo.bluoscompanion_<version>_googletv.apk` from **[Releases](https://github.com/tuvalo/tv-companion-for-bluos/releases)** (prerelease beta) and sideload via **Downloader by AFTVnews** or `adb install`.
+
+See **[`docs/SETUP_GOOGLETV.md`](./docs/SETUP_GOOGLETV.md)** for full step-by-step instructions, remote controls, and Google TV mobile keyboard tips.
+
+### 5. Run Local LAN HTTP Server (No Sideloading)
 > **Note:** LG webOS Chromium blocks `https://` websites from polling plain `http://<BLUOS_IP>:11000` devices on your LAN (Mixed Content / Private Network Access). Use the `.ipk` above or serve over local plain HTTP:
 
 ```bash
@@ -150,9 +156,10 @@ Requires Node.js `>= 18` with zero `npm install` needed:
 
 ```bash
 npm test             # Run all unit, integration, contract & webOS/Tizen ES5 compatibility tests
-npm run build:ipk    # Build dist/io.github.tuvalo.bluoscompanion_1.2.0_all.ipk
+npm run build:ipk    # Build dist/io.github.tuvalo.bluoscompanion_1.3.0_all.ipk
 npm run build:demo   # Build static Interactive Demo site into dist/demo/
-npm run build:tizen  # Stage dist/tizen/ and build dist/io.github.tuvalo.bluoscompanion_1.2.0_tizen.wgt
+npm run build:tizen  # Stage dist/tizen/ and build dist/io.github.tuvalo.bluoscompanion_1.3.0_tizen.wgt
+npm run build:android # Stage assets and build dist/io.github.tuvalo.bluoscompanion_1.3.0_googletv.apk
 ```
 
 ---

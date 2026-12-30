@@ -106,7 +106,7 @@
       return '';
     }
     var val = match[1].toLowerCase();
-    if (val === 'tizen' || val === 'webos' || val === 'browser') {
+    if (val === 'tizen' || val === 'webos' || val === 'androidtv' || val === 'browser') {
       return val;
     }
     return '';
@@ -115,6 +115,11 @@
   function isSimulatedTizen(env) {
     var resolved = resolveEnv(env);
     return getQueryPlatformOverride(resolved.loc) === 'tizen';
+  }
+
+  function isSimulatedAndroidTV(env) {
+    var resolved = resolveEnv(env);
+    return getQueryPlatformOverride(resolved.loc) === 'androidtv';
   }
 
   function detectPlatform(env) {
@@ -144,7 +149,16 @@
       return 'tizen';
     }
 
-    // 3. LG webOS detection
+    // 3. Google TV / Android TV detection MUST run before the file:// fallback
+    if (
+      (win && win.AndroidTV) ||
+      /BluOSAndroidTV/i.test(ua) ||
+      (/Android/i.test(ua) && /(?:AFT|BRAVIA|GoogleTV|Android TV|\bTV\b)/i.test(ua))
+    ) {
+      return 'androidtv';
+    }
+
+    // 4. LG webOS detection
     if (
       (win && (win.webOS || win.PalmSystem)) ||
       /(?:Web0S|webOS|LG Browser|NetCast|LGE)/i.test(ua)
@@ -152,7 +166,7 @@
       return 'webos';
     }
 
-    // 4. Local file:// fallback (only after Tizen is ruled out)
+    // 5. Local file:// fallback (only after Tizen and Android TV are ruled out)
     try {
       if (loc && loc.protocol === 'file:') {
         return 'webos';
@@ -172,17 +186,21 @@
     return detectPlatform(env) === 'tizen';
   }
 
+  function isAndroidTV(env) {
+    return detectPlatform(env) === 'androidtv';
+  }
+
   function isWebOS(env) {
     return detectPlatform(env) === 'webos';
   }
 
   function isTv(env) {
     var p = detectPlatform(env);
-    return p === 'webos' || p === 'tizen';
+    return p === 'webos' || p === 'tizen' || p === 'androidtv';
   }
 
   function isDpadOnly(env) {
-    return isTizen(env);
+    return isTizen(env) || isAndroidTV(env);
   }
 
   // ============================================================================
@@ -251,6 +269,11 @@
       addClassSafe(bodyEl, 'is-tv');
       addClassSafe(htmlEl, 'is-tizen-tv');
       addClassSafe(bodyEl, 'is-tizen-tv');
+    } else if (platform === 'androidtv') {
+      addClassSafe(htmlEl, 'is-tv');
+      addClassSafe(bodyEl, 'is-tv');
+      addClassSafe(htmlEl, 'is-android-tv');
+      addClassSafe(bodyEl, 'is-android-tv');
     }
 
     if (bodyEl && !supportsFlexGap(targetDoc)) {
@@ -389,6 +412,15 @@
 
   function setNativeScreenSaverDisabled(disabled, win) {
     var targetWin = win || (typeof window !== 'undefined' ? window : root);
+    var androidBridge = targetWin && targetWin.AndroidTV;
+    if (androidBridge && typeof androidBridge.setKeepScreenOn === 'function') {
+      try {
+        androidBridge.setKeepScreenOn(Boolean(disabled));
+        return true;
+      } catch (_androidErr) {
+        return false;
+      }
+    }
     var appcommon = targetWin && targetWin.webapis && targetWin.webapis.appcommon;
     if (!appcommon || typeof appcommon.setScreenSaver !== 'function') {
       return false;
@@ -406,6 +438,15 @@
 
   function exitApp(win) {
     var targetWin = win || (typeof window !== 'undefined' ? window : root);
+    var androidBridge = targetWin && targetWin.AndroidTV;
+    if (androidBridge && typeof androidBridge.exitApp === 'function') {
+      try {
+        androidBridge.exitApp();
+        return true;
+      } catch (_androidErr) {
+        return false;
+      }
+    }
     var appApi = targetWin && targetWin.tizen && targetWin.tizen.application;
     if (!appApi || typeof appApi.getCurrentApplication !== 'function') {
       return false;
@@ -650,9 +691,9 @@
         return prefixes;
       }
 
-      // 3. Local LAN HTTP server hint (/api/network-info)
+      // 3. Local LAN HTTP server hint (/api/network-info; skipped on Android TV WebView)
       var isHttp = Boolean(targetLoc && (targetLoc.protocol === 'http:' || targetLoc.protocol === 'https:'));
-      if (!opts.isDemo && isHttp && fetchFn) {
+      if (!opts.isDemo && !isAndroidTV(opts) && isHttp && fetchFn) {
         return fetchNetworkInfoSubnets(fetchFn, timeoutMs).then(function (serverSubnets) {
           for (var i = 0; i < serverSubnets.length; i += 1) {
             addPrefix(serverSubnets[i]);
@@ -670,15 +711,28 @@
   function getLocalIp(win) {
     var targetWin = win || (typeof window !== 'undefined' ? window : root);
     var network = targetWin && targetWin.webapis && targetWin.webapis.network;
-    if (!network || typeof network.getIp !== 'function') {
-      return '';
+    if (network && typeof network.getIp === 'function') {
+      try {
+        var ip = String(network.getIp() || '').trim();
+        if (isValidIpv4(ip)) {
+          return ip;
+        }
+      } catch (_err) {
+        // Fall through to Android TV bridge
+      }
     }
-    try {
-      var ip = String(network.getIp() || '').trim();
-      return isValidIpv4(ip) ? ip : '';
-    } catch (_err) {
-      return '';
+    var androidBridge = targetWin && targetWin.AndroidTV;
+    if (androidBridge && typeof androidBridge.getLocalIp === 'function') {
+      try {
+        var androidIp = String(androidBridge.getLocalIp() || '').trim();
+        if (isValidIpv4(androidIp)) {
+          return androidIp;
+        }
+      } catch (_androidErr) {
+        return '';
+      }
     }
+    return '';
   }
 
   function getRuntimeDiagnostics(env) {
@@ -707,10 +761,12 @@
     detectPlatform: detectPlatform,
     getPlatform: getPlatform,
     isTizen: isTizen,
+    isAndroidTV: isAndroidTV,
     isWebOS: isWebOS,
     isTv: isTv,
     isDpadOnly: isDpadOnly,
     isSimulatedTizen: isSimulatedTizen,
+    isSimulatedAndroidTV: isSimulatedAndroidTV,
     supportsFlexGap: supportsFlexGap,
     applyPlatformClasses: applyPlatformClasses,
     initRemoteKeys: initRemoteKeys,

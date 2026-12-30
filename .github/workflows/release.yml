@@ -1,4 +1,4 @@
-name: Release TV Packages (webOS IPK & Tizen WGT)
+name: Release TV Packages (webOS IPK, Tizen WGT & Google TV APK)
 
 on:
   push:
@@ -19,6 +19,17 @@ jobs:
         with:
           node-version: '24'
 
+      - name: Set up JDK 17 (for Google TV APK on pre-releases)
+        if: contains(github.ref_name, '-')
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Gradle (for Google TV APK on pre-releases)
+        if: contains(github.ref_name, '-')
+        uses: gradle/actions/setup-gradle@v4
+
       - name: Run tests
         run: npm test
 
@@ -32,11 +43,31 @@ jobs:
         if: contains(github.ref_name, '-')
         run: npm run build:tizen
 
+      - name: Build signed Google TV / Android TV .apk package (pre-releases only while in beta)
+        if: contains(github.ref_name, '-')
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          if [ -z "${ANDROID_KEYSTORE_BASE64}" ] || [ -z "${ANDROID_KEYSTORE_PASSWORD}" ] || [ -z "${ANDROID_KEY_ALIAS}" ]; then
+            echo "::error::Missing Android signing secrets (ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS)."
+            exit 1
+          fi
+          KEYSTORE_FILE="${RUNNER_TEMP}/bluos-companion-release.jks"
+          printf '%s' "${ANDROID_KEYSTORE_BASE64}" | base64 --decode > "${KEYSTORE_FILE}"
+          export ANDROID_KEYSTORE_PATH="${KEYSTORE_FILE}"
+          export ANDROID_VERSION_NAME="${GITHUB_REF_NAME#v}"
+          npm run build:android
+          rm -f "${KEYSTORE_FILE}"
+
       - name: Generate SHA256 checksums
         working-directory: dist
         run: |
           shopt -s nullglob
-          sha256sum *.ipk *.wgt > SHA256SUMS.txt
+          sha256sum *.ipk *.wgt *.apk > SHA256SUMS.txt
 
       - name: Create GitHub Release
         env:
@@ -47,4 +78,4 @@ jobs:
           if [[ "${GITHUB_REF_NAME}" == *-* ]]; then
             RELEASE_FLAGS="--prerelease"
           fi
-          gh release create "${GITHUB_REF_NAME}" dist/*.ipk dist/*.wgt dist/SHA256SUMS.txt ${RELEASE_FLAGS} --generate-notes
+          gh release create "${GITHUB_REF_NAME}" dist/*.ipk dist/*.wgt dist/*.apk dist/SHA256SUMS.txt ${RELEASE_FLAGS} --generate-notes

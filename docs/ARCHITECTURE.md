@@ -25,7 +25,7 @@ Files are loaded in [index.html](../index.html) in this dependency order:
 
 | Layer | File(s) | `window.BluOSTV.*` | Responsibility |
 | :--- | :--- | :--- | :--- |
-| **Config & Platform** | `js/platform.js` | `Platform` | Runtime detection (`tizen` / `webos` / `browser`), Chrome 63 polyfills (`Promise.allSettled`, `finally`), Tizen media key registration, native screensaver/exit/IP hooks, and LG Luna IP lookup. |
+| **Config & Platform** | `js/platform.js` | `Platform` | Runtime detection (`tizen` / `androidtv` / `webos` / `browser`), Chrome 63 polyfills (`Promise.allSettled`, `finally`), Tizen media key registration, native screensaver/exit/IP hooks (Tizen & Android TV), and LG Luna IP lookup. |
 | | `js/config.js` | `Config` | `localStorage` settings persistence (`bluos_tv_settings_v1`), legacy setting migrations, and defaults. |
 | | `js/logger.js` | `DebugLogger` | In-memory ring buffer for the *current* track's events, decisions, API calls, and errors; redacts secrets before `POST /api/debug-log`. |
 | **Storage & Parsers** | `js/cache.js` | `Cache` | `TTLIndexedDBCache` with automatic in-memory fallback and key-cursor expiration/version pruning. |
@@ -93,6 +93,7 @@ BluOSController (js/bluos.js)
 
 - **Unit & Integration Tests:** `npm test` runs `node --test tests/*.test.js` (zero external dependencies), including source contract tests (`tests/app.test.js`) and webOS ES5 compatibility + build hygiene checks (`tests/build-and-hygiene.test.js`).
 - **LAN HTTP Server:** `npm start` runs `scripts/serve.js` on port `8080` (read-only by default, serves `/demo.html` and read-only `GET /api/network-info` for subnet discovery; pass `--debug-log` or `ENABLE_DEBUG_LOG=1` to enable `POST /api/debug-log` writing sanitized JSON reports to `logs/`).
-- **webOS Package:** `npm run build:ipk` builds `dist/io.github.tuvalo.bluoscompanion_1.2.0_all.ipk` (excluding `js/mock-bluos.js` and `js/demo-bootstrap.js`) using `ares-package` if available, or a built-in pure-Node `ar` + `tar.gz` packager.
-- **Samsung Tizen Package:** `npm run build:tizen` stages `dist/tizen/` (injecting `$WEBAPIS/webapis/webapis.js` and `tizen/config.xml` with `required_version="5.0"`) and builds `dist/io.github.tuvalo.bluoscompanion_1.2.0_tizen.wgt` for sideloading via Apps2Samsung (or Tizen Studio CLI). `npm run build:tizen:demo` includes demo playback (`_tizen_demo.wgt`).
+- **Samsung Tizen Package:** `npm run build:tizen` stages `dist/tizen/` (injecting `$WEBAPIS/webapis/webapis.js` and `tizen/config.xml` with `required_version="5.0"`) and builds `dist/io.github.tuvalo.bluoscompanion_1.3.0_tizen.wgt` for sideloading via Apps2Samsung (or Tizen Studio CLI). `npm run build:tizen:demo` includes demo playback (`_tizen_demo.wgt`).
+- **Google TV / Android TV Package (Beta):** `npm run build:android` stages lean production assets into `android/app/src/main/assets/` (rewriting viewport to `width=1920, user-scalable=no` for `xhdpi` TV WebViews) and invokes `./gradlew assembleRelease` to build `dist/io.github.tuvalo.bluoscompanion_<version>_googletv.apk` (`minSdk = 29`, `targetSdk = 35`, `compileSdk = 36`, hosted via `WebViewAssetLoader` on `http://localhost/`).
+- **webOS Package:** `npm run build:ipk` builds `dist/io.github.tuvalo.bluoscompanion_1.3.0_all.ipk` (excluding `js/mock-bluos.js` and `js/demo-bootstrap.js`) using `ares-package` if available, or a built-in pure-Node `ar` + `tar.gz` packager.
 - **Interactive Demo Bundle:** `npm run build:demo` outputs a standalone GitHub Pages bundle into `dist/demo/`.

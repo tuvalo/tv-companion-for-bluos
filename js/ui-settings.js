@@ -28,9 +28,11 @@
       document.body.classList.contains('is-web-demo');
   }
 
-  function isTizenRuntime() {
+  function isNonWebOSTvRuntime() {
     var Platform = root.BluOSTV && root.BluOSTV.Platform;
-    return Boolean(Platform && typeof Platform.isTizen === 'function' && Platform.isTizen());
+    var isTizen = Boolean(Platform && typeof Platform.isTizen === 'function' && Platform.isTizen());
+    var isAndroidTV = Boolean(Platform && typeof Platform.isAndroidTV === 'function' && Platform.isAndroidTV());
+    return isTizen || isAndroidTV;
   }
 
   function syncViewChipCheckedClasses(scope) {
@@ -266,19 +268,19 @@
     var byId = h.byId;
 
     UIManager.prototype._applySettingsPlatformUI = function () {
-      var tizen = isTizenRuntime();
+      var nonWebOS = isNonWebOSTvRuntime();
       var legend = byId('settings-system-legend');
-      if (legend && tizen) {
+      if (legend && nonWebOS) {
         legend.textContent = '5. System & Maintenance';
       }
       if (typeof document !== 'undefined' && typeof document.querySelectorAll === 'function') {
         var renewalRows = document.querySelectorAll('.settings-renewal-row');
         for (var i = 0; i < renewalRows.length; i += 1) {
-          renewalRows[i].hidden = tizen;
+          renewalRows[i].hidden = nonWebOS;
         }
       }
       var renewalStatus = byId('webos-renewal-status');
-      if (renewalStatus && tizen) {
+      if (renewalStatus && nonWebOS) {
         renewalStatus.hidden = true;
       }
     };
@@ -334,7 +336,7 @@
       this.verifyAllApiKeys();
       this.setSettingsFeedback('', false);
 
-      if (typeof this._handlers.getRenewalStatus === 'function' && !isTizenRuntime()) {
+      if (typeof this._handlers.getRenewalStatus === 'function' && !isNonWebOSTvRuntime()) {
         this.setRenewalStatus(this._handlers.getRenewalStatus());
       }
       if (typeof this._handlers.getDiagnosticsSummary === 'function') {
