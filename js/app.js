@@ -3284,12 +3284,14 @@
       (this.albumSessionTracker && this.albumSessionTracker.albumKey) ||
       fallbackAlbumKey;
     var albumCacheKey = rawAlbumKey ? ('album:' + rawAlbumKey) : '';
+    var isLiveRadio = Boolean((status && status.isLiveRadio) || (track && track.isLiveRadio));
     return {
       meta: meta,
       artUrl: artUrl,
       artSource: artSource,
       activeOverride: '',
       track: track,
+      isLiveRadio: isLiveRadio,
       cacheKey: cacheKey,
       albumCacheKey: albumCacheKey
     };
@@ -3302,7 +3304,7 @@
       return false;
     }
     var ctx = this._getAdaptiveColorContext();
-    if (!ctx.cacheKey || ctx.artSource === 'coverartarchive') {
+    if (ctx.isLiveRadio || !ctx.cacheKey || ctx.artSource === 'coverartarchive') {
       return false;
     }
     if (!Object.prototype.hasOwnProperty.call(this._adaptiveColorCache, ctx.cacheKey) ||
@@ -3456,6 +3458,18 @@
     var track = ctx.track;
     var cacheKey = ctx.cacheKey;
     var albumCacheKey = ctx.albumCacheKey || '';
+    if (ctx.isLiveRadio) {
+      this._adaptiveColorReqId += 1;
+      this._lastAdaptiveKey = '';
+      this._lastAdaptiveAlbumKey = '';
+      logColorDecision('skipped_live_radio', {
+        station: (this.state.lastStatus && this.state.lastStatus.station) || (track && track.station) || '',
+        service: (this.state.lastStatus && this.state.lastStatus.service) || (track && track.service) || '',
+        radioHasTrack: Boolean((this.state.lastStatus && this.state.lastStatus.radioHasTrack) || (track && track.radioHasTrack))
+      });
+      UI.setAdaptiveAccentPalette(null);
+      return Promise.resolve(null);
+    }
     var preferredRgId = String(
       opts.preferredReleaseGroupId ||
       (meta && meta.credits && meta.credits.releaseGroupId) ||

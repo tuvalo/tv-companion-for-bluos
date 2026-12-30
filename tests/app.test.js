@@ -2726,6 +2726,234 @@ test('Adaptive Accent Mode: vibrant vs legacy extraction, tint-aware monochrome,
   }
 });
 
+test('Adaptive Accent Color: disabled on live radio streams (station logo ignored, CAA skipped, Radio Paradise preserved)', async () => {
+  const UI = require('../js/ui.js');
+  const { AppController } = require('../js/app.js');
+
+  const rootProps = {};
+  const prevDoc = global.document;
+  global.document = {
+    documentElement: {
+      style: {
+        setProperty(k, v) { rootProps[k] = v; },
+        removeProperty(k) { delete rootProps[k]; }
+      }
+    },
+    querySelector() { return null; }
+  };
+
+  const sampledUrls = [];
+  const appliedPalettes = [];
+  let caaFallbackCalls = 0;
+  let resolveDeferredSample = null;
+  let deferNextUrl = '';
+
+  const albumPalette = {
+    startColor: 'rgb(200, 90, 40)',
+    endColor: 'rgb(50, 160, 150)',
+    dotColor: 'rgb(220, 110, 60)'
+  };
+  const rpPalette = {
+    startColor: 'rgb(120, 80, 210)',
+    endColor: 'rgb(70, 170, 220)',
+    dotColor: 'rgb(140, 100, 230)'
+  };
+
+  const prevUI = globalThis.BluOSTV && globalThis.BluOSTV.UI;
+  const prevLogger = globalThis.BluOSTV && globalThis.BluOSTV.DebugLogger;
+  const loggedColorDecisions = [];
+  globalThis.BluOSTV = globalThis.BluOSTV || {};
+  globalThis.BluOSTV.UI = {
+    setAdaptiveAccentPalette: (pal) => {
+      appliedPalettes.push(pal);
+      UI.setAdaptiveAccentPalette(pal);
+    },
+    sampleImageAdaptivePaletteDetailed: (url) => {
+      sampledUrls.push(url);
+      if (deferNextUrl && url === deferNextUrl) {
+        deferNextUrl = '';
+        return new Promise((resolve) => {
+          resolveDeferredSample = () => resolve({
+            palette: { startColor: 'rgb(240, 40, 80)', endColor: 'rgb(255, 120, 60)', dotColor: 'rgb(245, 70, 90)' },
+            mode: 'chromatic',
+            paletteMode: 'vibrant',
+            reason: 'ok',
+            chromaticCount: 20,
+            neutralCount: 4
+          });
+        });
+      }
+      if (url.includes('radioparadise.com')) {
+        return Promise.resolve({ palette: rpPalette, mode: 'chromatic', paletteMode: 'vibrant', reason: 'ok', chromaticCount: 20, neutralCount: 4 });
+      }
+      return Promise.resolve({ palette: albumPalette, mode: 'chromatic', paletteMode: 'vibrant', reason: 'ok', chromaticCount: 20, neutralCount: 4 });
+    }
+  };
+  globalThis.BluOSTV.DebugLogger = {
+    logDecision(scope, decision, detail) {
+      if (scope === 'ui.adaptiveColor') {
+        loggedColorDecisions.push({ decision, detail });
+      }
+    }
+  };
+
+  try {
+    const ctrl = new AppController();
+    ctrl.state.settings = Config.loadSettings(createMemoryStorage());
+    ctrl.state.settings.ui.adaptiveAccentColor = true;
+    ctrl.metadataEngine = {
+      fetchCoverArtArchiveFallback: async () => {
+        caaFallbackCalls += 1;
+        return {
+          url: 'https://coverartarchive.org/release-group/should-not-fetch/front-500',
+          source: 'coverartarchive',
+          sourceLabel: 'MusicBrainz / Cover Art Archive'
+        };
+      }
+    };
+
+    // 1. Normal album track applies adaptive palette to :root
+    const normalTrack = {
+      title: 'Album Song',
+      artist: 'Real Band',
+      album: 'Real Album',
+      image: 'https://coverartarchive.org/real-album.jpg',
+      isLiveRadio: false
+    };
+    ctrl.state.currentTrackKey = 'album song::real band::real album';
+    ctrl.state.lastStatus = normalTrack;
+    ctrl.state.currentMetadata = { track: normalTrack, coverArt: { url: normalTrack.image, source: 'bluos' } };
+    await ctrl._syncAdaptiveAccentColor();
+    assert.deepEqual(appliedPalettes[appliedPalettes.length - 1], albumPalette);
+    assert.equal(rootProps['--accent-rgb'], '220, 110, 60');
+
+    // 2. Station-only live radio clears :root tokens, skips sampling/CAA, and logs skipped_live_radio
+    const sampledBeforeStationOnly = sampledUrls.length;
+    const logsBeforeStationOnly = loggedColorDecisions.length;
+    ctrl.state.currentTrackKey = 'npo radio 2::::';
+    ctrl.state.lastStatus = {
+      state: 'stream',
+      title: 'NPO Radio 2',
+      artist: '',
+      album: '',
+      station: 'NPO Radio 2',
+      service: 'Radio',
+      image: 'http://static.airable.io/48/38/271042.png',
+      isLiveRadio: true,
+      radioHasTrack: false,
+      totlen: 0
+    };
+    ctrl.state.currentMetadata = { track: ctrl.state.lastStatus, coverArt: { url: ctrl.state.lastStatus.image, source: 'bluos' } };
+    await ctrl._syncAdaptiveAccentColor();
+    assert.equal(sampledUrls.length, sampledBeforeStationOnly);
+    assert.equal(caaFallbackCalls, 0);
+    assert.equal(appliedPalettes[appliedPalettes.length - 1], null);
+    assert.equal(Object.keys(rootProps).length, 0);
+    assert.equal(loggedColorDecisions[logsBeforeStationOnly].decision, 'skipped_live_radio');
+    assert.equal(loggedColorDecisions[logsBeforeStationOnly].detail.station, 'NPO Radio 2');
+    assert.equal(loggedColorDecisions[logsBeforeStationOnly].detail.radioHasTrack, false);
+
+    // 3. Track-bearing live radio skips sampling/CAA and ignores credits releaseGroupId retry
+    const sampledBeforeTrackRadio = sampledUrls.length;
+    const logsBeforeTrackRadio = loggedColorDecisions.length;
+    ctrl.state.currentTrackKey = 'call it what you want::fat dog::';
+    ctrl.state.lastStatus = {
+      state: 'stream',
+      title: 'Call It What You Want',
+      artist: 'Fat Dog',
+      album: '',
+      station: 'WXPN',
+      service: 'Radio',
+      image: 'http://static.airable.io/16/42/770041.png',
+      isLiveRadio: true,
+      radioHasTrack: true,
+      totlen: 0
+    };
+    ctrl.state.currentMetadata = { track: ctrl.state.lastStatus, coverArt: { url: ctrl.state.lastStatus.image, source: 'bluos' } };
+    await ctrl._syncAdaptiveAccentColor();
+    assert.equal(sampledUrls.length, sampledBeforeTrackRadio);
+    assert.equal(caaFallbackCalls, 0);
+    assert.equal(appliedPalettes[appliedPalettes.length - 1], null);
+    assert.equal(Object.keys(rootProps).length, 0);
+    assert.equal(loggedColorDecisions[logsBeforeTrackRadio].decision, 'skipped_live_radio');
+    assert.equal(loggedColorDecisions[logsBeforeTrackRadio].detail.radioHasTrack, true);
+
+    const retried = ctrl._retryAdaptiveColorFromCredits({ releaseGroupId: 'rg-123' });
+    assert.equal(retried, false);
+    assert.equal(sampledUrls.length, sampledBeforeTrackRadio);
+    assert.equal(caaFallbackCalls, 0);
+
+    // 4. Returning to the previous normal album track immediately re-applies its cached palette
+    ctrl.state.currentTrackKey = 'album song::real band::real album';
+    ctrl.state.lastStatus = normalTrack;
+    ctrl.state.currentMetadata = { track: normalTrack, coverArt: { url: normalTrack.image, source: 'bluos' } };
+    await ctrl._syncAdaptiveAccentColor();
+    assert.deepEqual(appliedPalettes[appliedPalettes.length - 1], albumPalette);
+    assert.equal(rootProps['--accent-rgb'], '220, 110, 60');
+
+    // 5. In-flight async sample started on a normal track does NOT overwrite default accent after switching to live radio
+    deferNextUrl = 'https://coverartarchive.org/slow-album.jpg';
+    const slowTrack = {
+      title: 'Slow Song',
+      artist: 'Slow Band',
+      album: 'Slow Album',
+      image: deferNextUrl,
+      isLiveRadio: false
+    };
+    ctrl.state.currentTrackKey = 'slow song::slow band::slow album';
+    ctrl.state.lastStatus = slowTrack;
+    ctrl.state.currentMetadata = { track: slowTrack, coverArt: { url: slowTrack.image, source: 'bluos' } };
+    const slowPromise = ctrl._syncAdaptiveAccentColor();
+    assert.equal(typeof resolveDeferredSample, 'function');
+
+    ctrl.state.currentTrackKey = 'live station::::';
+    ctrl.state.lastStatus = {
+      state: 'stream',
+      title: 'Live Station',
+      artist: '',
+      album: '',
+      station: 'Live Station',
+      service: 'Radio',
+      image: 'http://static.airable.io/logo.png',
+      isLiveRadio: true,
+      radioHasTrack: false,
+      totlen: 0
+    };
+    ctrl.state.currentMetadata = { track: ctrl.state.lastStatus, coverArt: { url: ctrl.state.lastStatus.image, source: 'bluos' } };
+    await ctrl._syncAdaptiveAccentColor();
+    assert.equal(Object.keys(rootProps).length, 0);
+
+    resolveDeferredSample();
+    await slowPromise;
+    assert.equal(appliedPalettes[appliedPalettes.length - 1], null);
+    assert.equal(Object.keys(rootProps).length, 0);
+
+    // 6. Radio Paradise (isLiveRadio: false, real cover art) keeps adaptive accent color
+    const rpTrack = {
+      state: 'stream',
+      title: 'On The Road To Find Out',
+      artist: 'Cat Stevens',
+      album: 'Tea for the Tillerman',
+      station: 'Mellow Mix',
+      service: 'Radio Paradise',
+      image: 'https://img.radioparadise.com/covers/l/10673.jpg',
+      isLiveRadio: false,
+      totlen: 299
+    };
+    ctrl.state.currentTrackKey = 'on the road to find out::cat stevens::tea for the tillerman';
+    ctrl.state.lastStatus = rpTrack;
+    ctrl.state.currentMetadata = { track: rpTrack, coverArt: { url: rpTrack.image, source: 'bluos' } };
+    await ctrl._syncAdaptiveAccentColor();
+    assert.deepEqual(appliedPalettes[appliedPalettes.length - 1], rpPalette);
+    assert.equal(rootProps['--accent-rgb'], '140, 100, 230');
+  } finally {
+    globalThis.BluOSTV.DebugLogger = prevLogger;
+    globalThis.BluOSTV.UI = prevUI;
+    if (prevDoc === undefined) delete global.document;
+    else global.document = prevDoc;
+  }
+});
+
 
 test('Edition suffix normalization: strips mix/remaster tags for Wikipedia lookups with prioritized base titles', async () => {
   // 1. Edition keyword stripping vs preserving legitimate title subtitles
