@@ -2,7 +2,7 @@
 
 **A zero-dependency, true-black 4K OLED "Now Playing" companion built for LG webOS TVs and BluOS music streamers—combining synced lyrics, interactive liner notes, and grounded AI music stories.**
 
-[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](./LICENSE)
+[![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](./LICENSE)
 [![CI](https://github.com/tuvalo/tv-companion-for-bluos/actions/workflows/ci.yml/badge.svg)](https://github.com/tuvalo/tv-companion-for-bluos/actions/workflows/ci.yml)
 [![Zero Dependencies](https://img.shields.io/badge/dependencies-0-success.svg)](#architecture--ai-pipeline)
 [![LG webOS](https://img.shields.io/badge/platform-LG%20webOS%20TV-a50034.svg)](./docs/SETUP_WEBOS.md)
@@ -161,5 +161,5 @@ npm run build:tizen  # Stage dist/tizen/ and build dist/io.github.tuvalo.bluosco
 
 **TV Companion for BluOS** is an independent, unofficial open-source project. It is not affiliated with, endorsed by, or sponsored by Lenbrook Industries Limited (BluOS, Bluesound, NAD), LG Electronics Inc. (webOS), Google LLC (Gemini), MetaBrainz Foundation, or any other third-party service.
 
-- Licensed under the **[MIT License](./LICENSE)** (`Copyright (c) 2026 tuvalo`).
+- Licensed under the **[GNU General Public License v3.0 (GPLv3)](./LICENSE)** (`Copyright (c) 2026 tuvalo`).
 - Third-party font, icon, and runtime API attributions are listed in **[`THIRD_PARTY_LICENSES.md`](./THIRD_PARTY_LICENSES.md)**.
