@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
  * Zero-dependency plain-HTTP LAN server for BluOS Now Playing TV App.
- * Serves static files over HTTP (required by LG webOS to avoid Mixed Content / PNA blocks).
+ * Serves static files over HTTP (required by Smart TV browsers to avoid Mixed Content / PNA blocks).
  */
 'use strict';
 
@@ -358,7 +358,7 @@ function printStartupBanner(port, options) {
   console.log(`  Debug Log API  : ${opts.enableDebugLog ? 'enabled (logs/)' : 'disabled (run "npm run start:debug", "npm start --debug-log", or ENABLE_DEBUG_LOG=1)'}`);
   console.log('');
   console.log('  Configure player IP & optional API keys directly in TV Settings (Gear icon)');
-  console.log('  using the TV remote or the LG ThinQ mobile app keyboard.');
+  console.log('  using the TV remote or your TV\'s phone keyboard app (LG ThinQ, Google TV / Home, or Samsung SmartThings).');
   console.log('========================================================================');
   console.log('');
 }

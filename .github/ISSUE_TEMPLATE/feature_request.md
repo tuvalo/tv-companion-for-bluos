@@ -13,4 +13,4 @@ What feature or improvement would you like to see?
 How would this improve the 10-foot living-room / OLED TV experience or metadata accuracy?
 
 ## Notes / Constraints
-Keep in mind the project avoids external runtime dependencies and maintains ES5 webOS compatibility across `js/`.
+Keep in mind the project avoids external runtime dependencies and maintains Smart TV (webOS / Tizen) ES5 compatibility across `js/`.

@@ -31,4 +31,4 @@ The following metadata and media sources are queried client-side at runtime on t
 
 ## Trademark & Non-Affiliation Notice
 
-**TV Companion for BluOS** is an independent, unofficial source-available, non-commercial project. It is not affiliated with, endorsed by, or sponsored by Lenbrook Industries Limited (BluOS, Bluesound, NAD), LG Electronics Inc. (webOS), Google LLC (Gemini), MetaBrainz Foundation (MusicBrainz, ListenBrainz, Cover Art Archive), or any other third-party service or brand referenced by the application. All trademarks remain the property of their respective owners.
+**TV Companion for BluOS** is an independent, unofficial source-available, non-commercial project. It is not affiliated with, endorsed by, or sponsored by Lenbrook Industries Limited (BluOS, Bluesound, NAD), LG Electronics Inc. (webOS), Google LLC (Google TV, Android TV, Gemini), Samsung Electronics Co., Ltd. (Tizen), MetaBrainz Foundation (MusicBrainz, ListenBrainz, Cover Art Archive), or any other third-party service or brand referenced by the application. All trademarks remain the property of their respective owners.

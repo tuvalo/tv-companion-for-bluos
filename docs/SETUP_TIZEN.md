@@ -1,4 +1,4 @@
-# Samsung Tizen TV Setup & Sideloading Guide
+# Samsung Tizen TV Setup & Sideloading Guide (Beta)
 
 This guide walks through installing **TV Companion for BluOS** onto a **Samsung Smart TV (Tizen 5.0+ / 2019 and newer)** using the open-source **[Apps2Samsung](https://github.com/Apps2Samsung/Apps2Samsung)** installer ([apps2samsung.com](https://apps2samsung.com)).
 
@@ -32,7 +32,7 @@ This guide walks through installing **TV Companion for BluOS** onto a **Samsung 
 
 ### Download Prebuilt `.wgt` (Recommended)
 
-1. Go to the [GitHub Releases](https://github.com/tuvalo/tv-companion-for-bluos/releases) page.
+1. Go to the [GitHub Releases](https://github.com/tuvalo/tv-companion-for-bluos/releases) page and open the latest **pre-release** (while real-TV testing wraps up).
 2. Download `io.github.tuvalo.bluoscompanion_<version>_tizen.wgt` (and optionally verify it against `SHA256SUMS.txt`).
 
 ### Build Locally from Source
@@ -45,7 +45,7 @@ cd tv-companion-for-bluos
 npm run build:tizen
 ```
 
-This outputs `dist/io.github.tuvalo.bluoscompanion_1.2.0_tizen.wgt` (plus staged directory `dist/tizen/`).
+This outputs `dist/io.github.tuvalo.bluoscompanion_<version>_tizen.wgt` (plus staged directory `dist/tizen/`).
 
 ---
 
