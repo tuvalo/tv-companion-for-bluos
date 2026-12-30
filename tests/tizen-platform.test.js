@@ -352,22 +352,28 @@ test('DpadNav Lean-Back + Focus Mode state machine: spatial nav, OLED mirror, in
     onConfirmExit: () => { exited = true; return true; }
   });
 
-  // 1. Lean-Back default leaves arrows untouched for view switching / scrolling
+  // 1. Proposal A — Direct Spatial Zones: NO hidden OK gate.
+  //    ArrowDown from idle wakes anchored on active View Tab and enters active stage chip immediately.
   assert.equal(nav.focusModeActive, false);
-  assert.equal(nav.handleKeyDown(makeKeyEvent('ArrowRight', 39)), false);
-  assert.equal(nav.handleKeyDown(makeKeyEvent('ArrowDown', 40)), false);
-
-  // 2. OK / Enter enters Focus Mode and focuses active view item (NOT hidden inert chip)
-  assert.equal(nav.handleKeyDown(makeKeyEvent('Enter', 13)), true);
+  const wakeDown = makeKeyEvent('ArrowDown', 40);
+  assert.equal(nav.handleKeyDown(wakeDown), true);
+  assert.equal(wakeDown.defaultPrevented, true);
   assert.equal(nav.focusModeActive, true);
   assert.equal(body.classList.contains('is-dpad-focus-mode'), true);
   assert.equal(doc.activeElement, chip1);
 
-  // 3. Spatial nav moves geometrically Up -> tabActive, Right -> btnSettings
+  // 2. Spatial nav moves geometrically Up -> tabActive, Right -> btnSettings, Down -> already-active tab (no switch!)
   assert.equal(nav.handleKeyDown(makeKeyEvent('ArrowUp', 38)), true);
   assert.equal(doc.activeElement, tabActive);
-  assert.equal(nav.handleKeyDown(makeKeyEvent('ArrowRight', 39)), true);
+  assert.equal(nav.handleKeyDown(makeKeyEvent('ArrowUp', 38)), true);
   assert.equal(doc.activeElement, btnSettings);
+  assert.equal(nav.handleKeyDown(makeKeyEvent('ArrowDown', 40)), true);
+  assert.equal(doc.activeElement, tabActive);
+  assert.equal(tabActive.clickedCount, 0);
+
+  // 3. Past leftmost tab edge crosses directly to Left Controls (btnLeft)
+  assert.equal(nav.handleKeyDown(makeKeyEvent('ArrowLeft', 37)), true);
+  assert.equal(doc.activeElement, btnLeft);
 
   // 4. OLED mirror swap test: findNextFocusable adapts purely via rect coordinates
   const leftPanelBtn = makeFakeElement('button', 'p-left', { left: 100, top: 300, right: 200, bottom: 350, width: 100, height: 50 });
@@ -375,10 +381,11 @@ test('DpadNav Lean-Back + Focus Mode state machine: spatial nav, OLED mirror, in
   assert.equal(DpadNav.findNextFocusable(rightPanelBtn, 'left', [leftPanelBtn, rightPanelBtn]), leftPanelBtn);
   assert.equal(DpadNav.findNextFocusable(leftPanelBtn, 'right', [leftPanelBtn, rightPanelBtn]), rightPanelBtn);
 
-  // 5. Back exits Focus Mode
+  // 5. Back hides focus ring; second root Back returns false for Exit Confirmation
   assert.equal(nav.handleKeyDown(makeKeyEvent('', 10009)), true);
   assert.equal(nav.focusModeActive, false);
   assert.equal(body.classList.contains('is-dpad-focus-mode'), false);
+  assert.equal(nav.handleKeyDown(makeKeyEvent('', 10009)), false);
 
   // 6. Idle timer auto-clears Focus Mode on main stage
   nav.enterFocusMode(chip1);

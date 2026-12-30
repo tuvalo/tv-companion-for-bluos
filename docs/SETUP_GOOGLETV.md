@@ -46,18 +46,16 @@ adb install -r io.github.tuvalo.bluoscompanion_<version>_googletv.apk
 
 ## Google TV / Android TV Remote Controls
 
-On launch, the app starts in a clean listening view with no persistent selection highlight:
+Navigate directly between all on-screen strips with the D-pad — the focus highlight auto-fades after 15 s idle for OLED protection, and any arrow press wakes it immediately:
 
-| Mode | Button | Action |
-| :--- | :--- | :--- |
-| **Listening View (default)** | `◀ / ▶` | Switch between editorial views |
-| | `▲ / ▼` | Scroll long lyrics, stories, credits, or bios |
-| | `OK / Enter` | Show the selection highlight to interact with buttons, tabs, or liner-note links |
-| | `Back` | Close an open overlay, step back in Explore, exit Showcase, or open the exit prompt |
-| **Selection Mode** | `▲ ▼ ◀ ▶` | Move between controls (automatically hides after 15 s idle) |
-| | `OK / Enter` | Activate the highlighted control |
-| | `Back` | Hide the selection highlight and return to the listening view |
-| **Anywhere** | Media Keys | Play/Pause, Next, Previous on your BluOS player |
+| Button | Action |
+| :--- | :--- |
+| `◀ / ▶` on View Tabs | Switch editorial views live; past the tab edge crosses straight to Playback / Volume controls |
+| `▲` from View Tabs | Climb to the top bar (Player Switcher, Signal Path, Showcase, Settings) |
+| `▼` from View Tabs | Browse Explore links or scroll prose (`▲` at the top climbs back to View Tabs) |
+| `OK / Enter` | Activate the highlighted control, or unlock a text field in Settings for typing |
+| `Back` | Dismiss keyboard / close overlay / step back in Explore / hide focus ring / exit app |
+| Media Keys | Play/Pause, Next, Previous on your BluOS player |
 
 > **Tip:** Typing IP addresses or API keys with the TV on-screen keyboard is slow — install the **Google TV** mobile app on your phone (QR codes are shown directly inside the setup wizard) and use its built-in remote keyboard to paste text effortlessly.
 

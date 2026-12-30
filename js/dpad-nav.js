@@ -3,12 +3,12 @@
  *
  * Responsibilities:
  * - Stays completely dormant on LG webOS & desktop browsers (`Platform.isDpadOnly()` is false).
- * - Implements Lean-Back + Focus Mode state machine on the main stage:
- *   - Lean-Back Mode (default): no focus ring; `ArrowLeft`/`ArrowRight` switch views,
- *     `ArrowUp`/`ArrowDown` scroll, `OK`/`Enter` enters Focus Mode.
- *   - Focus Mode: geometric 2D spatial arrow navigation (OLED-mirror safe) across all
- *     visible interactive controls; `Back` returns to Lean-Back Mode; auto-clears after
- *     15 seconds idle to protect OLED panels.
+ * - Implements Proposal A (Direct Spatial Zones + Live Tabs + Auto-Fade Focus Ring):
+ *   - No hidden OK-gated mode: arrows wake focus from idle and immediately move between
+ *     Header Bar, Left Playback/Volume Controls, View Tabs, and Editorial Stage.
+ *   - View Tabs switch live on Left/Right focus and cross smoothly into Left Controls past edge.
+ *   - Vertical entry from Header/Left Controls lands on the already-active tab without switching.
+ *   - Focus ring auto-fades after 15 seconds idle to protect OLED panels; any arrow wakes it.
  * - Keeps spatial arrow navigation always active inside open `<dialog>` modals
  *   (`#settings-dialog`, `#onboarding-dialog`, `#exit-confirm-dialog`) with Explicit Edit
  *   Mode for text inputs (locked `readOnly` + `inputmode="none"` until `OK` is pressed so
@@ -422,6 +422,7 @@
       : Boolean(root.BluOSTV && root.BluOSTV.Platform && root.BluOSTV.Platform.isDpadOnly());
 
     this.focusModeActive = false;
+    this._stageScrollActive = false;
     this._idleTimerId = null;
     this._exitSimTimerId = null;
     this._lastFocusedEl = null;
@@ -699,10 +700,10 @@
     if (exited) {
       return true;
     }
-    // Simulated Tizen mode on desktop browser: show clear feedback then close
+    // Simulated exit on desktop browser: show clear feedback then close
     var note = this._getElById('exit-confirm-note');
     if (note) {
-      note.textContent = 'Simulated Tizen exit (on Samsung TV, the app closes here).';
+      note.textContent = 'Simulated TV exit (on TV, the app closes here).';
       note.hidden = false;
     }
     var self = this;
@@ -718,6 +719,78 @@
     }
     return false;
   };
+
+  function isStageTab(el) {
+    return Boolean(el && el.classList && typeof el.classList.contains === 'function' && el.classList.contains('stage-tab'));
+  }
+
+  function isInsideContainer(el, container) {
+    var cur = el;
+    while (cur) {
+      if (cur === container) {
+        return true;
+      }
+      cur = cur.parentNode || null;
+    }
+    return false;
+  }
+
+  function getActiveStagePanel(doc, isExploring) {
+    if (!doc) {
+      return null;
+    }
+    if (isExploring && typeof doc.getElementById === 'function') {
+      return doc.getElementById('view-explore');
+    }
+    if (typeof doc.querySelector === 'function') {
+      return doc.querySelector('.stage-view:not(.inactive)');
+    }
+    return null;
+  }
+
+  function getActiveStageTab(doc, win) {
+    if (!doc || typeof doc.querySelector !== 'function') {
+      return null;
+    }
+    var tab = doc.querySelector('#stage-tabs .stage-tab.is-active') ||
+      doc.querySelector('#stage-tabs .stage-tab');
+    if (tab && !isHiddenOrInertNode(tab, doc.body, win)) {
+      return tab;
+    }
+    return null;
+  }
+
+  function canScrollPanel(panel, direction) {
+    if (!panel) {
+      return false;
+    }
+    var scrollH = Number(panel.scrollHeight) || 0;
+    var clientH = Number(panel.clientHeight) || 0;
+    var scrollTop = Number(panel.scrollTop) || 0;
+    if (direction === 'up') {
+      return scrollTop > 2;
+    }
+    if (direction === 'down') {
+      return scrollH > clientH + 4 && scrollTop + clientH < scrollH - 4;
+    }
+    return false;
+  }
+
+  function scrollStagePanel(panel, deltaPx) {
+    if (!panel) {
+      return false;
+    }
+    if (typeof panel.scrollBy === 'function') {
+      try {
+        panel.scrollBy({ top: deltaPx, behavior: 'smooth' });
+        return true;
+      } catch (_errScroll) {
+        // Fall through to scrollTop increment
+      }
+    }
+    panel.scrollTop = Math.max(0, (Number(panel.scrollTop) || 0) + deltaPx);
+    return true;
+  }
 
   DpadNavController.prototype.pickInitialFocusTarget = function () {
     if (!this._doc) {
@@ -760,31 +833,35 @@
 
     // 3. Pure Showcase locked
     if (this._isShowcaseLocked && this._isShowcaseLocked()) {
+      var playBtn = this._getElById('btn-play-pause');
+      if (playBtn && !playBtn.hidden && !isHiddenOrInertNode(playBtn, this._doc.body, this._win)) {
+        return playBtn;
+      }
       var showcaseBtn = this._getElById('btn-showcase-toggle');
       if (showcaseBtn && !showcaseBtn.hidden) {
         return showcaseBtn;
       }
     }
 
-    // 4. First focusable item inside active stage view
-    if (typeof this._doc.querySelector === 'function') {
-      var activeView = this._doc.querySelector('.stage-view:not(.inactive)');
-      if (activeView) {
-        var viewItems = getFocusableElements(activeView, this._win);
-        if (viewItems.length > 0) {
-          return viewItems[0];
-        }
-      }
+    // 4. Primary resting anchor: active View Tab
+    var activeTab = getActiveStageTab(this._doc, this._win);
+    if (activeTab) {
+      return activeTab;
+    }
 
-      // 5. Active tab in #stage-tabs (or first tab)
-      var activeTab = this._doc.querySelector('#stage-tabs .stage-tab.is-active') ||
-        this._doc.querySelector('#stage-tabs .stage-tab');
-      if (activeTab && !isHiddenOrInertNode(activeTab, this._doc.body, this._win)) {
-        return activeTab;
+    // 5. Fallback: first focusable inside active stage view, Play/Pause, or Settings
+    var activeView = getActiveStagePanel(this._doc, false);
+    if (activeView) {
+      var viewItems = getFocusableElements(activeView, this._win);
+      if (viewItems.length > 0) {
+        return viewItems[0];
       }
     }
 
-    // 6. Settings button fallback
+    var fallbackPlay = this._getElById('btn-play-pause');
+    if (fallbackPlay && !fallbackPlay.hidden && !isHiddenOrInertNode(fallbackPlay, this._doc.body, this._win)) {
+      return fallbackPlay;
+    }
     return this._getElById('btn-settings');
   };
 
@@ -796,6 +873,7 @@
     if (!target) {
       return false;
     }
+    this._stageScrollActive = false;
     this.focusModeActive = true;
     this._setBodyFocusClass(true);
     safeFocus(target);
@@ -807,6 +885,7 @@
 
   DpadNavController.prototype.exitFocusMode = function () {
     this._clearIdleTimer();
+    this._stageScrollActive = false;
     this.focusModeActive = false;
     if (!this._getActiveModalEl()) {
       this._setBodyFocusClass(false);
@@ -827,9 +906,7 @@
     if (!hints) {
       return;
     }
-    var items = this.focusModeActive
-      ? ['\u25B2\u25BC\u25C0\u25B6 Move', 'OK Activate', 'Back Done']
-      : ['\u25C0/\u25B6 View', '\u25B2/\u25BC Scroll', 'OK Select'];
+    var items = ['\u25B2\u25BC\u25C0\u25B6 Navigate', 'OK Select', 'Back'];
     while (hints.firstChild) {
       hints.removeChild(hints.firstChild);
     }
@@ -838,6 +915,151 @@
       span.textContent = items[i];
       hints.appendChild(span);
     }
+  };
+
+  DpadNavController.prototype._focusEl = function (el) {
+    if (!el) {
+      return false;
+    }
+    this._stageScrollActive = false;
+    safeFocus(el);
+    this._lastFocusedEl = el;
+    return true;
+  };
+
+  DpadNavController.prototype._handleStageDirection = function (direction) {
+    var body = this._doc && this._doc.body;
+    var allCandidates = getFocusableElements(body, this._win);
+    var isExploring = Boolean(this._isExploring && this._isExploring());
+    var stagePanel = getActiveStagePanel(this._doc, isExploring);
+    var stageItems = stagePanel ? getFocusableElements(stagePanel, this._win) : [];
+    var activeTab = !isExploring ? getActiveStageTab(this._doc, this._win) : null;
+    var active = this._doc && this._doc.activeElement;
+    var current = (active && allCandidates.indexOf(active) !== -1) ? active : null;
+
+    // 1. Currently scrolling a prose-only stage view (no focus ring pinned to a tab)
+    if (this._stageScrollActive && stagePanel) {
+      if (direction === 'down') {
+        scrollStagePanel(stagePanel, 220);
+        return true;
+      }
+      if (direction === 'up') {
+        if (canScrollPanel(stagePanel, 'up')) {
+          scrollStagePanel(stagePanel, -220);
+          return true;
+        }
+        if (activeTab) {
+          return this._focusEl(activeTab);
+        }
+        this._stageScrollActive = false;
+        return true;
+      }
+      // Left / Right leaves prose scrolling and crosses directly to neighboring zone
+      var nonTabCandidates = allCandidates.filter(function (c) { return !isStageTab(c); });
+      var anchorRef = activeTab || stagePanel;
+      var crossedFromScroll = findNextFocusable(anchorRef, direction, nonTabCandidates);
+      if (crossedFromScroll) {
+        return this._focusEl(crossedFromScroll);
+      }
+      return true;
+    }
+
+    if (!current) {
+      var initial = this.pickInitialFocusTarget();
+      if (initial) {
+        this._focusEl(initial);
+      }
+      return true;
+    }
+
+    // 2. Currently on a View Tab
+    if (isStageTab(current)) {
+      if (direction === 'left' || direction === 'right') {
+        var nextTabOrControl = findNextFocusable(current, direction, allCandidates);
+        if (!nextTabOrControl) {
+          return true;
+        }
+        if (isStageTab(nextTabOrControl)) {
+          this._focusEl(nextTabOrControl);
+          if (
+            (!nextTabOrControl.classList || !nextTabOrControl.classList.contains('is-active')) &&
+            typeof nextTabOrControl.click === 'function'
+          ) {
+            nextTabOrControl.click();
+          }
+          // Re-assert focus on the newly active tab if rendering rebuilt/updated attributes
+          var refreshedTab = getActiveStageTab(this._doc, this._win) || nextTabOrControl;
+          this._focusEl(refreshedTab);
+          return true;
+        }
+        // Past leftmost/rightmost tab edge -> cross straight into Left Panel Controls
+        return this._focusEl(nextTabOrControl);
+      }
+      if (direction === 'up') {
+        var headerTarget = findNextFocusable(current, 'up', allCandidates);
+        return headerTarget ? this._focusEl(headerTarget) : true;
+      }
+      if (direction === 'down') {
+        if (stageItems.length > 0) {
+          var firstStageItem = findNextFocusable(current, 'down', stageItems) || stageItems[0];
+          return this._focusEl(firstStageItem);
+        }
+        if (canScrollPanel(stagePanel, 'down')) {
+          this._stageScrollActive = true;
+          safeBlur(current);
+          this._lastFocusedEl = null;
+          scrollStagePanel(stagePanel, 220);
+          return true;
+        }
+        return true;
+      }
+    }
+
+    // 3. Currently inside the active Stage Panel (Explore / Credits / Related / etc.)
+    if (stagePanel && isInsideContainer(current, stagePanel)) {
+      if (direction === 'up') {
+        var upInStage = findNextFocusable(current, 'up', stageItems);
+        if (upInStage) {
+          return this._focusEl(upInStage);
+        }
+        if (canScrollPanel(stagePanel, 'up')) {
+          scrollStagePanel(stagePanel, -220);
+          return true;
+        }
+        if (activeTab) {
+          return this._focusEl(activeTab);
+        }
+      } else if (direction === 'down') {
+        var downInStage = findNextFocusable(current, 'down', stageItems);
+        if (downInStage) {
+          return this._focusEl(downInStage);
+        }
+        if (canScrollPanel(stagePanel, 'down')) {
+          scrollStagePanel(stagePanel, 220);
+          return true;
+        }
+        return true;
+      } else {
+        var sideInStage = findNextFocusable(current, direction, stageItems);
+        if (sideInStage) {
+          return this._focusEl(sideInStage);
+        }
+        var outsideStageCandidates = allCandidates.filter(function (c) { return !isStageTab(c); });
+        var sideOutside = findNextFocusable(current, direction, outsideStageCandidates);
+        return sideOutside ? this._focusEl(sideOutside) : true;
+      }
+    }
+
+    // 4. Header Bar or Left Panel Controls (general 2D spatial movement)
+    var next = findNextFocusable(current, direction, allCandidates);
+    if (!next) {
+      return true;
+    }
+    // Entering #stage-tabs from Header/Left Panel always lands on the ALREADY-active tab without switching views
+    if (isStageTab(next) && activeTab) {
+      return this._focusEl(activeTab);
+    }
+    return this._focusEl(next);
   };
 
   DpadNavController.prototype._moveFocusInScope = function (scopeEl, direction) {
@@ -992,23 +1214,13 @@
 
     var dir = getDirectionFromEvent(event);
 
-    // 3. Main Stage — Lean-Back Mode (default)
-    if (!this.focusModeActive) {
-      if (isEnterEvent(event)) {
-        event.preventDefault();
-        this.enterFocusMode();
-        return true;
-      }
-      // Arrows & Back fall through to AppController (exact same view switching / scroll / pop stack)
-      return false;
-    }
-
-    // 4. Main Stage — Focus Mode (active after OK)
-    this._resetIdleTimer();
-
+    // 3. Player Switcher Popover scopes D-pad and delegates Back to close
     if (this._isPlayerSwitcherOpen && this._isPlayerSwitcherOpen()) {
       if (dir) {
         event.preventDefault();
+        this.focusModeActive = true;
+        this._setBodyFocusClass(true);
+        this._resetIdleTimer();
         var activeSwitcher = this._getElById('player-switcher-popover');
         if (activeSwitcher) {
           this._moveFocusInScope(activeSwitcher, dir);
@@ -1016,24 +1228,58 @@
         return true;
       }
       if (isBackEvent(event)) {
-        // Delegate closing popover back to AppController
         return false;
       }
     }
 
+    // 4. Proposal A — Direct Spatial Zones (zero OK gate; auto-fade ring wakes on any arrow)
     if (dir) {
       event.preventDefault();
-      this._moveFocusInScope(this._doc && this._doc.body, dir);
-      return true;
+      if (!this.focusModeActive) {
+        this.focusModeActive = true;
+        this._setBodyFocusClass(true);
+        var anchor = this.pickInitialFocusTarget();
+        if (anchor) {
+          this._focusEl(anchor);
+        }
+      }
+      this._resetIdleTimer();
+      return this._handleStageDirection(dir);
     }
 
     if (isBackEvent(event)) {
-      event.preventDefault();
-      this.exitFocusMode();
-      return true;
+      // Let AppController close Signal Path / Explore / Showcase on the 1st Back press
+      if (
+        (this._isSignalPathOpen && this._isSignalPathOpen()) ||
+        (this._isExploring && this._isExploring()) ||
+        (this._isShowcaseLocked && this._isShowcaseLocked())
+      ) {
+        return false;
+      }
+      if (this.focusModeActive || this._stageScrollActive) {
+        event.preventDefault();
+        this.exitFocusMode();
+        return true;
+      }
+      // Root Back while ring is faded delegates to AppController -> Exit Confirmation dialog
+      return false;
     }
 
     if (isEnterEvent(event)) {
+      if (!this.focusModeActive) {
+        event.preventDefault();
+        this.enterFocusMode();
+        return true;
+      }
+      this._resetIdleTimer();
+      if (this._stageScrollActive) {
+        var tabToRestore = getActiveStageTab(this._doc, this._win);
+        if (tabToRestore) {
+          event.preventDefault();
+          this._focusEl(tabToRestore);
+        }
+        return true;
+      }
       var active = this._doc && this._doc.activeElement;
       // Preserve progress-bar Enter -> Play/Pause toggle in AppController
       if (active && active.id === 'progress-bar') {
@@ -1046,8 +1292,7 @@
           var openedPopover = this._getElById('player-switcher-popover');
           var openedItems = openedPopover ? getFocusableElements(openedPopover, this._win) : [];
           if (openedItems.length > 0) {
-            safeFocus(openedItems[0]);
-            this._lastFocusedEl = openedItems[0];
+            this._focusEl(openedItems[0]);
           }
         }
         return true;
@@ -1060,6 +1305,7 @@
 
   DpadNavController.prototype.destroy = function () {
     this._clearIdleTimer();
+    this._stageScrollActive = false;
     if (this._exitSimTimerId !== null) {
       clearTimeout(this._exitSimTimerId);
       this._exitSimTimerId = null;

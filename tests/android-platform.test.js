@@ -308,6 +308,83 @@ test('Platform keyboard bridge & DpadNav Explicit Edit Mode on Android TV (locks
   }
 });
 
+test('DpadNav Proposal A: live tab switching, prose-only stage scrolling, and Up-at-top climbs back to active tab', () => {
+  const DpadNav = require('../js/dpad-nav.js');
+
+  function makeNode(tag, id, rect, classes) {
+    const cls = new Set(classes || []);
+    const node = {
+      tagName: tag.toUpperCase(),
+      id: id || '',
+      disabled: false,
+      hidden: false,
+      parentNode: null,
+      scrollTop: 0,
+      scrollHeight: 1200,
+      clientHeight: 500,
+      clickedCount: 0,
+      classList: {
+        add: (c) => cls.add(c),
+        remove: (c) => cls.delete(c),
+        contains: (c) => cls.has(c)
+      },
+      getAttribute: () => null,
+      hasAttribute: () => false,
+      focus: () => { doc.activeElement = node; },
+      blur: () => { if (doc.activeElement === node) doc.activeElement = doc.body; },
+      click: () => { node.clickedCount += 1; },
+      getBoundingClientRect: () => rect,
+      querySelectorAll: () => []
+    };
+    return node;
+  }
+
+  const body = makeNode('body', '', { left: 0, top: 0, right: 1920, bottom: 1080, width: 1920, height: 1080 });
+  const tab1 = makeNode('button', 'tab-lyrics', { left: 800, top: 120, right: 920, bottom: 170, width: 120, height: 50 }, ['stage-tab', 'is-active']);
+  const tab2 = makeNode('button', 'tab-stories', { left: 940, top: 120, right: 1060, bottom: 170, width: 120, height: 50 }, ['stage-tab']);
+  const proseView = makeNode('article', 'view-lyrics', { left: 800, top: 200, right: 1800, bottom: 900, width: 1000, height: 700 }, ['stage-view']);
+  proseView.querySelectorAll = () => [];
+  body.querySelectorAll = () => [tab1, tab2];
+
+  const doc = {
+    body,
+    activeElement: body,
+    getElementById: (id) => (id === 'view-lyrics' ? proseView : null),
+    querySelector: (sel) => {
+      if (sel === '.stage-view:not(.inactive)') return proseView;
+      if (sel === '#stage-tabs .stage-tab.is-active') return tab1.classList.contains('is-active') ? tab1 : tab2;
+      if (sel === '#stage-tabs .stage-tab') return tab1;
+      return null;
+    },
+    addEventListener() {},
+    removeEventListener() {}
+  };
+
+  function keyEvt(key, keyCode) {
+    return { key, keyCode, defaultPrevented: false, preventDefault() { this.defaultPrevented = true; } };
+  }
+
+  const nav = new DpadNav.DpadNavController({ enabled: true, document: doc, window: {} });
+
+  // Right from idle wakes on tab1 and immediately switches live to tab2
+  assert.equal(nav.handleKeyDown(keyEvt('ArrowRight', 39)), true);
+  assert.equal(tab2.clickedCount, 1);
+
+  // Down from active tab on prose-only view starts stage scrolling
+  assert.equal(nav.handleKeyDown(keyEvt('ArrowDown', 40)), true);
+  assert.equal(proseView.scrollTop, 220);
+
+  // Up scrolls back to 0 first
+  assert.equal(nav.handleKeyDown(keyEvt('ArrowUp', 38)), true);
+  assert.equal(proseView.scrollTop, 0);
+
+  // Up again at scrollTop === 0 climbs straight back onto the active tab
+  assert.equal(nav.handleKeyDown(keyEvt('ArrowUp', 38)), true);
+  assert.equal(doc.activeElement, tab1);
+
+  nav.destroy();
+});
+
 test('UIManager.applyTvSafeArea hides #btn-fullscreen on Android TV (.apk) and Tizen (.wgt), keeps it on http browser / webOS browser', () => {
   const UI = require('../js/ui.js');
   const origDoc = globalThis.document;
