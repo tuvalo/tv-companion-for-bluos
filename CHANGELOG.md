@@ -4,6 +4,14 @@ All notable changes to **TV Companion for BluOS** are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.3.1] - 2026-12-30
+
+### Changed
+- **Adaptive Accent Color Default:** Enabled **vibrant** adaptive album-art accent color by default and streamlined the onboarding wizard by removing the toggle.
+
+### Fixed
+- **Neutral Play/Pause Styling on D-Pad TVs:** Kept the Play/Pause button neutral when unfocused on TV D-pad UI so it isn't mistaken for the active selection focus.
+
 ## [1.3.0] - 2026-12-30
 
 ### Added

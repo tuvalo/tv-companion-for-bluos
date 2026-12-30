@@ -2,7 +2,7 @@
 <widget xmlns="http://www.w3.org/ns/widgets"
         xmlns:tizen="http://tizen.org/ns/widgets"
         id="http://tuvalo.github.io/tv-companion-for-bluos"
-        version="1.3.0"
+        version="1.3.1"
         viewmodes="maximized">
 
     <!-- Application identity & Samsung Tizen 5.0+ floor (2019 Q60R through 2026+) -->

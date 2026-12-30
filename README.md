@@ -156,10 +156,10 @@ Requires Node.js `>= 18` with zero `npm install` needed:
 
 ```bash
 npm test             # Run all unit, integration, contract & webOS/Tizen ES5 compatibility tests
-npm run build:ipk    # Build dist/io.github.tuvalo.bluoscompanion_1.3.0_all.ipk
+npm run build:ipk    # Build dist/io.github.tuvalo.bluoscompanion_1.3.1_all.ipk
 npm run build:demo   # Build static Interactive Demo site into dist/demo/
-npm run build:tizen  # Stage dist/tizen/ and build dist/io.github.tuvalo.bluoscompanion_1.3.0_tizen.wgt
-npm run build:android # Stage assets and build dist/io.github.tuvalo.bluoscompanion_1.3.0_googletv.apk
+npm run build:tizen  # Stage dist/tizen/ and build dist/io.github.tuvalo.bluoscompanion_1.3.1_tizen.wgt
+npm run build:android # Stage assets and build dist/io.github.tuvalo.bluoscompanion_1.3.1_googletv.apk
 ```
 
 ---
