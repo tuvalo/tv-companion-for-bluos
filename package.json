@@ -2,7 +2,7 @@
   "name": "tv-companion-for-bluos",
   "version": "1.2.0",
   "description": "Zero-dependency 4K OLED TV companion web app for BluOS & LG webOS (LAN HTTP & standalone .ipk)",
-  "license": "GPL-3.0-only",
+  "license": "PolyForm-Noncommercial-1.0.0",
   "author": "tuvalo",
   "repository": {
     "type": "git",
