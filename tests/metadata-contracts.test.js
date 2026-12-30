@@ -716,3 +716,115 @@ test('MetadataEngine: radioGeminiSettleDelayMs delays Gemini on live radio and c
   assert.equal(directRes.ok, true);
   assert.equal(geminiCalls, 1);
 });
+
+test('Artist identity matching & primary-artist fallback: rejects Robert Eibach for David Guetta / Sia and resolves David Guetta', async () => {
+  // 1. doesWikipediaSummaryMatchArtist
+  assert.equal(MetadataUtils.doesWikipediaSummaryMatchArtist({
+    title: 'Robert Eibach',
+    extract: 'Robert Eibach is an American producer and DJ who remixed tracks.'
+  }, 'David Guetta / Sia'), false);
+  assert.equal(MetadataUtils.doesWikipediaSummaryMatchArtist({
+    title: 'David Guetta',
+    extract: 'Pierre David Guetta is a French DJ and record producer.'
+  }, 'David Guetta / Sia'), true);
+  assert.equal(MetadataUtils.doesWikipediaSummaryMatchArtist({
+    title: 'Sia (musician)',
+    extract: 'Sia Kate Isobelle Furler is an Australian singer.'
+  }, 'David Guetta / Sia'), true);
+  assert.equal(MetadataUtils.doesWikipediaSummaryMatchArtist({
+    title: 'Sia Furler',
+    extract: 'Sia Kate Isobelle Furler is an Australian singer.'
+  }, 'Sia'), true);
+  assert.equal(MetadataUtils.doesWikipediaSummaryMatchArtist({
+    title: 'Stefani Germanotta',
+    extract: 'Stefani Joanne Angelina Germanotta, known professionally as Lady Gaga, is an American singer.'
+  }, 'Lady Gaga'), true);
+  assert.equal(MetadataUtils.doesWikipediaSummaryMatchArtist({
+    title: 'ברי סחרוף',
+    extract: 'ברי סחרוף הוא זמר ומוזיקאי ישראלי.'
+  }, 'ברי סחרוף'), true);
+
+  // 2. extractPrimaryArtist
+  assert.equal(MetadataUtils.extractPrimaryArtist('David Guetta / Sia'), 'David Guetta');
+  assert.equal(MetadataUtils.extractPrimaryArtist('David Guetta/Sia'), 'David Guetta');
+  assert.equal(MetadataUtils.extractPrimaryArtist('Daft Punk feat. Pharrell Williams'), 'Daft Punk');
+  assert.equal(MetadataUtils.extractPrimaryArtist('AC/DC'), '');
+  assert.equal(MetadataUtils.extractPrimaryArtist('Radiohead'), '');
+
+  // 3. fetchArtistProfile end-to-end: rejects Robert Eibach and falls back to David Guetta
+  const cache = new TTLIndexedDBCache({ forceMemory: true });
+  const tadbQueries = [];
+  const engine = new MetadataEngine({
+    cache,
+    getSettings: () => ({ demo: { enabled: false }, apis: { theAudioDbApiKey: '123' } }),
+    fetchFn: async (url) => {
+      const u = String(url);
+      if (u.includes('theaudiodb.com')) {
+        tadbQueries.push(decodeURIComponent(u.split('s=')[1] || ''));
+        if (u.includes('David%20Guetta%20%2F%20Sia')) {
+          return createJsonResponse(200, { artists: null });
+        }
+        if (u.includes('David%20Guetta')) {
+          return createJsonResponse(200, {
+            artists: [{
+              strArtist: 'David Guetta',
+              strBiographyEN: 'Pierre David Guetta is a French DJ, record producer, and songwriter who rose to international prominence in the 2000s.'
+            }]
+          });
+        }
+        if (u.includes('Simon%20%26%20Garfunkel')) {
+          return createJsonResponse(200, {
+            artists: [{
+              strArtist: 'Simon & Garfunkel',
+              strBiographyEN: 'Simon & Garfunkel were an American folk rock duo consisting of singer-songwriter Paul Simon and singer Art Garfunkel.'
+            }]
+          });
+        }
+        return createJsonResponse(200, { artists: null });
+      }
+      if (u.includes('list=search')) {
+        return createJsonResponse(200, {
+          query: {
+            search: [
+              { title: 'Flames (David Guetta and Sia song)' },
+              { title: 'Robert Eibach' }
+            ]
+          }
+        });
+      }
+      if (u.includes('page/summary/Robert_Eibach')) {
+        return createJsonResponse(200, {
+          title: 'Robert Eibach',
+          description: 'American producer & DJ',
+          extract: 'Robert Eibach is an American producer and DJ.'
+        });
+      }
+      return createJsonResponse(404, {});
+    }
+  });
+
+  const guettaProfile = await engine.fetchArtistProfile({
+    title: 'Titanium',
+    artist: 'David Guetta / Sia'
+  });
+  assert.ok(guettaProfile);
+  assert.equal(guettaProfile.name, 'David Guetta');
+  assert.equal(guettaProfile.source, 'theaudiodb');
+  assert.deepEqual(tadbQueries, ['David Guetta / Sia', 'David Guetta']);
+
+  // Cached under original "David Guetta / Sia" key
+  const cachedGuetta = await engine.fetchArtistProfile({
+    title: 'Titanium',
+    artist: 'David Guetta / Sia'
+  });
+  assert.equal(cachedGuetta.name, 'David Guetta');
+  assert.equal(tadbQueries.length, 2);
+
+  // "Simon & Garfunkel" resolves directly without splitting
+  const sgProfile = await engine.fetchArtistProfile({
+    title: 'The Sound of Silence',
+    artist: 'Simon & Garfunkel'
+  });
+  assert.equal(sgProfile.name, 'Simon & Garfunkel');
+  assert.deepEqual(tadbQueries, ['David Guetta / Sia', 'David Guetta', 'Simon & Garfunkel']);
+});

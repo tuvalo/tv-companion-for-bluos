@@ -193,7 +193,7 @@
     cover: 1,
     lyrics: 3,
     lyricsArtistAlias: 1,
-    artist: 4,
+    artist: 5,
     album: 5,
     anecdotesAi: 9,
     anecdotesAlbum: 3,
@@ -1026,6 +1026,82 @@
     return /\b(band|musician|singer|songwriter|singer-songwriter|vocalist|rapper|dj|disc jockey|record producer|composer|conductor|orchestra|pianist|violinist|cellist|guitarist|bassist|drummer|saxophonist|trumpeter|recording artist|musical artist|musical group|musical duo|musical trio|music group|studio album|discography|record label|million records|grammy|billboard|eurovision|hip hop|heavy metal|punk rock|electronic music|synth-pop|alternative rock|indie rock)\b|\u05DC\u05D4\u05E7\u05D4|\u05D6\u05DE\u05E8|\u05D6\u05DE\u05E8\u05EA|\u05DE\u05D5\u05D6\u05D9\u05E7\u05D0\u05D9|\u05DE\u05D5\u05D6\u05D9\u05E7\u05D0\u05D9\u05EA|\u05DE\u05DC\u05D7\u05D9\u05DF|\u05DE\u05DC\u05D7\u05D9\u05E0\u05D4|\u05E4\u05D6\u05DE\u05D5\u05E0\u05D0\u05D9|\u05E4\u05D6\u05DE\u05D5\u05E0\u05D0\u05D9\u05EA|\u05D0\u05DC\u05D1\u05D5\u05DD|\u05DE\u05D5\u05D6\u05D9\u05E7\u05D4|\u05DE\u05E4\u05D9\u05E7 \u05DE\u05D5\u05D6\u05D9\u05E7\u05DC\u05D9|\u05D0\u05D9\u05E8\u05D5\u05D5\u05D9\u05D6\u05D9\u05D5\u05DF/i.test(hay);
   }
 
+  var COLLAB_ARTIST_SPLIT_RE = /\s+(?:feat\.?|ft\.?|featuring|with|vs\.?|versus|x)\s+|\s+\/\s+|\s*;\s*|\s*,\s*|\s+&\s+/i;
+
+  /**
+   * Extracts the primary (first) artist from a collaborative/multi-artist credit
+   * (e.g. "David Guetta / Sia" -> "David Guetta", "Daft Punk feat. Pharrell" -> "Daft Punk"),
+   * while preserving compact band names like "AC/DC". Returns '' when no split applies.
+   */
+  function extractPrimaryArtist(rawArtist) {
+    var raw = trimStr(rawArtist);
+    if (!raw) {
+      return '';
+    }
+    var match = COLLAB_ARTIST_SPLIT_RE.exec(raw);
+    if (match) {
+      var head = trimStr(raw.slice(0, match.index));
+      if (head && head !== raw) {
+        return head;
+      }
+    }
+    // Unspaced slash only when at least one side contains whitespace (preserves "AC/DC")
+    var slashIdx = raw.indexOf('/');
+    if (slashIdx > 0 && slashIdx < raw.length - 1) {
+      var left = trimStr(raw.slice(0, slashIdx));
+      var right = trimStr(raw.slice(slashIdx + 1));
+      if (left && right && (/\s/.test(left) || /\s/.test(right))) {
+        return left;
+      }
+    }
+    return '';
+  }
+
+  var ARTIST_AKA_RE = /(?:known\s+(?:professionally\s+)?as|stage\s+name|mononymously\s+as|formerly\s+known\s+as|\bborn\b)/i;
+
+  /**
+   * Checks that a Wikipedia artist summary actually describes the queried artist
+   * (preventing full-text search hits like "Robert Eibach" from matching "David Guetta / Sia").
+   */
+  function doesWikipediaSummaryMatchArtist(wikiObj, queriedArtist) {
+    if (!wikiObj || !trimStr(wikiObj.title)) {
+      return false;
+    }
+    var q = trimStr(queriedArtist);
+    if (!q) {
+      return true;
+    }
+    var baseWikiTitle = trimStr(wikiObj.title).replace(/\s*\([^)]*\)\s*$/, '');
+    if (isSameOrCurrentArtist(baseWikiTitle, q)) {
+      return true;
+    }
+    var normWikiBase = normalizeArtistComparisonKey(baseWikiTitle);
+    var normQuery = normalizeArtistComparisonKey(q);
+    var queryKeys = extractArtistComparisonKeys(q);
+    if (normWikiBase) {
+      for (var i = 0; i < queryKeys.length; i += 1) {
+        var qk = queryKeys[i];
+        if (qk && qk.length >= 3 && containsWholePhrase(normWikiBase, qk)) {
+          return true;
+        }
+      }
+      if (normWikiBase.length >= 3 && normQuery && containsWholePhrase(normQuery, normWikiBase)) {
+        return true;
+      }
+    }
+    var firstSentence = trimStr(wikiObj.extract).split(/[.!?](?:\s|$)/)[0] || '';
+    if (firstSentence && ARTIST_AKA_RE.test(firstSentence)) {
+      var normFirst = normalizeArtistComparisonKey(firstSentence);
+      for (var j = 0; j < queryKeys.length; j += 1) {
+        var akaKey = queryKeys[j];
+        if (akaKey && akaKey.length >= 3 && containsWholePhrase(normFirst, akaKey)) {
+          return true;
+        }
+      }
+    }
+    return false;
+  }
+
   function sanitizeStoryTextLanguage(text, expectHebrew) {
     var str = trimStr(text);
     if (!str) {
@@ -1676,6 +1752,8 @@
     isDiscographyWikipediaTitle: isDiscographyWikipediaTitle,
     buildArtistWikiCandidates: buildArtistWikiCandidates,
     isValidArtistWikipediaSummary: isValidArtistWikipediaSummary,
+    extractPrimaryArtist: extractPrimaryArtist,
+    doesWikipediaSummaryMatchArtist: doesWikipediaSummaryMatchArtist,
     sanitizeStoryTextLanguage: sanitizeStoryTextLanguage,
     isAiRefusalOrErrorText: isAiRefusalOrErrorText,
     isMusicRelatedWikipediaSummary: isMusicRelatedWikipediaSummary,

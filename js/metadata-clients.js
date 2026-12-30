@@ -53,6 +53,7 @@
   var normalizeTrackComparisonTitle = U.normalizeTrackComparisonTitle;
   var isDiscographyWikipediaTitle = U.isDiscographyWikipediaTitle;
   var isValidArtistWikipediaSummary = U.isValidArtistWikipediaSummary;
+  var doesWikipediaSummaryMatchArtist = U.doesWikipediaSummaryMatchArtist;
   var isValidTrackWikipediaSummary = U.isValidTrackWikipediaSummary;
   var isValidAlbumWikipediaSummary = U.isValidAlbumWikipediaSummary;
   var buildAvailableViews = U.buildAvailableViews;
@@ -991,7 +992,10 @@
       lang: isHeb ? 'he' : 'en',
       signal: signal,
       excludeTitles: excludeTitles,
-      validatorFn: isValidArtistWikipediaSummary,
+      validatorFn: function (summaryObj) {
+        return isValidArtistWikipediaSummary(summaryObj) &&
+          doesWikipediaSummaryMatchArtist(summaryObj, artistName);
+      },
       scoreTitleFn: function (hitTitle) {
         var score = 0;
         var normHit = normalizeTrackComparisonTitle(hitTitle);

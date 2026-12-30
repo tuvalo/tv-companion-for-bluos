@@ -54,6 +54,7 @@
   var buildMediaWikiCandidates = U.buildMediaWikiCandidates;
   var buildArtistWikiCandidates = U.buildArtistWikiCandidates;
   var isValidArtistWikipediaSummary = U.isValidArtistWikipediaSummary;
+  var extractPrimaryArtist = U.extractPrimaryArtist;
   var isValidAlbumWikipediaSummary = U.isValidAlbumWikipediaSummary;
   var isAiRefusalOrErrorText = U.isAiRefusalOrErrorText;
   var scoreLrclibCandidate = U.scoreLrclibCandidate;
@@ -1634,102 +1635,135 @@
             return cached;
           }
 
-          var tadbPromise;
-          if (apis.theAudioDbApiKey) {
-            var tadbUrl = 'https://www.theaudiodb.com/api/v1/json/' +
-              encodeURIComponent(apis.theAudioDbApiKey) +
-              '/search.php?s=' +
-              encodeURIComponent(norm.artist);
-            tadbPromise = self._fetchJson(tadbUrl, { signal: signal });
-          } else {
-            tadbPromise = Promise.resolve({ ok: false, status: 0, data: null, networkError: false });
-          }
+          var MIN_RICH_TADB_BLURB_CHARS = 120;
 
-          return tadbPromise.then(function (res) {
-            var tadbArtist = null;
-            if (res.ok && res.data && Array.isArray(res.data.artists) && res.data.artists.length > 0) {
-              var a = res.data.artists[0];
-              var fanartUrls = uniqueStrings([
-                a.strArtistFanart,
-                a.strArtistFanart2,
-                a.strArtistFanart3,
-                a.strArtistFanart4,
-                a.strArtistWideThumb
-              ]);
-              tadbArtist = {
-                name: trimStr(a.strArtist) || norm.artist,
-                bio: normalizeMultiline(a.strBiography || a.strBiographyEN),
-                fanartUrl: fanartUrls[0] || '',
-                fanartUrls: fanartUrls,
-                logoUrl: trimStr(a.strArtistLogo),
-                thumbUrl: trimStr(a.strArtistThumb),
-                country: trimStr(a.strCountry),
-                formedYear: a.intFormedYear ? String(a.intFormedYear).trim() : '',
-                genre: trimStr(a.strGenre),
-                style: trimStr(a.strStyle),
-                source: 'theaudiodb',
-                sourceLabel: 'TheAudioDB'
-              };
+          function lookupArtistByName(targetArtist) {
+            var tadbPromise;
+            if (apis.theAudioDbApiKey) {
+              var tadbUrl = 'https://www.theaudiodb.com/api/v1/json/' +
+                encodeURIComponent(apis.theAudioDbApiKey) +
+                '/search.php?s=' +
+                encodeURIComponent(targetArtist);
+              tadbPromise = self._fetchJson(tadbUrl, { signal: signal });
+            } else {
+              tadbPromise = Promise.resolve({ ok: false, status: 0, data: null, networkError: false });
             }
 
-            var MIN_RICH_TADB_BLURB_CHARS = 120;
-            if (tadbArtist && tadbArtist.bio && tadbArtist.bio.length >= MIN_RICH_TADB_BLURB_CHARS) {
-              self._logDecision('metadata.artist', 'selected_theaudiodb', {
-                bioLen: tadbArtist.bio.length,
-                fanartCount: Array.isArray(tadbArtist.fanartUrls) ? tadbArtist.fanartUrls.length : 0,
-                hasLogo: Boolean(tadbArtist.logoUrl)
-              });
-              return self._cacheSet(cacheKey, tadbArtist, ttls.standardTtlDays).then(function () {
-                return tadbArtist;
-              });
-            }
+            return tadbPromise.then(function (res) {
+              var tadbArtist = null;
+              if (res.ok && res.data && Array.isArray(res.data.artists) && res.data.artists.length > 0) {
+                var a = res.data.artists[0];
+                var fanartUrls = uniqueStrings([
+                  a.strArtistFanart,
+                  a.strArtistFanart2,
+                  a.strArtistFanart3,
+                  a.strArtistFanart4,
+                  a.strArtistWideThumb
+                ]);
+                tadbArtist = {
+                  name: trimStr(a.strArtist) || targetArtist,
+                  bio: normalizeMultiline(a.strBiography || a.strBiographyEN),
+                  fanartUrl: fanartUrls[0] || '',
+                  fanartUrls: fanartUrls,
+                  logoUrl: trimStr(a.strArtistLogo),
+                  thumbUrl: trimStr(a.strArtistThumb),
+                  country: trimStr(a.strCountry),
+                  formedYear: a.intFormedYear ? String(a.intFormedYear).trim() : '',
+                  genre: trimStr(a.strGenre),
+                  style: trimStr(a.strStyle),
+                  source: 'theaudiodb',
+                  sourceLabel: 'TheAudioDB'
+                };
+              }
 
-            var artistCandidates = buildArtistWikiCandidates(norm.artist, containsHebrewScript(norm.title));
-            return self._fetchWikipediaSummary(artistCandidates, signal, 'en', isValidArtistWikipediaSummary).then(function (directWiki) {
-              return directWiki || self._searchArtistWikipediaSummary(norm.artist, signal);
-            }).then(function (wiki) {
-              var profile = null;
-              if (wiki && wiki.extract) {
-                var hasShortTadbBio = Boolean(tadbArtist && tadbArtist.bio);
-                var wikiIsRicher = !hasShortTadbBio || wiki.extract.length > tadbArtist.bio.length;
-                if (wikiIsRicher) {
-                  profile = {
-                    name: (tadbArtist && tadbArtist.name) || norm.artist,
-                    bio: wiki.extract,
-                    fanartUrl: (tadbArtist && tadbArtist.fanartUrl) || '',
-                    fanartUrls: (tadbArtist && Array.isArray(tadbArtist.fanartUrls)) ? tadbArtist.fanartUrls.slice() : [],
-                    logoUrl: (tadbArtist && tadbArtist.logoUrl) || '',
-                    thumbUrl: (tadbArtist && tadbArtist.thumbUrl) || wiki.thumbUrl || '',
-                    country: (tadbArtist && tadbArtist.country) || '',
-                    formedYear: (tadbArtist && tadbArtist.formedYear) || '',
-                    genre: (tadbArtist && tadbArtist.genre) || '',
-                    style: (tadbArtist && tadbArtist.style) || '',
-                    wikiUrl: wiki.wikiUrl || '',
-                    source: hasShortTadbBio ? 'theaudiodb+wikipedia' : 'wikipedia',
-                    sourceLabel: hasShortTadbBio ? 'TheAudioDB \u2022 Enriched by Wikipedia' : 'Wikipedia'
-                  };
-                } else {
+              if (tadbArtist && tadbArtist.bio && tadbArtist.bio.length >= MIN_RICH_TADB_BLURB_CHARS) {
+                return {
+                  profile: tadbArtist,
+                  tadbArtist: tadbArtist,
+                  wiki: null
+                };
+              }
+
+              var artistCandidates = buildArtistWikiCandidates(targetArtist, containsHebrewScript(norm.title));
+              return self._fetchWikipediaSummary(artistCandidates, signal, 'en', isValidArtistWikipediaSummary).then(function (directWiki) {
+                return directWiki || self._searchArtistWikipediaSummary(targetArtist, signal);
+              }).then(function (wiki) {
+                var profile = null;
+                if (wiki && wiki.extract) {
+                  var hasShortTadbBio = Boolean(tadbArtist && tadbArtist.bio);
+                  var wikiIsRicher = !hasShortTadbBio || wiki.extract.length > tadbArtist.bio.length;
+                  if (wikiIsRicher) {
+                    profile = {
+                      name: (tadbArtist && tadbArtist.name) || targetArtist,
+                      bio: wiki.extract,
+                      fanartUrl: (tadbArtist && tadbArtist.fanartUrl) || '',
+                      fanartUrls: (tadbArtist && Array.isArray(tadbArtist.fanartUrls)) ? tadbArtist.fanartUrls.slice() : [],
+                      logoUrl: (tadbArtist && tadbArtist.logoUrl) || '',
+                      thumbUrl: (tadbArtist && tadbArtist.thumbUrl) || wiki.thumbUrl || '',
+                      country: (tadbArtist && tadbArtist.country) || '',
+                      formedYear: (tadbArtist && tadbArtist.formedYear) || '',
+                      genre: (tadbArtist && tadbArtist.genre) || '',
+                      style: (tadbArtist && tadbArtist.style) || '',
+                      wikiUrl: wiki.wikiUrl || '',
+                      source: hasShortTadbBio ? 'theaudiodb+wikipedia' : 'wikipedia',
+                      sourceLabel: hasShortTadbBio ? 'TheAudioDB \u2022 Enriched by Wikipedia' : 'Wikipedia'
+                    };
+                  } else {
+                    profile = tadbArtist;
+                  }
+                } else if (tadbArtist && (tadbArtist.bio || tadbArtist.fanartUrl || tadbArtist.thumbUrl)) {
                   profile = tadbArtist;
                 }
-              } else if (tadbArtist && (tadbArtist.bio || tadbArtist.fanartUrl || tadbArtist.thumbUrl)) {
-                profile = tadbArtist;
-              }
-
-              self._logDecision('metadata.artist', profile ? ('selected_' + profile.source) : 'not_found', {
-                hadTadbImageOnly: Boolean(tadbArtist && !tadbArtist.bio),
-                hadShortTadbBio: Boolean(tadbArtist && tadbArtist.bio && tadbArtist.bio.length < MIN_RICH_TADB_BLURB_CHARS),
-                fanartCount: profile && Array.isArray(profile.fanartUrls) ? profile.fanartUrls.length : 0,
-                wikiTitle: wiki ? wiki.title : '',
-                bioLen: profile && profile.bio ? profile.bio.length : 0
+                return {
+                  profile: profile,
+                  tadbArtist: tadbArtist,
+                  wiki: wiki || null
+                };
               });
+            });
+          }
 
-              if (!profile) {
-                return null;
-              }
-
-              return self._cacheSet(cacheKey, profile, ttls.standardTtlDays).then(function () {
-                return profile;
+          return lookupArtistByName(norm.artist).then(function (primaryOutcome) {
+            if (primaryOutcome && primaryOutcome.profile) {
+              return Object.assign({}, primaryOutcome, {
+                usedPrimaryArtistFallback: false,
+                primaryArtist: ''
               });
+            }
+            var primaryArtist = extractPrimaryArtist(norm.artist);
+            if (!primaryArtist || isPlaceholderArtist(primaryArtist)) {
+              return Object.assign({}, primaryOutcome, {
+                usedPrimaryArtistFallback: false,
+                primaryArtist: ''
+              });
+            }
+            return lookupArtistByName(primaryArtist).then(function (fallbackOutcome) {
+              return Object.assign({}, fallbackOutcome, {
+                usedPrimaryArtistFallback: true,
+                primaryArtist: primaryArtist
+              });
+            });
+          }).then(function (outcome) {
+            var profile = outcome && outcome.profile ? outcome.profile : null;
+            var tadbArtist = outcome && outcome.tadbArtist ? outcome.tadbArtist : null;
+            var wiki = outcome && outcome.wiki ? outcome.wiki : null;
+
+            self._logDecision('metadata.artist', profile ? ('selected_' + profile.source) : 'not_found', {
+              hadTadbImageOnly: Boolean(tadbArtist && !tadbArtist.bio),
+              hadShortTadbBio: Boolean(tadbArtist && tadbArtist.bio && tadbArtist.bio.length < MIN_RICH_TADB_BLURB_CHARS),
+              fanartCount: profile && Array.isArray(profile.fanartUrls) ? profile.fanartUrls.length : 0,
+              wikiTitle: wiki ? wiki.title : '',
+              bioLen: profile && profile.bio ? profile.bio.length : 0,
+              usedPrimaryArtistFallback: Boolean(outcome && outcome.usedPrimaryArtistFallback),
+              primaryArtist: (outcome && outcome.primaryArtist) || ''
+            });
+
+            if (!profile) {
+              return null;
+            }
+
+            return self._cacheSet(cacheKey, profile, ttls.standardTtlDays).then(function () {
+              return profile;
             });
           });
         });

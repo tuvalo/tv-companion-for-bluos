@@ -4567,7 +4567,7 @@ test('MusicBrainz 503 backoff retry (2 retries) & credits-discovered release-gro
 });
 
 test('TheAudioDB v1 live fields (strBiography, strDescription, strReview): extraction, cache v4, and 10-foot UI formatting', async () => {
-  assert.equal(CACHE_VERSIONS.artist, 4);
+  assert.ok(CACHE_VERSIONS.artist >= 5);
   assert.ok(CACHE_VERSIONS.album >= 5);
   assert.equal(isObsoleteCacheKey(buildTrackCacheKey('artist:v3', 'Avishai Cohen', '', '')), true);
   assert.equal(isObsoleteCacheKey(buildTrackCacheKey('album:v3', 'George Harrison', 'Cloud Nine', '')), true);
