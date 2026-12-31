@@ -9684,6 +9684,177 @@ test('Credits: Wikipedia cover-song pages match target artist section and do not
   assert.equal(credits.production.some((p) => p.name === 'Bob Johnston'), false);
 });
 
+test('Credits: Wikipedia infobox artist matcher blocks substring/single-token false positives (Ya Ya / Johnny Hallyday, Elton John) while keeping collab segments', async () => {
+  const yaYaMultiInfobox = [
+    '{{Infobox song',
+    '| name = Ya Ya',
+    '| artist = [[Lee Dorsey]]',
+    '| songwriter = [[Lee Dorsey]], [[C. L. Blast]], [[Bobby Robinson]]',
+    '}}',
+    '==Cover versions==',
+    '{{Infobox album',
+    '| name = Ya Ya',
+    '| artist = [[Tony Sheridan]] & The Beat Brothers',
+    '| producer = [[Bert Kaempfert]]',
+    '}}',
+    '===Johnny Hallyday (French version)===',
+    '{{Infobox song',
+    '| name = Ya ya twist',
+    '| artist = [[Johnny Hallyday]]',
+    "| songwriter = '''French adaptation''': Lucien Morisse, [[Georges Aber]]",
+    '}}'
+  ].join('\n');
+
+  // 1. John Lennon must NOT match Johnny Hallyday's infobox via substring "john"
+  const yaYaParsed = parseWikipediaCredits(yaYaMultiInfobox, {
+    trackTitle: 'Ya Ya',
+    artistName: 'John Lennon'
+  });
+  assert.equal(yaYaParsed.collector.totalCount(), 0);
+
+  // 2. John Lennon must NOT match Elton John via single-token "john" even on word boundary
+  const eltonInfobox = [
+    '{{Infobox song',
+    '| name = Rocket Man',
+    '| artist = [[Elton John]]',
+    '| writer = [[Elton John]], [[Bernie Taupin]]',
+    '}}'
+  ].join('\n');
+  const eltonParsed = parseWikipediaCredits(eltonInfobox, {
+    trackTitle: 'Rocket Man',
+    artistName: 'John Lennon'
+  });
+  assert.equal(eltonParsed.collector.totalCount(), 0);
+
+  // 3. Collaborative artist string "David Guetta / Sia" still matches full collab, lead-only, and featured-only infoboxes, but rejects "David Bowie"
+  const collabDual = [
+    '{{Infobox song',
+    '| artist = [[David Guetta]] featuring [[Sia]]',
+    '| writer = [[Sia]], [[David Guetta]]',
+    '}}'
+  ].join('\n');
+  const collabLead = [
+    '{{Infobox song',
+    '| artist = [[David Guetta]]',
+    '| producer = [[David Guetta]]',
+    '}}'
+  ].join('\n');
+  const collabFeat = [
+    '{{Infobox song',
+    '| artist = [[Sia]]',
+    '| writer = [[Sia]]',
+    '}}'
+  ].join('\n');
+  const wrongDavid = [
+    '{{Infobox song',
+    '| artist = [[David Bowie]]',
+    '| writer = [[David Bowie]]',
+    '}}'
+  ].join('\n');
+  assert.ok(parseWikipediaCredits(collabDual, { artistName: 'David Guetta / Sia' }).collector.totalCount() >= 2);
+  assert.ok(parseWikipediaCredits(collabLead, { artistName: 'David Guetta / Sia' }).collector.totalCount() >= 1);
+  assert.ok(parseWikipediaCredits(collabFeat, { artistName: 'David Guetta / Sia' }).collector.totalCount() >= 1);
+  assert.equal(parseWikipediaCredits(wrongDavid, { artistName: 'David Guetta / Sia' }).collector.totalCount(), 0);
+
+  // 4. End-to-end fetchCredits for John Lennon — "Ya Ya" rejects Ya Ya (Lee Dorsey song) and falls through to Walls and Bridges
+  const wallsAndBridgesWikitext = [
+    '{{Infobox album',
+    '| name = Walls and Bridges',
+    '| artist = [[John Lennon]]',
+    '| producer = John Lennon',
+    '}}',
+    '==Personnel==',
+    '* [[John Lennon]] – vocals, piano',
+    '* [[Julian Lennon]] – drums on "Ya Ya"',
+    '* [[Elton John]] – piano on "Whatever Gets You thru the Night"'
+  ].join('\n');
+
+  const storage = createMemoryStorage();
+  Config.saveSettings({ demo: { enabled: false }, apis: { geminiApiKey: '' } }, storage);
+  const cache = new TTLIndexedDBCache({ indexedDB: null });
+  await cache.init();
+
+  const engine = new MetadataEngine({
+    cache,
+    musicBrainzMinIntervalMs: 0,
+    getSettings: () => Config.loadSettings(storage),
+    fetchFn: async (url) => {
+      const u = String(url);
+      if (u.includes('en.wikipedia.org/w/api.php') && u.includes('list=search')) {
+        if (u.includes('Ya')) {
+          return {
+            ok: true,
+            status: 200,
+            headers: new Headers({ 'content-type': 'application/json' }),
+            text: async () => JSON.stringify({
+              query: { search: [{ title: 'Ya Ya (Lee Dorsey song)' }] }
+            })
+          };
+        }
+        return {
+          ok: true,
+          status: 200,
+          headers: new Headers({ 'content-type': 'application/json' }),
+          text: async () => JSON.stringify({ query: { search: [] } })
+        };
+      }
+      if (u.includes('en.wikipedia.org/w/api.php') && u.includes('action=query') && u.includes('rvprop=content')) {
+        if (u.includes('Ya_Ya_(Lee_Dorsey_song)') || u.includes('Ya%20Ya%20(Lee%20Dorsey%20song)')) {
+          return {
+            ok: true,
+            status: 200,
+            headers: new Headers({ 'content-type': 'application/json' }),
+            text: async () => JSON.stringify({
+              query: {
+                pages: {
+                  '20853969': {
+                    pageid: 20853969,
+                    title: 'Ya Ya (Lee Dorsey song)',
+                    revisions: [{ slots: { main: { '*': yaYaMultiInfobox } } }]
+                  }
+                }
+              }
+            })
+          };
+        }
+        if (u.includes('Walls_And_Bridges') || u.includes('Walls_and_Bridges') || u.includes('Walls%20And%20Bridges')) {
+          return {
+            ok: true,
+            status: 200,
+            headers: new Headers({ 'content-type': 'application/json' }),
+            text: async () => JSON.stringify({
+              query: {
+                redirects: [{ from: 'Walls And Bridges', to: 'Walls and Bridges' }],
+                pages: {
+                  '614795': {
+                    pageid: 614795,
+                    title: 'Walls and Bridges',
+                    revisions: [{ slots: { main: { '*': wallsAndBridgesWikitext } } }]
+                  }
+                }
+              }
+            })
+          };
+        }
+      }
+      return { ok: false, status: 404, headers: new Headers({ 'content-type': 'application/json' }), text: async () => '{}' };
+    }
+  });
+
+  const credits = await engine.fetchCredits({
+    title: 'Ya Ya',
+    artist: 'John Lennon',
+    album: 'Walls And Bridges',
+    totlen: 68
+  });
+
+  assert.equal(credits.source, 'wikipedia');
+  assert.equal(credits.wikiTitle, 'Walls and Bridges');
+  assert.equal(credits.songwriting.some((s) => /Lucien Morisse|Georges Aber/i.test(s.name)), false);
+  assert.ok(credits.performers.some((p) => p.name === 'Julian Lennon'));
+  assert.ok(credits.performers.some((p) => p.name === 'John Lennon'));
+});
+
 test('BluOS Capture / HDMI eARC non-track input: blocks external APIs, suppresses Stories Debug, enters Showcase & degrades UI gracefully', async () => {
   const Metadata = require('../js/metadata.js');
   const UIManager = require('../js/ui.js').constructor;
@@ -12862,12 +13033,13 @@ test('Credits Delta Option 1 & Hybrid Filtering: filters business/marketing/dist
   const AlbumSession = require('../js/album-session.js');
   const { CACHE_VERSIONS, isObsoleteCacheKey } = require('../js/metadata-utils.js');
 
-  // 1. Cache versions bumped so stale v7 credits and v1 baselines are pruned
-  assert.ok(CACHE_VERSIONS.credits >= 8);
+  // 1. Cache versions bumped so stale credits and v1 baselines are pruned
+  assert.ok(CACHE_VERSIONS.credits >= 9);
   assert.ok(CACHE_VERSIONS.albumCreditsBaseline >= 2);
   assert.equal(isObsoleteCacheKey('credits:v7:ai:gemini-3.5-flash-lite::a::b::c'), true);
+  assert.equal(isObsoleteCacheKey('credits:v8:ai:gemini-3.5-flash-lite::a::b::c'), true);
   assert.equal(isObsoleteCacheKey('album:credits:baseline:v1::a::b::'), true);
-  assert.equal(isObsoleteCacheKey('credits:v8:ai:gemini-3.5-flash-lite::a::b::c'), false);
+  assert.equal(isObsoleteCacheKey('credits:v9:ai:gemini-3.5-flash-lite::a::b::c'), false);
   assert.equal(isObsoleteCacheKey('album:credits:baseline:v2::a::b::'), false);
 
   // 2. Hybrid filtering + Hebrew infobox shorthand & vav-conjunction cleanup

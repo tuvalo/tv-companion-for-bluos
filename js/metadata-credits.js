@@ -42,6 +42,7 @@
   var buildMediaWikiCandidates = U.buildMediaWikiCandidates;
   var normalizeTrackComparisonTitle = U.normalizeTrackComparisonTitle;
   var isDiscographyWikipediaTitle = U.isDiscographyWikipediaTitle;
+  var foldLatinDiacritics = U.foldLatinDiacritics;
 
   function resolveExtractPlaylistAlbumRun() {
     if (root.BluOSTV && root.BluOSTV._MetadataCatalog && typeof root.BluOSTV._MetadataCatalog.extractPlaylistAlbumRun === 'function') {
@@ -958,30 +959,97 @@
     return { keep: true, text: rewritten, trackScoped: trackScoped };
   }
 
+  function escapeRegexLiteral(str) {
+    return String(str || '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  }
+
+  function normalizeArtistMatchText(str) {
+    return foldLatinDiacritics(trimStr(str)).toLowerCase();
+  }
+
+  function containsWholeWordPhrase(haystack, needle) {
+    var h = normalizeArtistMatchText(haystack);
+    var n = normalizeArtistMatchText(needle);
+    if (!h || !n) {
+      return false;
+    }
+    var re = new RegExp('(?:^|[^a-z0-9\\u0590-\\u05ff])' + escapeRegexLiteral(n) + '(?=$|[^a-z0-9\\u0590-\\u05ff])', 'i');
+    return re.test(h);
+  }
+
+  function splitArtistCollabSegments(artistName) {
+    var raw = trimStr(artistName);
+    if (!raw) {
+      return [];
+    }
+    return raw
+      .split(/\s*(?:\/|;|,|\bfeat\.?\b|\bft\.?\b|\bfeaturing\b|\bwith\b|\band\b|&)\s*/i)
+      .map(function (seg) { return trimStr(seg); })
+      .filter(function (seg) { return seg.length >= 2; });
+  }
+
+  function tokenizeArtistName(name) {
+    var clean = normalizeArtistMatchText(name);
+    if (!clean) {
+      return [];
+    }
+    var all = clean.split(/[^a-z0-9\u0590-\u05FF]+/).filter(Boolean);
+    var longTokens = all.filter(function (t) { return t.length >= 3; });
+    if (longTokens.length > 0) {
+      return longTokens;
+    }
+    return all.filter(function (t) { return t.length >= 2; });
+  }
+
   function buildArtistMatcher(artistName) {
-    var cleanArtist = trimStr(artistName).toLowerCase();
-    var tokens = cleanArtist.split(/[^a-z0-9\u0590-\u05FF]+/).filter(function (t) { return t.length >= 3; });
+    var cleanArtist = normalizeArtistMatchText(artistName);
+    var tokens = tokenizeArtistName(artistName);
+    var collabSegments = splitArtistCollabSegments(artistName);
+    var segmentSpecs = collabSegments.length > 1
+      ? collabSegments.map(function (seg) {
+          return {
+            clean: normalizeArtistMatchText(seg),
+            tokens: tokenizeArtistName(seg)
+          };
+        })
+      : [];
+
+    function matchesPhraseAndAllTokens(rawStr, targetClean, targetTokens) {
+      var s = normalizeArtistMatchText(rawStr);
+      if (!s || !targetClean) return false;
+      if (containsWholeWordPhrase(s, targetClean)) return true;
+      if (targetTokens.length === 0) return false;
+      for (var i = 0; i < targetTokens.length; i += 1) {
+        if (!containsWholeWordPhrase(s, targetTokens[i])) return false;
+      }
+      return true;
+    }
+
     return {
       cleanArtist: cleanArtist,
       tokens: tokens,
       matchesLoose: function (str) {
-        var s = String(str || '').toLowerCase();
+        var s = normalizeArtistMatchText(str);
         if (!s || !cleanArtist) return false;
-        if (s.indexOf(cleanArtist) !== -1) return true;
+        if (containsWholeWordPhrase(s, cleanArtist)) return true;
         for (var i = 0; i < tokens.length; i += 1) {
-          if (s.indexOf(tokens[i]) !== -1) return true;
+          if (containsWholeWordPhrase(s, tokens[i])) return true;
         }
         return false;
       },
       matchesStrict: function (str) {
-        var s = String(str || '').toLowerCase();
-        if (!s || !cleanArtist) return false;
-        if (s.indexOf(cleanArtist) !== -1) return true;
-        if (tokens.length === 0) return false;
-        for (var i = 0; i < tokens.length; i += 1) {
-          if (s.indexOf(tokens[i]) === -1) return false;
+        return matchesPhraseAndAllTokens(str, cleanArtist, tokens);
+      },
+      matchesInfoboxArtist: function (str) {
+        if (matchesPhraseAndAllTokens(str, cleanArtist, tokens)) {
+          return true;
         }
-        return true;
+        for (var i = 0; i < segmentSpecs.length; i += 1) {
+          if (matchesPhraseAndAllTokens(str, segmentSpecs[i].clean, segmentSpecs[i].tokens)) {
+            return true;
+          }
+        }
+        return false;
       }
     };
   }
@@ -1032,7 +1100,7 @@
     }
     var matcher = buildArtistMatcher(artistName);
     var artistFields = extractWikitextArtistFields(text);
-    if (artistFields.length === 0 || matcher.matchesLoose(artistFields[0].value)) {
+    if (artistFields.length === 0 || matcher.matchesInfoboxArtist(artistFields[0].value)) {
       return text;
     }
     var sectionSlice = findArtistMatchingSection(text, matcher);
@@ -1040,7 +1108,7 @@
       return sectionSlice;
     }
     for (var i = 1; i < artistFields.length; i += 1) {
-      if (matcher.matchesLoose(artistFields[i].value)) {
+      if (matcher.matchesInfoboxArtist(artistFields[i].value)) {
         var before = text.slice(0, artistFields[i].index);
         var boxStart = before.lastIndexOf('{{');
         var startIdx = boxStart !== -1 ? boxStart : artistFields[i].index;
@@ -1275,7 +1343,7 @@
     var artistFields = extractWikitextArtistFields(wikiPage.wikitext);
     if (artistFields.length > 0) {
       for (var afi = 0; afi < artistFields.length; afi += 1) {
-        if (matcher.matchesLoose(artistFields[afi].value)) {
+        if (matcher.matchesInfoboxArtist(artistFields[afi].value)) {
           return true;
         }
       }
@@ -1283,7 +1351,7 @@
     }
 
     var hay = wikiPage.title + ' ' + wikiPage.wikitext.slice(0, 4000);
-    if (matcher.matchesLoose(hay)) {
+    if (matcher.matchesInfoboxArtist(hay)) {
       return true;
     }
     return /\{\{\s*(?:infobox\s+(?:song|single|album)|סינגל|אלבום|שיר)/i.test(wikiPage.wikitext);

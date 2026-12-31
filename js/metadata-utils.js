@@ -198,7 +198,7 @@
     anecdotesAi: 9,
     anecdotesAlbum: 3,
     anecdotesWiki: 4,
-    credits: 8,
+    credits: 9,
     gallery: 2,
     tracklist: 4,
     albumCreditsBaseline: 2,
