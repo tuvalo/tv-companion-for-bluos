@@ -1390,6 +1390,14 @@
     if (!node || typeof node !== 'object') {
       return '';
     }
+    if (node.type === 'track') {
+      return [
+        'track',
+        String(node.artist || '').trim().toLowerCase(),
+        String(node.trackTitle || node.title || '').trim().toLowerCase(),
+        String(node.album || '').trim().toLowerCase()
+      ].join('::');
+    }
     if (node.type === 'album') {
       return [
         'album',
@@ -1449,7 +1457,17 @@
     };
 
     var promise;
-    if (current.type === 'album' && typeof this.metadataEngine.fetchExploreAlbum === 'function') {
+    if (current.type === 'track' && typeof this.metadataEngine.fetchExploreTrack === 'function') {
+      promise = this.metadataEngine.fetchExploreTrack({
+        trackTitle: current.trackTitle || current.title || current.label || '',
+        artist: current.artist || '',
+        album: current.album || '',
+        releaseGroupId: current.releaseGroupId || '',
+        knownSummary: current.knownSummary || '',
+        knownImageUrl: current.knownImageUrl || '',
+        contextTrack: contextTrack
+      }, fetchOpts);
+    } else if ((current.type === 'album' || current.type === 'track') && typeof this.metadataEngine.fetchExploreAlbum === 'function') {
       promise = this.metadataEngine.fetchExploreAlbum({
         artist: current.artist || '',
         album: current.album || '',
@@ -1502,10 +1520,14 @@
     if (!node || typeof node !== 'object') {
       return Promise.resolve(null);
     }
-    var type = node.type === 'album' ? 'album' : 'person';
+    var type = node.type === 'album'
+      ? 'album'
+      : (node.type === 'track' ? 'track' : 'person');
     var label = String(
       node.label ||
-      (type === 'album' ? (node.album || node.trackTitle || node.artist) : node.name) ||
+      (type === 'track'
+        ? (node.trackTitle || node.title || node.artist)
+        : (type === 'album' ? (node.album || node.trackTitle || node.artist) : node.name)) ||
       ''
     ).trim();
     if (!label) {

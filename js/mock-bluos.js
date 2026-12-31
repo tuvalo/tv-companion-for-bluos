@@ -1122,6 +1122,89 @@
       }
     };
 
+    if (kind === 'track') {
+      var trTitle = String(p.trackTitle || p.title || '').trim() || 'Demo Track';
+      var trArtist = String(p.artist || '').trim() || 'Kestrel & Loom';
+      var trAlbumName = String(p.album || '').trim();
+      var trLower = trTitle.toLowerCase();
+      var baseAlbum = null;
+
+      if (trAlbumName && MOCK_ALBUMS[trAlbumName.toLowerCase()]) {
+        baseAlbum = MOCK_ALBUMS[trAlbumName.toLowerCase()];
+      } else if (trLower === 'sodium rain') {
+        baseAlbum = Object.assign({}, MOCK_ALBUMS['signal drift'], {
+          title: 'Northern Telemetry',
+          artist: 'Kestrel & Loom',
+          year: '2021',
+          coverUrl: resolveDemoArtworkUrl({ title: 'Sodium Rain', artist: 'Kestrel & Loom', album: 'Northern Telemetry', coverAsset: './demo-assets/cover-northern-telemetry.jpg' }),
+          tracks: [
+            { number: '01', title: 'Glass Harbor', durationSecs: 268 },
+            { number: '02', title: 'Sodium Rain', durationSecs: 245 },
+            { number: '03', title: 'Harbor Lights', durationSecs: 291 }
+          ]
+        });
+      } else if (trLower === 'beacon nine') {
+        baseAlbum = Object.assign({}, MOCK_ALBUMS['afterglow transit'], {
+          coverUrl: resolveDemoArtworkUrl({ title: 'Beacon Nine', artist: 'Kestrel & Loom', album: 'Afterglow Transit', coverAsset: './demo-assets/cover-afterglow-transit.jpg' }),
+          tracks: [
+            { number: '01', title: 'Northbound', durationSecs: 237 },
+            { number: '02', title: 'Beacon Nine', durationSecs: 274 },
+            { number: '04', title: 'Paper Lanterns', durationSecs: 318 }
+          ]
+        });
+      } else if (trAlbumName) {
+        baseAlbum = {
+          title: trAlbumName,
+          artist: trArtist,
+          year: '2021',
+          label: 'Demo Catalog',
+          genre: 'Electronic / Alternative',
+          coverUrl: createArtworkDataUrl({ title: trTitle, artist: trArtist, album: trAlbumName }),
+          synopsis: 'Demo Mode liner-notes preview for "' + trAlbumName + '" by ' + trArtist + '.',
+          tracks: [{ number: '01', title: trTitle, durationSecs: 245 }],
+          personnel: [{ name: trArtist, roles: ['Primary Artist'] }, { name: 'Maren Lind', roles: ['Producer'] }]
+        };
+      }
+
+      var matchedDur = null;
+      if (baseAlbum && Array.isArray(baseAlbum.tracks)) {
+        for (var ti = 0; ti < baseAlbum.tracks.length; ti += 1) {
+          if (String(baseAlbum.tracks[ti].title || '').toLowerCase() === trLower) {
+            matchedDur = baseAlbum.tracks[ti].durationSecs;
+            break;
+          }
+        }
+      }
+
+      return {
+        kind: 'track',
+        title: trTitle,
+        artist: trArtist,
+        year: (baseAlbum && baseAlbum.year) || '2021',
+        durationSecs: matchedDur || 245,
+        coverUrl: String(p.knownImageUrl || (baseAlbum && baseAlbum.coverUrl) || createArtworkDataUrl({ title: trTitle, artist: trArtist, album: trAlbumName || trTitle })),
+        connectionSummary: String(p.knownSummary || (p.contextTrack && p.contextTrack.title ? ('Recommended from "' + p.contextTrack.title + '".') : '')),
+        trackAbout: '"' + trTitle + '" is a Demo Mode track highlight pairing warm analog textures with close-mic vocal phrasing.',
+        songwriters: [trArtist],
+        credits: (baseAlbum && Array.isArray(baseAlbum.personnel)) ? baseAlbum.personnel.slice() : [{ name: trArtist, roles: ['Primary Artist'] }],
+        creditsScope: 'track',
+        parentAlbum: baseAlbum ? {
+          title: baseAlbum.title,
+          artist: baseAlbum.artist,
+          year: baseAlbum.year || '',
+          label: baseAlbum.label || '',
+          genre: baseAlbum.genre || '',
+          coverUrl: baseAlbum.coverUrl || '',
+          synopsis: baseAlbum.synopsis || '',
+          tracks: Array.isArray(baseAlbum.tracks) ? baseAlbum.tracks.slice() : [],
+          releaseGroupId: ''
+        } : null,
+        loadingDetails: false,
+        source: 'demo',
+        sourceLabel: 'Demo Mode'
+      };
+    }
+
     if (kind === 'album') {
       var albName = String(p.album || '').trim();
       var albKey = albName.toLowerCase();

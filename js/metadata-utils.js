@@ -210,7 +210,8 @@
     related: 5,
     relatedListenBrainzRaw: 1,
     explorePerson: 4,
-    exploreAlbum: 1
+    exploreAlbum: 1,
+    exploreTrack: 1
   };
 
   // Ordered most-specific first so 'related:listenbrainz:raw' matches before 'related'
@@ -235,7 +236,8 @@
     { key: 'relatedListenBrainzRaw', base: 'related:listenbrainz:raw' },
     { key: 'related', base: 'related' },
     { key: 'explorePerson', base: 'explore:person' },
-    { key: 'exploreAlbum', base: 'explore:album' }
+    { key: 'exploreAlbum', base: 'explore:album' },
+    { key: 'exploreTrack', base: 'explore:track' }
   ];
 
   var CACHE_BASE_BY_KEY = (function () {

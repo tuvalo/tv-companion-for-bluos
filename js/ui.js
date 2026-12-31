@@ -3793,10 +3793,12 @@
             tCard.addEventListener('click', function () {
               if (typeof self._handlers.onExploreNode === 'function') {
                 self._handlers.onExploreNode({
-                  type: 'album',
-                  album: t.album || '',
+                  type: 'track',
                   trackTitle: trTitle,
                   artist: t.artist || '',
+                  album: t.album || '',
+                  knownSummary: (showBlurbs && t.reason) ? t.reason : '',
+                  knownImageUrl: t.imageUrl || '',
                   label: trTitle || t.artist
                 });
               }

@@ -470,8 +470,9 @@ test('UI & AppController: clickable Credits/Related cards, max depth 3, BACK key
     const relBtns = findAll(viewRelated, (n) => n.tagName === 'BUTTON' && n.classList.contains('related-card'));
     assert.equal(relBtns.length, 3);
     relBtns[2].dispatchEvent({ type: 'click' });
-    assert.equal(exploredPayloads[1].type, 'album');
+    assert.equal(exploredPayloads[1].type, 'track');
     assert.equal(exploredPayloads[1].trackTitle, 'Roads');
+    assert.equal(exploredPayloads[1].knownSummary, 'Warm Rhodes');
 
     // AppController integration with MockBluOS explore nodes
     const app = new AppController();
@@ -481,6 +482,7 @@ test('UI & AppController: clickable Credits/Related cards, max depth 3, BACK key
     app.metadataEngine = {
       fetchAll: async () => ({ views: [], shouldFallbackToShowcase: false }),
       fetchExplorePerson: async (p) => MockBluOS.getMockExploreNode('person', p),
+      fetchExploreTrack: async (p) => MockBluOS.getMockExploreNode('track', p),
       fetchExploreAlbum: async (p) => MockBluOS.getMockExploreNode('album', p)
     };
 
@@ -922,4 +924,393 @@ test('Track B regression: bold lead bio (birth year) is never parsed as an album
     contextTrack: { title: "You've Got a Friend", artist: 'James Taylor', album: 'Mud Slide Slim and the Blue Horizon' }
   });
   assert.deepEqual(withGem.albums.map((a) => a.title), ['Sweet Baby James', 'Simple Dreams']);
+});
+
+test('MetadataEngine.fetchExploreTrack: classic track with Wikipedia summary, parent album, credits, duration, 30d cache, AbortSignal, and zero Gemini calls', async () => {
+  const storage = createMemoryStorage();
+  Config.saveSettings({
+    demo: { enabled: false },
+    apis: { theAudioDbApiKey: '', geminiApiKey: '' }
+  }, storage);
+  const cache = new TTLIndexedDBCache({ indexedDB: null });
+  await cache.init();
+
+  const calls = [];
+  const engine = new MetadataEngine({
+    cache,
+    getSettings: () => Config.loadSettings(storage),
+    musicBrainzMinIntervalMs: 0,
+    fetchFn: async (url) => {
+      calls.push(url);
+      if (url.includes('page/summary/Letting_Go_(Wings_song)') || url.includes('page/summary/Letting_Go')) {
+        return makeJsonRes({
+          title: 'Letting Go (Wings song)',
+          description: '1975 single by Wings',
+          extract: '"Letting Go" is a song written by Paul and Linda McCartney and released as the second single from Venus and Mars in 1975.',
+          thumbnail: { source: 'https://upload.wikimedia.org/letting-go.jpg' }
+        });
+      }
+      if (url.includes('page/summary/Venus_and_Mars')) {
+        return makeJsonRes({
+          title: 'Venus and Mars (Wings album)',
+          description: '1975 studio album by Wings',
+          extract: 'Venus and Mars is the fourth studio album by the British-American rock band Wings, released in May 1975.'
+        });
+      }
+      if (url.includes('/ws/2/recording/?query=')) {
+        return makeJsonRes({
+          recordings: [{
+            id: 'rec-lg',
+            releases: [{
+              id: 'rel-vm',
+              title: 'Venus and Mars',
+              'release-group': { id: 'rg-vm', 'primary-type': 'Album', 'secondary-types': [] }
+            }]
+          }]
+        });
+      }
+      if (url.includes('/ws/2/release?release-group=rg-vm')) {
+        return makeJsonRes({
+          releases: [{
+            id: 'rel-vm',
+            status: 'Official',
+            date: '1975-05-27',
+            media: [{
+              position: 1,
+              format: 'CD',
+              tracks: [
+                { position: 1, title: 'Venus and Mars', length: 80000 },
+                { position: 6, title: 'Letting Go', length: 273000 }
+              ]
+            }]
+          }]
+        });
+      }
+      if (url.includes('/ws/2/recording/')) {
+        return makeJsonRes({
+          id: 'rec-lg',
+          title: 'Letting Go',
+          relations: [
+            { type: 'instrument', attributes: ['bass guitar'], artist: { id: 'a-pm', name: 'Paul McCartney' } },
+            { type: 'vocal', attributes: ['lead vocals'], artist: { id: 'a-pm', name: 'Paul McCartney' } }
+          ]
+        });
+      }
+      return makeJsonRes({}, 404);
+    }
+  });
+
+  const partials = [];
+  const res = await engine.fetchExploreTrack({
+    trackTitle: 'Letting Go',
+    artist: 'Paul McCartney & Wings',
+    knownSummary: 'Shares the punchy 1970s horn-driven groove.',
+    knownImageUrl: 'https://coverartarchive.org/release/vm/front-250.jpg',
+    contextTrack: { title: 'What You Got', artist: 'John Lennon', album: 'Walls And Bridges' }
+  }, {
+    onPartial: (p) => partials.push(p)
+  });
+
+  assert.equal(partials.length, 1);
+  assert.equal(partials[0].kind, 'track');
+  assert.equal(partials[0].loadingDetails, true);
+  assert.equal(partials[0].parentAlbum.title, 'Venus and Mars');
+
+  assert.equal(res.kind, 'track');
+  assert.equal(res.title, 'Letting Go');
+  assert.equal(res.durationSecs, 273);
+  assert.equal(res.year, '1975');
+  assert.equal(res.connectionSummary, 'Shares the punchy 1970s horn-driven groove.');
+  assert.match(res.trackAbout, /Letting Go/);
+  assert.equal(res.parentAlbum.title, 'Venus and Mars');
+  assert.equal(res.parentAlbum.tracks.length, 2);
+  assert.equal(calls.some((u) => u.includes('generativelanguage.googleapis.com')), false);
+
+  // Cache hit avoids additional network calls
+  const countAfterCold = calls.length;
+  const cachedRes = await engine.fetchExploreTrack({
+    trackTitle: 'Letting Go',
+    artist: 'Paul McCartney & Wings',
+    knownSummary: 'Updated blurb override'
+  });
+  assert.equal(calls.length, countAfterCold);
+  assert.equal(cachedRes.title, 'Letting Go');
+  assert.equal(cachedRes.connectionSummary, 'Updated blurb override');
+
+  // AbortSignal cancellation check
+  const ac = new AbortController();
+  ac.abort();
+  const aborted = await engine.fetchExploreTrack({ trackTitle: 'Band on the Run', artist: 'Wings' }, { signal: ac.signal });
+  assert.equal(aborted, null);
+});
+
+test('MetadataEngine.fetchExploreTrack: Bless You / 50 Ways edge case keeps track hero, songwriters, and isolated parent album with zero Gemini calls', async () => {
+  const storage = createMemoryStorage();
+  Config.saveSettings({
+    demo: { enabled: false },
+    apis: { theAudioDbApiKey: '', geminiApiKey: '' }
+  }, storage);
+  const cache = new TTLIndexedDBCache({ indexedDB: null });
+  await cache.init();
+
+  const calls = [];
+  const engine = new MetadataEngine({
+    cache,
+    getSettings: () => Config.loadSettings(storage),
+    musicBrainzMinIntervalMs: 0,
+    fetchFn: async (url) => {
+      calls.push(url);
+      if (url.includes('page/summary/50_Ways_to_Leave_Your_Lover')) {
+        return makeJsonRes({
+          title: '50 Ways to Leave Your Lover',
+          description: '2010 studio album by Bo Stief, Bobo Moreno & Ole Kock Hansen',
+          extract: '50 Ways to Leave Your Lover is a 2010 covers album by Bo Stief, Bobo Moreno & Ole Kock Hansen.'
+        });
+      }
+      if (url.includes('/ws/2/release-group/?query=')) {
+        return makeJsonRes({
+          'release-groups': [{
+            id: 'rg-50w',
+            title: '50 Ways to Leave Your Lover',
+            'primary-type': 'Album',
+            'secondary-types': [],
+            score: 100
+          }]
+        });
+      }
+      if (url.includes('/ws/2/recording/?query=')) {
+        return makeJsonRes({
+          recordings: [{
+            id: 'rec-by',
+            title: 'Bless You',
+            'artist-credit': [{ name: 'Bo Stief, Bobo Moreno & Ole Kock Hansen' }],
+            relations: [
+              {
+                type: 'performance',
+                work: {
+                  id: 'work-by',
+                  title: 'Bless You',
+                  relations: [
+                    { type: 'composer', artist: { id: 'a-jl', name: 'John Lennon' } }
+                  ]
+                }
+              },
+              { type: 'instrument', attributes: ['bass guitar'], artist: { id: 'a-bs', name: 'Bo Stief' } },
+              { type: 'vocal', attributes: ['lead vocals'], artist: { id: 'a-bm', name: 'Bobo Moreno' } }
+            ],
+            releases: [{
+              id: 'rel-50w',
+              title: '50 Ways to Leave Your Lover',
+              'release-group': { id: 'rg-50w', 'primary-type': 'Album', 'secondary-types': [] }
+            }]
+          }]
+        });
+      }
+      if (url.includes('/ws/2/release?release-group=rg-50w')) {
+        return makeJsonRes({
+          releases: [{
+            id: 'rel-50w',
+            status: 'Official',
+            date: '2010-03-01',
+            media: [{
+              position: 1,
+              format: 'CD',
+              tracks: [
+                { position: 1, title: '50 Ways to Leave Your Lover', length: 282000 },
+                { position: 4, title: 'Bless You', length: 253000 }
+              ]
+            }]
+          }]
+        });
+      }
+      return makeJsonRes({}, 404);
+    }
+  });
+
+  // Override fetchCredits to verify deterministic songwriter extraction without relying on full MB work endpoint mocks
+  engine.fetchCredits = async () => ({
+    songwriting: [{ name: 'John Lennon', roles: ['Composer'] }],
+    performers: [
+      { name: 'Bobo Moreno', roles: ['Lead Vocals'] },
+      { name: 'Bo Stief', roles: ['Bass'] }
+    ],
+    production: [],
+    other: [],
+    scope: 'track',
+    source: 'musicbrainz',
+    sourceLabel: 'MusicBrainz'
+  });
+
+  const res = await engine.fetchExploreTrack({
+    trackTitle: 'Bless You',
+    artist: 'Bo Stief, Bobo Moreno & Ole Kock Hansen',
+    album: '50 Ways to Leave Your Lover',
+    knownSummary: 'Danish jazz cover of John Lennon\'s 1974 ballad.',
+    contextTrack: { title: 'What You Got', artist: 'John Lennon', album: 'Walls And Bridges' }
+  });
+
+  assert.equal(res.kind, 'track');
+  assert.equal(res.title, 'Bless You');
+  assert.equal(res.trackAbout, '');
+  assert.deepEqual(res.songwriters, ['John Lennon']);
+  assert.equal(res.durationSecs, 253);
+  assert.equal(res.parentAlbum.title, '50 Ways to Leave Your Lover');
+  assert.equal(res.creditsScope, 'track');
+  assert.equal(calls.some((u) => u.includes('generativelanguage.googleapis.com')), false);
+});
+
+test('MetadataEngine.fetchExploreTrack stays kind=track with parentAlbum=null when no album resolves', async () => {
+  const storage = createMemoryStorage();
+  Config.saveSettings({
+    demo: { enabled: false },
+    apis: { theAudioDbApiKey: '', geminiApiKey: '' }
+  }, storage);
+  const cache = new TTLIndexedDBCache({ indexedDB: null });
+  await cache.init();
+
+  const engine = new MetadataEngine({
+    cache,
+    getSettings: () => Config.loadSettings(storage),
+    musicBrainzMinIntervalMs: 0,
+    fetchFn: async (url) => {
+      if (url.includes('/ws/2/recording/?query=')) {
+        return makeJsonRes({ recordings: [] });
+      }
+      return makeJsonRes({}, 404);
+    }
+  });
+
+  const res = await engine.fetchExploreTrack({
+    trackTitle: 'Unmapped Single',
+    artist: 'Mystery Quartet',
+    knownSummary: 'Late-night instrumental groove.',
+    contextTrack: { title: 'What You Got', artist: 'John Lennon' }
+  });
+
+  assert.equal(res.kind, 'track');
+  assert.equal(res.title, 'Unmapped Single');
+  assert.equal(res.parentAlbum, null);
+  assert.equal(res.connectionSummary, 'Late-night instrumental groove.');
+});
+
+test('UIExplore renders hybrid track hero + clearly labeled Appears On Album card with clickable hops', async () => {
+  const stageTabs = createMockElement('div', 'stage-tabs');
+  const exploreBar = createMockElement('div', 'explore-header-bar');
+  exploreBar.hidden = true;
+  const exitBtn = createMockElement('button', 'btn-explore-exit-live');
+  const crumbsEl = createMockElement('nav', 'explore-breadcrumbs');
+  const livePill = createMockElement('span', 'explore-live-track-pill');
+  const cycleDots = createMockElement('div', 'cycle-dots');
+  const footerSource = createMockElement('div', 'stage-footer-source');
+  const stageViews = createMockElement('div', 'stage-views');
+  const viewExplore = createMockElement('article', 'view-explore');
+  viewExplore.setAttribute('data-view', 'explore');
+  stageViews.appendChild(viewExplore);
+
+  await withMockDocument({
+    'stage-tabs': stageTabs,
+    'explore-header-bar': exploreBar,
+    'btn-explore-exit-live': exitBtn,
+    'explore-breadcrumbs': crumbsEl,
+    'explore-live-track-pill': livePill,
+    'cycle-dots': cycleDots,
+    'stage-footer-source': footerSource,
+    'stage-views': stageViews,
+    'view-explore': viewExplore
+  }, async () => {
+    const ui = new UIManager();
+    const hops = [];
+    ui.init({
+      getSettings: () => Config.loadSettings(createMemoryStorage()),
+      onExploreNode: (node) => hops.push(node),
+      onExitExploreToLive: () => {}
+    });
+
+    ui.renderExploreState({
+      trail: [{ type: 'track', label: 'Bless You', key: 'track::bless you' }],
+      loading: false,
+      nodeData: {
+        kind: 'track',
+        title: 'Bless You',
+        artist: 'Bo Stief, Bobo Moreno & Ole Kock Hansen',
+        year: '2010',
+        durationSecs: 253,
+        coverUrl: '',
+        connectionSummary: 'Intimate Danish jazz cover of John Lennon.',
+        trackAbout: '',
+        songwriters: ['John Lennon'],
+        credits: [
+          { name: 'John Lennon', roles: ['Composer'] },
+          { name: 'Bobo Moreno', roles: ['Lead Vocals'] }
+        ],
+        creditsScope: 'track',
+        parentAlbum: {
+          title: '50 Ways to Leave Your Lover',
+          artist: 'Bo Stief, Bobo Moreno & Ole Kock Hansen',
+          year: '2010',
+          label: 'Stunt Records',
+          genre: 'Jazz',
+          synopsis: '2010 covers album.',
+          releaseGroupId: 'rg-50w',
+          tracks: [
+            { number: '1', title: '50 Ways to Leave Your Lover', durationSecs: 282 },
+            { number: '4', title: 'Bless You', durationSecs: 253 }
+          ]
+        },
+        loadingDetails: false,
+        sourceLabel: 'MusicBrainz'
+      }
+    });
+
+    const heroTitle = findAll(viewExplore, (n) => n.tagName === 'H2' && n.classList.contains('explore-title'))[0];
+    assert.equal(heroTitle.textContent, 'Bless You');
+
+    const badges = findAll(viewExplore, (n) => n.classList.contains('explore-kind-badge'));
+    assert.deepEqual(badges.map((b) => b.textContent), ['Recommended Track', 'Appears On Album']);
+
+    const highlighted = findAll(viewExplore, (n) => n.classList.contains('explore-track-row') && n.classList.contains('is-highlighted'));
+    assert.equal(highlighted.length, 1);
+    assert.ok(findAll(highlighted[0], (n) => n.classList.contains('explore-track-selected-pill')).length === 1);
+
+    // Click artist pill
+    const artistBtn = findAll(viewExplore, (n) => n.tagName === 'BUTTON' && n.classList.contains('explore-artist-link'))[0];
+    artistBtn.dispatchEvent({ type: 'click' });
+    assert.equal(hops[0].type, 'person');
+    assert.equal(hops[0].name, 'Bo Stief, Bobo Moreno & Ole Kock Hansen');
+
+    // Click credit chip
+    const creditChip = findAll(viewExplore, (n) => n.tagName === 'BUTTON' && n.classList.contains('explore-link-chip'))[0];
+    creditChip.dispatchEvent({ type: 'click' });
+    assert.equal(hops[1].type, 'person');
+    assert.equal(hops[1].name, 'John Lennon');
+
+    // Click Full Album hop
+    const fullAlbumBtn = findAll(viewExplore, (n) => n.tagName === 'BUTTON' && n.classList.contains('explore-parent-album-hop'))[0];
+    fullAlbumBtn.dispatchEvent({ type: 'click' });
+    assert.equal(hops[2].type, 'album');
+    assert.equal(hops[2].album, '50 Ways to Leave Your Lover');
+    assert.equal(hops[2].releaseGroupId, 'rg-50w');
+  });
+});
+
+test('MockBluOS.getMockExploreNode supports offline hybrid track nodes in Demo Mode', async () => {
+  const storage = createMemoryStorage();
+  Config.saveSettings({ demo: { enabled: true } }, storage);
+  const engine = new MetadataEngine({
+    getSettings: () => Config.loadSettings(storage),
+    fetchFn: async () => {
+      throw new Error('Network should not be called in Demo Mode');
+    }
+  });
+
+  const trackNode = await engine.fetchExploreTrack({
+    trackTitle: 'Sodium Rain',
+    artist: 'Kestrel & Loom',
+    knownSummary: 'Atmospheric synth pulse'
+  });
+  assert.equal(trackNode.kind, 'track');
+  assert.equal(trackNode.title, 'Sodium Rain');
+  assert.equal(trackNode.connectionSummary, 'Atmospheric synth pulse');
+  assert.equal(trackNode.parentAlbum.title, 'Northern Telemetry');
+  assert.ok(trackNode.parentAlbum.tracks.some((t) => t.title === 'Sodium Rain'));
 });

@@ -3123,6 +3123,7 @@ button.related-card,
 .explore-person-row,
 .explore-link-chip,
 .explore-artist-link,
+.explore-parent-album-hop,
 .explore-exit-btn,
 .explore-crumb {
   font: inherit;
@@ -3148,6 +3149,8 @@ button.related-card,
 .explore-link-chip.is-clickable:focus-visible,
 .explore-artist-link.is-clickable:hover,
 .explore-artist-link.is-clickable:focus-visible,
+.explore-parent-album-hop.is-clickable:hover,
+.explore-parent-album-hop.is-clickable:focus-visible,
 .explore-exit-btn:hover,
 .explore-exit-btn:focus-visible,
 .explore-crumb:hover,
@@ -3541,6 +3544,125 @@ body.is-exploring #now-playing-panel .track-meta {
   color: var(--text-muted);
   font-size: 0.88rem;
   font-variant-numeric: tabular-nums;
+  flex-shrink: 0;
+}
+
+.explore-eyebrow-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.explore-kind-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.16rem 0.56rem;
+  border-radius: 6px;
+  font-size: 0.78rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  border: 1px solid var(--border-subtle);
+}
+
+.explore-kind-badge.is-track {
+  background: rgba(var(--accent-rgb), 0.16);
+  border-color: rgba(var(--accent-rgb), 0.42);
+  color: var(--accent-text);
+}
+
+.explore-kind-badge.is-album {
+  background: rgba(110, 231, 183, 0.14);
+  border-color: rgba(110, 231, 183, 0.4);
+  color: #a7f3d0;
+}
+
+.explore-eyebrow-meta {
+  font-size: 0.9rem;
+  color: var(--text-muted);
+}
+
+.explore-track-meta-note {
+  margin: 0;
+  font-size: 0.95rem;
+  color: var(--text-muted);
+}
+
+.explore-parent-album-card {
+  padding: 1rem 1.15rem;
+  border-radius: var(--radius-md);
+  background: var(--surface-card);
+  border: 1px solid var(--border-subtle);
+  display: flex;
+  flex-direction: column;
+  gap: 0.8rem;
+}
+
+.explore-parent-album-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding-bottom: 0.7rem;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.explore-parent-album-head-main {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  min-width: 0;
+  flex: 1;
+}
+
+.explore-parent-album-title {
+  margin: 0;
+  font-size: 1.32rem;
+  font-weight: 700;
+  line-height: 1.24;
+  color: var(--text-pure);
+}
+
+.explore-parent-album-hop {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  padding: 0.38rem 0.82rem;
+  border-radius: var(--radius-pill);
+  border: 1px solid rgba(var(--accent-rgb), 0.36);
+  background: rgba(var(--accent-rgb), 0.1);
+  color: var(--accent-text);
+  font-size: 0.92rem;
+  font-weight: 600;
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
+.explore-parent-album-synopsis {
+  display: flex;
+  flex-direction: column;
+  gap: 0.55rem;
+}
+
+.explore-parent-album-synopsis .explore-bio-para {
+  font-size: 1rem;
+  color: var(--text-muted);
+}
+
+.explore-track-selected-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.12rem 0.48rem;
+  border-radius: var(--radius-pill);
+  background: rgba(var(--accent-rgb), 0.18);
+  border: 1px solid rgba(var(--accent-rgb), 0.42);
+  color: var(--accent-text);
+  font-size: 0.76rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
   flex-shrink: 0;
 }
 

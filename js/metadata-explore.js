@@ -9,6 +9,9 @@
  *   release, falling back cleanly to the artist card if no release exists) by
  *   reusing `fetchAlbumDeepDive`, `fetchCoverArt`, `fetchTracklist`, and
  *   `fetchCredits`.
+ * - `fetchExploreTrack`: Resolves a recommended track hybrid node (track-first
+ *   Wikipedia summary, recommendation blurb, songwriters/credits, and an isolated
+ *   parent album card) with zero extra Gemini calls.
  *
  * Dependencies: `BluOSTV._MetadataUtils` (`js/metadata-utils.js`).
  * Exports: `window.BluOSTV._MetadataExplore` / `module.exports`
@@ -33,8 +36,10 @@
   var escapeLucenePhrase = U.escapeLucenePhrase;
   var normalizeArtistComparisonKey = U.normalizeArtistComparisonKey;
   var stripEditionSuffix = U.stripEditionSuffix;
+  var buildMediaWikiCandidates = U.buildMediaWikiCandidates;
   var buildArtistWikiCandidates = U.buildArtistWikiCandidates;
   var isValidArtistWikipediaSummary = U.isValidArtistWikipediaSummary;
+  var isValidTrackWikipediaSummary = U.isValidTrackWikipediaSummary;
   var isMusicRelatedWikipediaSummary = U.isMusicRelatedWikipediaSummary;
   var foldLatinDiacritics = U.foldLatinDiacritics;
   var normalizeTrackComparisonTitle = U.normalizeTrackComparisonTitle;
@@ -484,6 +489,118 @@
       return 'Featured in connection with "' + title + '" by ' + artist + '.';
     }
     return artist ? ('Connected to ' + artist + '.') : '';
+  }
+
+  function buildTrackConnectionFallback(trackTitle, artist, contextTrack) {
+    var ctx = contextTrack || {};
+    var ctxTitle = trimStr(ctx.title);
+    var ctxArtist = trimStr(ctx.artist);
+    if (ctxTitle && ctxArtist) {
+      return 'Recommended from "' + ctxTitle + '" by ' + ctxArtist + '.';
+    }
+    if (ctxTitle) {
+      return 'Recommended from "' + ctxTitle + '".';
+    }
+    if (ctxArtist) {
+      return 'Recommended alongside ' + ctxArtist + '.';
+    }
+    return '';
+  }
+
+  function extractSongwriterNames(credits) {
+    var list = credits && Array.isArray(credits.songwriting) ? credits.songwriting : [];
+    var seen = Object.create(null);
+    var out = [];
+    for (var i = 0; i < list.length; i += 1) {
+      var name = list[i] && trimStr(list[i].name);
+      if (!isExplorableName(name)) {
+        continue;
+      }
+      var key = normalizeArtistComparisonKey(name);
+      if (!key || seen[key]) {
+        continue;
+      }
+      seen[key] = true;
+      out.push(name);
+      if (out.length >= 4) {
+        break;
+      }
+    }
+    return out;
+  }
+
+  function findMatchingTrackDuration(tracks, trackTitle) {
+    var targetNorm = normalizeTrackComparisonTitle(stripEditionSuffix(trackTitle || '') || trackTitle || '');
+    if (!targetNorm || !Array.isArray(tracks) || tracks.length === 0) {
+      return null;
+    }
+    for (var i = 0; i < tracks.length; i += 1) {
+      var tr = tracks[i];
+      if (!tr || !tr.title || typeof tr.durationSecs !== 'number' || tr.durationSecs <= 0) {
+        continue;
+      }
+      var trNorm = normalizeTrackComparisonTitle(stripEditionSuffix(tr.title) || tr.title);
+      if (trNorm === targetNorm) {
+        return tr.durationSecs;
+      }
+    }
+    return null;
+  }
+
+  function normalizeTracklistRows(tracklistRes) {
+    if (!tracklistRes || !Array.isArray(tracklistRes.tracks)) {
+      return [];
+    }
+    return tracklistRes.tracks.map(function (t) {
+      return {
+        number: t.numberLabel || t.discTrackNumber || t.position || '',
+        title: trimStr(t.title),
+        durationSecs: typeof t.durationSecs === 'number' ? t.durationSecs : null
+      };
+    }).filter(function (t) { return Boolean(t.title); });
+  }
+
+  function resolveTrackParentRelease(engine, artist, trackTitle, signal) {
+    var recQueryParts = ['recording:"' + escapeLucenePhrase(trackTitle) + '"'];
+    if (artist && !isPlaceholderArtist(artist)) {
+      recQueryParts.push('artist:"' + escapeLucenePhrase(artist) + '"');
+    }
+    var recUrl = 'https://musicbrainz.org/ws/2/recording/?query=' +
+      encodeURIComponent(recQueryParts.join(' AND ')) +
+      '&fmt=json&limit=5';
+
+    return engine._fetchMusicBrainzJson(recUrl, { signal: signal }).then(function (recRes) {
+      if (isSignalAborted(signal)) {
+        return null;
+      }
+      var recordings = (recRes && recRes.ok && recRes.data && Array.isArray(recRes.data.recordings))
+        ? recRes.data.recordings
+        : [];
+      var bestRel = null;
+      for (var i = 0; i < recordings.length; i += 1) {
+        var rels = Array.isArray(recordings[i] && recordings[i].releases) ? recordings[i].releases : [];
+        for (var r = 0; r < rels.length; r += 1) {
+          var rel = rels[r];
+          var rg = rel && rel['release-group'];
+          if (rel && rel.title && rg && rg.id) {
+            var prim = String(rg['primary-type'] || '');
+            var sec = Array.isArray(rg['secondary-types']) ? rg['secondary-types'] : [];
+            var isComp = sec.some(function (s) { return EXCLUDED_RG_SECONDARY_RE.test(trimStr(s)); });
+            if (prim === 'Album' && !isComp) {
+              bestRel = { album: trimStr(rel.title), rgId: rg.id };
+              break;
+            }
+            if (!bestRel) {
+              bestRel = { album: trimStr(rel.title), rgId: rg.id };
+            }
+          }
+        }
+        if (bestRel && bestRel.album) {
+          break;
+        }
+      }
+      return bestRel;
+    });
   }
 
   function attach(MetadataEngine) {
@@ -950,43 +1067,9 @@
           highlightTrack: trackTitle
         });
       } else {
-        var recQueryParts = ['recording:"' + escapeLucenePhrase(trackTitle) + '"'];
-        if (artist && !isPlaceholderArtist(artist)) {
-          recQueryParts.push('artist:"' + escapeLucenePhrase(artist) + '"');
-        }
-        var recUrl = 'https://musicbrainz.org/ws/2/recording/?query=' +
-          encodeURIComponent(recQueryParts.join(' AND ')) +
-          '&fmt=json&limit=5';
-
-        targetResolutionPromise = self._fetchMusicBrainzJson(recUrl, { signal: signal }).then(function (recRes) {
+        targetResolutionPromise = resolveTrackParentRelease(self, artist, trackTitle, signal).then(function (bestRel) {
           if (isSignalAborted(signal)) {
             return null;
-          }
-          var recordings = (recRes && recRes.ok && recRes.data && Array.isArray(recRes.data.recordings))
-            ? recRes.data.recordings
-            : [];
-          var bestRel = null;
-          for (var i = 0; i < recordings.length; i += 1) {
-            var rels = Array.isArray(recordings[i] && recordings[i].releases) ? recordings[i].releases : [];
-            for (var r = 0; r < rels.length; r += 1) {
-              var rel = rels[r];
-              var rg = rel && rel['release-group'];
-              if (rel && rel.title && rg && rg.id) {
-                var prim = String(rg['primary-type'] || '');
-                var sec = Array.isArray(rg['secondary-types']) ? rg['secondary-types'] : [];
-                var isComp = sec.some(function (s) { return EXCLUDED_RG_SECONDARY_RE.test(trimStr(s)); });
-                if (prim === 'Album' && !isComp) {
-                  bestRel = { album: trimStr(rel.title), rgId: rg.id };
-                  break;
-                }
-                if (!bestRel) {
-                  bestRel = { album: trimStr(rel.title), rgId: rg.id };
-                }
-              }
-            }
-            if (bestRel && bestRel.album) {
-              break;
-            }
           }
           if (!bestRel || !bestRel.album) {
             return { fallbackToArtist: true };
@@ -1078,15 +1161,7 @@
               }
               var tracklistRes = tail[0];
               var creditsRes = tail[1];
-              var tracks = (tracklistRes && Array.isArray(tracklistRes.tracks))
-                ? tracklistRes.tracks.map(function (t) {
-                    return {
-                      number: t.numberLabel || t.discTrackNumber || t.position || '',
-                      title: trimStr(t.title),
-                      durationSecs: typeof t.durationSecs === 'number' ? t.durationSecs : null
-                    };
-                  }).filter(function (t) { return Boolean(t.title); })
-                : [];
+              var tracks = normalizeTracklistRows(tracklistRes);
               var personnel = buildPersonnelFromCredits(creditsRes);
               var yearVal = partialPayload.year || formatYearFromDate(tracklistRes && tracklistRes.releaseDate) || '';
 
@@ -1121,6 +1196,264 @@
               }
               return finalPayload;
             });
+          });
+        });
+      });
+    };
+
+    /**
+     * Resolves a Recommended Track hybrid Rabbit Hole node:
+     * 1) Parallel free Wikipedia song summary + parent release lookup (zero Gemini calls)
+     * 2) Parallel track/album credits + optional parent album cover/deep-dive/tracklist
+     */
+    MetadataEngine.prototype.fetchExploreTrack = function (params, options) {
+      var self = this;
+      var p = params || {};
+      var opts = options || {};
+      var signal = opts.signal || null;
+      var onPartial = typeof opts.onPartial === 'function' ? opts.onPartial : null;
+      var trackTitle = trimStr(p.trackTitle || p.title);
+      var artist = trimStr(p.artist);
+      var album = trimStr(p.album);
+      var releaseGroupId = trimStr(p.releaseGroupId);
+      var knownSummary = trimStr(p.knownSummary);
+      var knownImageUrl = trimStr(p.knownImageUrl);
+      var contextTrack = p.contextTrack || {};
+
+      if (!trackTitle && isExplorableName(artist)) {
+        return self.fetchExplorePerson({
+          name: artist,
+          role: 'Recommended Artist',
+          knownSummary: knownSummary,
+          contextTrack: contextTrack
+        }, opts);
+      }
+      if (!trackTitle && !album) {
+        return Promise.resolve(null);
+      }
+
+      var settings = self._safeGetSettings();
+      if (settings.demo && settings.demo.enabled) {
+        var mockMod = root.BluOSTV && root.BluOSTV.MockBluOS;
+        if (mockMod && typeof mockMod.getMockExploreNode === 'function') {
+          return Promise.resolve(mockMod.getMockExploreNode('track', p));
+        }
+      }
+
+      var ttls = extractCacheTtlDays(settings);
+      var isHeb = containsHebrewScript(trackTitle) || containsHebrewScript(artist);
+      var lang = isHeb ? 'he' : 'en';
+      var cacheKey = buildVersionedCacheKey('exploreTrack', lang, artist, album, trackTitle);
+
+      function emitPartial(payload) {
+        if (onPartial && !isSignalAborted(signal)) {
+          try {
+            onPartial(payload);
+          } catch (_err) {
+            // Ignore partial UI callback errors
+          }
+        }
+      }
+
+      return self._cacheGet(cacheKey, ttls.standardTtlDays).then(function (cachedTrack) {
+        if (cachedTrack && typeof cachedTrack === 'object') {
+          self._logDecision('metadata.explore.track', 'cache_hit', {
+            title: trackTitle,
+            artist: artist,
+            album: album
+          });
+          return Object.assign({}, cachedTrack, {
+            connectionSummary: knownSummary || cachedTrack.connectionSummary || '',
+            coverUrl: cachedTrack.coverUrl || knownImageUrl || ''
+          });
+        }
+
+        // Stage 1: Free Wikipedia song summary + parent release resolution (parallel, zero Gemini calls)
+        var songCandidates = trackTitle
+          ? buildMediaWikiCandidates(trackTitle, 'song', artist, isHeb)
+          : [];
+        var wikiSongPromise = songCandidates.length > 0
+          ? self._fetchWikipediaSummary(songCandidates, signal, lang, function (wikiObj) {
+              return isValidTrackWikipediaSummary(wikiObj, trackTitle, artist, album);
+            }).catch(function () { return null; })
+          : Promise.resolve(null);
+
+        var parentReleasePromise = album
+          ? Promise.resolve({ album: album, rgId: releaseGroupId })
+          : resolveTrackParentRelease(self, artist, trackTitle, signal).catch(function () { return null; });
+
+        return Promise.all([wikiSongPromise, parentReleasePromise]).then(function (stage1) {
+          if (isSignalAborted(signal)) {
+            return null;
+          }
+          var wikiSong = stage1[0] || null;
+          var parentRel = stage1[1] || null;
+          var resolvedAlbum = parentRel && trimStr(parentRel.album) ? trimStr(parentRel.album) : '';
+          var resolvedRgId = (parentRel && trimStr(parentRel.rgId)) || releaseGroupId || '';
+          var trackAbout = wikiSong && trimStr(wikiSong.extract) ? normalizeMultiline(wikiSong.extract) : '';
+          var caaPartialUrl = resolvedRgId
+            ? ('https://coverartarchive.org/release-group/' + encodeURIComponent(resolvedRgId) + '/front-500')
+            : '';
+          var partialCoverUrl = knownImageUrl || caaPartialUrl || trimStr(wikiSong && wikiSong.thumbUrl) || '';
+          var connectionSummary = knownSummary || buildTrackConnectionFallback(trackTitle, artist, contextTrack);
+
+          var partialSourceLabels = [];
+          if (trackAbout) {
+            partialSourceLabels.push('Wikipedia');
+          }
+          if (resolvedAlbum) {
+            partialSourceLabels.push('MusicBrainz');
+          }
+
+          var partialPayload = {
+            kind: 'track',
+            title: trackTitle || resolvedAlbum,
+            artist: artist,
+            year: '',
+            durationSecs: null,
+            coverUrl: partialCoverUrl,
+            connectionSummary: connectionSummary,
+            trackAbout: trackAbout,
+            songwriters: [],
+            credits: [],
+            creditsScope: '',
+            parentAlbum: resolvedAlbum ? {
+              title: resolvedAlbum,
+              artist: artist,
+              year: '',
+              label: '',
+              genre: '',
+              coverUrl: knownImageUrl || caaPartialUrl || '',
+              synopsis: '',
+              tracks: [],
+              releaseGroupId: resolvedRgId
+            } : null,
+            loadingDetails: true,
+            source: trackAbout ? 'wikipedia' : (resolvedAlbum ? 'musicbrainz' : 'none'),
+            sourceLabel: partialSourceLabels.join(' \u2022 ')
+          };
+          emitPartial(partialPayload);
+
+          // Stage 2: Reuse existing fetchers for credits & parent album details (no new Gemini calls)
+          var synthTrack = {
+            artist: artist,
+            album: resolvedAlbum || '',
+            title: trackTitle
+          };
+
+          var creditsPromise = self.fetchCredits(synthTrack, { signal: signal }).catch(function () { return null; });
+
+          var coverPromise;
+          var deepDivePromise;
+          var tracklistPromise;
+          if (resolvedAlbum) {
+            if (resolvedRgId) {
+              coverPromise = Promise.resolve({
+                url: caaPartialUrl,
+                mbid: resolvedRgId,
+                source: 'coverartarchive',
+                sourceLabel: 'Cover Art Archive'
+              });
+            } else if (knownImageUrl) {
+              coverPromise = Promise.resolve({ url: knownImageUrl, source: 'related', sourceLabel: '' });
+            } else {
+              coverPromise = self.fetchCoverArt(synthTrack, { signal: signal }).catch(function () { return { url: '' }; });
+            }
+            deepDivePromise = self.fetchAlbumDeepDive(synthTrack, { signal: signal }).catch(function () { return null; });
+            tracklistPromise = self.fetchTracklist(synthTrack, {
+              releaseGroupId: resolvedRgId
+            }, { signal: signal }).catch(function () { return null; });
+          } else {
+            coverPromise = Promise.resolve(null);
+            deepDivePromise = Promise.resolve(null);
+            tracklistPromise = Promise.resolve(null);
+          }
+
+          return Promise.all([creditsPromise, coverPromise, deepDivePromise, tracklistPromise]).then(function (stage2) {
+            if (isSignalAborted(signal)) {
+              return null;
+            }
+            var creditsRes = stage2[0];
+            var cover = stage2[1];
+            var dive = stage2[2];
+            var tracklistRes = stage2[3];
+
+            var credits = buildPersonnelFromCredits(creditsRes).slice(0, 10);
+            var songwriters = extractSongwriterNames(creditsRes);
+            var creditsScope = trimStr(creditsRes && creditsRes.scope);
+            var tracks = normalizeTracklistRows(tracklistRes);
+            var durationSecs = findMatchingTrackDuration(tracks, trackTitle);
+            var yearVal = (dive && dive.year) || formatYearFromDate(tracklistRes && tracklistRes.releaseDate) || '';
+            var knownRg = resolvedRgId || trimStr(cover && cover.mbid) || '';
+            var finalCoverUrl = trimStr((cover && cover.url) || knownImageUrl || (dive && dive.thumbUrl) || partialCoverUrl || '');
+
+            var parentAlbumObj = null;
+            if (resolvedAlbum) {
+              parentAlbumObj = {
+                title: (dive && dive.title) || resolvedAlbum,
+                artist: (dive && dive.artist) || artist,
+                year: yearVal,
+                label: (dive && dive.label) || '',
+                genre: (dive && dive.genre) || '',
+                coverUrl: trimStr((cover && cover.url) || (dive && dive.thumbUrl) || ''),
+                synopsis: trimStr((dive && (dive.review || dive.description || dive.criticReview)) || ''),
+                tracks: tracks.slice(0, 18),
+                releaseGroupId: knownRg
+              };
+            }
+
+            var sourceLabels = [];
+            [
+              trackAbout ? 'Wikipedia' : '',
+              dive && dive.sourceLabel,
+              tracklistRes && tracklistRes.sourceLabel,
+              creditsRes && creditsRes.sourceLabel
+            ].forEach(function (lbl) {
+              var clean = trimStr(lbl).replace(/^source:\s*/i, '');
+              if (clean && sourceLabels.indexOf(clean) === -1) {
+                sourceLabels.push(clean);
+              }
+            });
+
+            var finalPayload = {
+              kind: 'track',
+              title: trackTitle || (parentAlbumObj ? parentAlbumObj.title : ''),
+              artist: artist || (parentAlbumObj ? parentAlbumObj.artist : ''),
+              year: yearVal,
+              durationSecs: durationSecs,
+              coverUrl: finalCoverUrl,
+              connectionSummary: connectionSummary,
+              trackAbout: trackAbout,
+              songwriters: songwriters,
+              credits: credits,
+              creditsScope: creditsScope,
+              parentAlbum: parentAlbumObj,
+              loadingDetails: false,
+              source: trackAbout
+                ? 'wikipedia'
+                : ((dive && dive.source) || (creditsRes && creditsRes.source) || (tracklistRes && tracklistRes.source) || 'none'),
+              sourceLabel: sourceLabels.join(' \u2022 ')
+            };
+
+            self._logDecision('metadata.explore.track', 'resolved', {
+              title: finalPayload.title,
+              artist: finalPayload.artist,
+              hasTrackAbout: Boolean(finalPayload.trackAbout),
+              creditsCount: finalPayload.credits.length,
+              hasParentAlbum: Boolean(finalPayload.parentAlbum)
+            });
+
+            var shouldCache = Boolean(
+              finalPayload.trackAbout ||
+              finalPayload.credits.length > 0 ||
+              (finalPayload.parentAlbum && (finalPayload.parentAlbum.synopsis || finalPayload.parentAlbum.tracks.length > 0))
+            );
+            if (shouldCache) {
+              return self._cacheSet(cacheKey, finalPayload, ttls.standardTtlDays).then(function () {
+                return finalPayload;
+              });
+            }
+            return finalPayload;
           });
         });
       });

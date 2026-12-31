@@ -5,8 +5,9 @@
  * - Renders breadcrumb navigation, `<- Live` one-click exit button, and
  *   track-change notice inside `#explore-header-bar`.
  * - Renders progressive Person (portrait, connection, bio, essential albums,
- *   collaborator links) and Album (cover, synopsis, tracklist, clickable key
- *   personnel) views inside `#view-explore`.
+ *   collaborator links), Track (hybrid track hero + isolated parent album card),
+ *   and Album (cover, synopsis, tracklist, clickable key personnel) views inside
+ *   `#view-explore`.
  * - Coordinates `#view-explore` visibility cleanly without altering root stage
  *   auto-cycle tab state.
  *
@@ -461,6 +462,196 @@
       panel.appendChild(wrap);
     }
 
+    function renderTrackBody(panel, data, handlers) {
+      var wrap = el('div', 'explore-content');
+
+      // Zone 1: Track Hero & Track-Specific Details
+      var hero = el('div', 'explore-hero');
+      var coverBox = el('div', 'explore-album-hero-cover');
+      if (isSafeImageUrl(data.coverUrl)) {
+        var img = el('img', 'explore-album-hero-img');
+        img.alt = data.title || '';
+        img.decoding = 'async';
+        img.addEventListener('error', function () {
+          this.hidden = true;
+          coverBox.textContent = data.year || '\u266B';
+        });
+        img.src = data.coverUrl.trim();
+        coverBox.appendChild(img);
+      } else {
+        coverBox.textContent = data.year || '\u266B';
+      }
+      hero.appendChild(coverBox);
+
+      var heroMeta = el('div', 'explore-hero-meta');
+      var eyebrow = el('div', 'explore-eyebrow-row');
+      eyebrow.appendChild(el('span', 'explore-kind-badge is-track', 'Recommended Track'));
+      var eyebrowBits = [];
+      if (typeof data.durationSecs === 'number' && data.durationSecs > 0) {
+        eyebrowBits.push(formatTime(data.durationSecs));
+      }
+      if (data.year) {
+        eyebrowBits.push(data.year);
+      }
+      if (eyebrowBits.length > 0) {
+        eyebrow.appendChild(el('span', 'explore-eyebrow-meta', eyebrowBits.join(' \u2022 ')));
+      }
+      heroMeta.appendChild(eyebrow);
+
+      heroMeta.appendChild(el('h2', 'explore-title', data.title || 'Track', 'auto'));
+      if (data.artist) {
+        var artistBtn = el('button', 'explore-artist-link is-clickable', data.artist, 'auto');
+        artistBtn.type = 'button';
+        artistBtn.addEventListener('click', function () {
+          if (typeof handlers.onExploreNode === 'function') {
+            handlers.onExploreNode({
+              type: 'person',
+              name: data.artist,
+              role: 'Track Artist',
+              label: data.artist
+            });
+          }
+        });
+        heroMeta.appendChild(artistBtn);
+      }
+      hero.appendChild(heroMeta);
+      wrap.appendChild(hero);
+
+      if (data.connectionSummary) {
+        var callout = el('div', 'explore-connection-callout');
+        callout.appendChild(el('span', 'explore-callout-label', 'Why It\u2019s Connected'));
+        callout.appendChild(el('p', 'explore-callout-text', data.connectionSummary, 'auto'));
+        wrap.appendChild(callout);
+      }
+
+      var aboutParas = splitParagraphs(data.trackAbout);
+      var songwriters = Array.isArray(data.songwriters) ? data.songwriters.filter(Boolean) : [];
+      if (aboutParas.length > 0 || songwriters.length > 0) {
+        var aboutSec = el('section', 'explore-section');
+        aboutSec.appendChild(el('h3', 'explore-section-title', 'About This Track'));
+        if (aboutParas.length > 0) {
+          var aboutProse = el('div', 'explore-prose');
+          for (var ai = 0; ai < aboutParas.length; ai += 1) {
+            aboutProse.appendChild(el('p', 'explore-bio-para', aboutParas[ai], 'auto'));
+          }
+          aboutSec.appendChild(aboutProse);
+        }
+        if (songwriters.length > 0) {
+          aboutSec.appendChild(el('p', 'explore-track-meta-note', 'Written by ' + songwriters.join(', '), 'auto'));
+        }
+        wrap.appendChild(aboutSec);
+      }
+
+      var credits = Array.isArray(data.credits) ? data.credits : [];
+      if (data.loadingDetails) {
+        wrap.appendChild(el('p', 'explore-loading-note', 'Loading track credits & parent album...'));
+      } else if (credits.length > 0) {
+        var credSec = el('section', 'explore-section');
+        credSec.appendChild(el(
+          'h3',
+          'explore-section-title',
+          data.creditsScope === 'album' ? 'Album & Session Credits' : 'Track Credits'
+        ));
+        var credRow = el('div', 'explore-links-row');
+        for (var ci = 0; ci < credits.length; ci += 1) {
+          (function (per) {
+            if (!per || !per.name) return;
+            var chip = el('button', 'explore-link-chip is-clickable');
+            chip.type = 'button';
+            chip.appendChild(el('span', 'explore-link-name', per.name, 'auto'));
+            var roleList = Array.isArray(per.roles) ? per.roles.filter(Boolean) : [];
+            if (roleList.length > 0) {
+              chip.appendChild(el('span', 'explore-link-rel', roleList[0], 'auto'));
+            }
+            chip.appendChild(el('span', 'explore-hop-arrow', '\u2197'));
+            chip.addEventListener('click', function () {
+              if (typeof handlers.onExploreNode === 'function') {
+                handlers.onExploreNode({
+                  type: 'person',
+                  name: per.name,
+                  role: roleList.join(' \u2022 '),
+                  label: per.name
+                });
+              }
+            });
+            credRow.appendChild(chip);
+          })(credits[ci]);
+        }
+        credSec.appendChild(credRow);
+        wrap.appendChild(credSec);
+      }
+
+      // Zone 2: Clearly Labeled Parent Album Container
+      var parentAlbum = data.parentAlbum && typeof data.parentAlbum === 'object' ? data.parentAlbum : null;
+      if (parentAlbum && parentAlbum.title) {
+        var albumCard = el('section', 'explore-parent-album-card');
+        var albumHeader = el('div', 'explore-parent-album-header');
+        var albumHeadMain = el('div', 'explore-parent-album-head-main');
+
+        var albumEyebrow = el('div', 'explore-eyebrow-row');
+        albumEyebrow.appendChild(el('span', 'explore-kind-badge is-album', 'Appears On Album'));
+        var albumMetaBits = [parentAlbum.year, parentAlbum.label, parentAlbum.genre].filter(Boolean);
+        if (albumMetaBits.length > 0) {
+          albumEyebrow.appendChild(el('span', 'explore-eyebrow-meta', albumMetaBits.join(' \u2022 ')));
+        }
+        albumHeadMain.appendChild(albumEyebrow);
+        albumHeadMain.appendChild(el('h3', 'explore-parent-album-title', parentAlbum.title, 'auto'));
+        albumHeader.appendChild(albumHeadMain);
+
+        var fullAlbumBtn = el('button', 'explore-parent-album-hop is-clickable', 'Full Album \u2197');
+        fullAlbumBtn.type = 'button';
+        fullAlbumBtn.addEventListener('click', function () {
+          if (typeof handlers.onExploreNode === 'function') {
+            handlers.onExploreNode({
+              type: 'album',
+              album: parentAlbum.title,
+              artist: parentAlbum.artist || data.artist || '',
+              releaseGroupId: parentAlbum.releaseGroupId || '',
+              trackTitle: data.title || '',
+              label: parentAlbum.title
+            });
+          }
+        });
+        albumHeader.appendChild(fullAlbumBtn);
+        albumCard.appendChild(albumHeader);
+
+        var synParas = splitParagraphs(parentAlbum.synopsis);
+        if (synParas.length > 0) {
+          var synWrap = el('div', 'explore-parent-album-synopsis');
+          for (var si = 0; si < synParas.length; si += 1) {
+            synWrap.appendChild(el('p', 'explore-bio-para', synParas[si], 'auto'));
+          }
+          albumCard.appendChild(synWrap);
+        }
+
+        var albTracks = Array.isArray(parentAlbum.tracks) ? parentAlbum.tracks : [];
+        if (albTracks.length > 0) {
+          albumCard.appendChild(el('h4', 'explore-section-title', 'Track in Album Context'));
+          var ol = el('ol', 'explore-tracklist');
+          var hlNorm = String(data.title || '').trim().toLowerCase();
+          for (var ti = 0; ti < albTracks.length; ti += 1) {
+            var tr = albTracks[ti] || {};
+            var isHighlight = Boolean(hlNorm && tr.title && tr.title.trim().toLowerCase() === hlNorm);
+            var li = el('li', isHighlight ? 'explore-track-row is-highlighted' : 'explore-track-row');
+            li.appendChild(el('span', 'explore-track-num', tr.number ? String(tr.number) : String(ti + 1)));
+            li.appendChild(el('span', 'explore-track-title', tr.title || '', 'auto'));
+            if (isHighlight) {
+              li.appendChild(el('span', 'explore-track-selected-pill', 'Selected'));
+            }
+            if (typeof tr.durationSecs === 'number' && tr.durationSecs > 0) {
+              li.appendChild(el('span', 'explore-track-dur', formatTime(tr.durationSecs)));
+            }
+            ol.appendChild(li);
+          }
+          albumCard.appendChild(ol);
+        }
+
+        wrap.appendChild(albumCard);
+      }
+
+      panel.appendChild(wrap);
+    }
+
     UIManager.prototype.renderExploreState = function (exploreState) {
       var st = exploreState || {};
       var trail = Array.isArray(st.trail) ? st.trail : [];
@@ -495,6 +686,8 @@
         skel.appendChild(el('h2', 'explore-title', cur.label || 'Exploring...', 'auto'));
         skel.appendChild(el('p', 'explore-loading-note', 'Fetching liner notes & discography...'));
         panel.appendChild(skel);
+      } else if (nodeData && nodeData.kind === 'track') {
+        renderTrackBody(panel, nodeData, handlers);
       } else if (nodeData && nodeData.kind === 'album') {
         renderAlbumBody(panel, nodeData, handlers);
       } else if (nodeData && nodeData.kind === 'person') {
